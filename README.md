@@ -47,8 +47,8 @@ whichever Compose engine you want.
 Only two things are intercepted by `octoctl` itself:
 
 - **`octoctl octo ...`** - the `octo` subcommand is reserved for OctoCompose
-  management commands (`init`, `push`, `upgrade`, `config`, `trust`, `chart`,
-  `self-update`). It never reaches the Compose engine, so engine subcommands
+  management commands (`init`, `push`, `pull`, `verify`, `upgrade`, `config`,
+  `trust`, `chart`, `self-update`). It never reaches the Compose engine, so engine subcommands
   named `octo` would collide - none of the four engines has one.
 - **Leading global flags** - `-t/--target`, `-o/--operator` (and the
   `OCTOCOMPOSE_TARGET`/`OCTOCOMPOSE_OPERATOR` env vars) must appear before

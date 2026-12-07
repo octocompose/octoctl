@@ -3,8 +3,10 @@ package git
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -63,6 +65,118 @@ func WriteSourcePin(cwd string, repo string, pin SourcePin) error {
 	}
 
 	return nil
+}
+
+// ListSourcePins returns all pinned chart sources under octocompose/sources/, keyed by slash-separated repo path.
+func ListSourcePins(cwd string) (map[string]SourcePin, error) {
+	sourcesDir := filepath.Join(cwd, "octocompose", "sources")
+	pins := map[string]SourcePin{}
+
+	err := filepath.WalkDir(sourcesDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if errors.Is(walkErr, os.ErrNotExist) && p == sourcesDir {
+				return nil
+			}
+			return walkErr
+		}
+		if !d.IsDir() || p == sourcesDir {
+			return nil
+		}
+
+		urlVal, err := readPinFile(filepath.Join(p, "url"))
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		branchVal, err := readPinFile(filepath.Join(p, "branch"))
+		if err != nil {
+			return err
+		}
+		revVal, err := readPinFile(filepath.Join(p, "revision"))
+		if err != nil {
+			return err
+		}
+
+		repo, err := filepath.Rel(sourcesDir, p)
+		if err != nil {
+			return err
+		}
+		pins[filepath.ToSlash(repo)] = SourcePin{URL: urlVal, Branch: branchVal, Revision: revVal}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return pins, nil
+}
+
+// TargetVersion pairs a pinned chart version with the target it is deployed under.
+type TargetVersion struct {
+	Target  string
+	Subpath string
+	Version Version
+}
+
+// ListTargetVersions returns all pinned chart versions for repo across octocompose/targets/*/versions/<repo>/.
+func ListTargetVersions(cwd string, repo string) ([]TargetVersion, error) {
+	targetsDir := filepath.Join(cwd, "octocompose", "targets")
+	entries, err := os.ReadDir(targetsDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("reading targets dir %s: %w", targetsDir, err)
+	}
+
+	var out []TargetVersion
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
+		base := filepath.Join(targetsDir, entry.Name(), "versions", filepath.FromSlash(repo))
+		err = filepath.WalkDir(base, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				if errors.Is(walkErr, os.ErrNotExist) && p == base {
+					return nil
+				}
+				return walkErr
+			}
+			if d.IsDir() {
+				return nil
+			}
+
+			raw, err := readPinFile(p)
+			if err != nil {
+				return err
+			}
+			ver, err := ParseVersion(raw)
+			if err != nil {
+				return fmt.Errorf("parsing pinned version in %s: %w", p, err)
+			}
+			rel, err := filepath.Rel(base, p)
+			if err != nil {
+				return err
+			}
+			out = append(out, TargetVersion{Target: entry.Name(), Subpath: filepath.ToSlash(rel), Version: ver})
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	slices.SortFunc(out, func(a, b TargetVersion) int {
+		if c := strings.Compare(a.Target, b.Target); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Subpath, b.Subpath)
+	})
+
+	return out, nil
 }
 
 // ReadTargetVersion reads the pinned chart version under octocompose/targets/<target>/versions/<repo>/<subpath>.

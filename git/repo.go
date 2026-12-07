@@ -120,6 +120,17 @@ func Checkout(ctx context.Context, repoDir string, revision string, extraPaths .
 	return nil
 }
 
+// PathExistsAt reports whether path exists in revision's tree without downloading blobs.
+func PathExistsAt(ctx context.Context, repoDir string, revision string, path string) (bool, error) {
+	cleaned := strings.Trim(filepath.ToSlash(path), "/")
+	out, err := runGit(ctx, repoDir, "ls-tree", "--name-only", revision, "--", cleaned)
+	if err != nil {
+		return false, fmt.Errorf("checking %s at %s: %w", cleaned, revision, err)
+	}
+
+	return strings.TrimSpace(string(out)) != "", nil
+}
+
 // DiscoverVersionsAt lists <semver>/r<N> directories under subpath in revision without downloading blobs.
 func DiscoverVersionsAt(ctx context.Context, repoDir string, revision string, subpath string) ([]Version, error) {
 	prefix := strings.Trim(filepath.ToSlash(subpath), "/")

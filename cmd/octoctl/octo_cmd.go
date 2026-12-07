@@ -156,6 +156,8 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 		chartCommand(eng),
 		initCommand(eng, leading),
 		pushCommand(eng),
+		pullCommand(eng),
+		verifyCommand(eng),
 		upgradeCommand(eng, leading),
 	}
 
