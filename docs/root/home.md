@@ -1,0 +1,140 @@
+---
+date: "2026-12-07T23:25:00Z"
+dateCreated: "2026-12-07T23:25:00Z"
+description: A drop-in Compose wrapper adding CUE charts, age-encrypted secrets, registry rewriting, and safe stepped upgrades across Incus, nerdctl, Podman, and Docker.
+editor: markdown
+published: true
+tags: []
+title: Home
+leafwiki_id: octoHome1
+leafwiki_title: Home
+leafwiki_created_at: "2026-12-07T23:25:00Z"
+leafwiki_updated_at: "2026-12-07T23:25:00Z"
+leafwiki_creator_id: system
+leafwiki_last_author_id: system
+---
+
+# octoctl
+
+`octoctl` is the CLI for [OctoCompose](https://octocompose.dev/): a drop-in
+wrapper for your existing `compose.yaml` that adds CUE charts, `age`-encrypted
+secrets, registry and Git repo rewriting, and a safe stepped upgrade lifecycle
+on top of the Compose runtimes you already use — `incus-compose`,
+`nerdctl compose`, `podman compose`, and `docker compose`.
+
+```yaml
+name: my-penpot
+
+x-octocompose:
+  chart: github.com/octocompose/charts/apps/penpot
+  values:
+    public_uri: https://penpot.example.com
+    smtp:
+      host: mail.example.com
+      from: penpot@example.com
+```
+
+```bash
+octoctl up -d
+```
+
+A standard Compose file, running unchanged. `octoctl` compiles charts,
+overlays, registry rewrites, and secrets into a self-contained directory at
+`builds/<name>@<operator>/<project>/` and hands the generated `compose.yaml`
+directly to the selected Compose engine.
+
+```mermaid
+flowchart LR
+    subgraph IN["Committed inputs"]
+        direction TB
+        CF["compose.yaml / compose.cue<br/>+ compose.&lt;op&gt;.yaml overlay"]
+        CH["Signed Git CUE chart<br/>(optional)"]
+        SE["secrets/*.age<br/>(root or per-target)"]
+    end
+
+    IN --> OC[octoctl]
+    OC --> B
+
+    subgraph B["builds/&lt;target&gt;/&lt;project&gt;/ (gitignored)"]
+        direction TB
+        OUT[compose.yaml]
+        DEC["secrets/&lt;name&gt;"]
+    end
+
+    B --> ENG["incus-compose / nerdctl / podman / docker"]
+```
+
+## Features
+
+### Drop-in Compose wrapper
+
+Everything except `octoctl octo ...` and the leading `-t/--target` and
+`-o/--operator` flags reaches your Compose engine verbatim — including
+`up -d`, `down`, `logs -f`, `exec`, `run --rm -- bash`, and top-level
+`--help`/`--version`. See the [CLI Reference](/cli-reference).
+
+### Standalone or chart-backed
+
+`x-octocompose.chart` is optional. Point `octoctl` at a plain `compose.yaml`
+to get `.age` secrets, per-engine `<stem>.<operator>.yaml` overlays, and
+`registries.rewrite` immediately. Add a signed CUE chart when you want
+versioned vendor stacks with typed `values:` schemas. See
+[Configuration](/configuration).
+
+### Multi-engine and multi-target
+
+Four Compose engines are compiled directly into `octoctl`: `incus`, `nerdctl`,
+`podman`, and `docker`. Deploy the same repository to `default@podman`,
+`staging@incus`, and `prod@incus` with isolated target state, secrets, and
+chart versions. See [Operators and Targets](/operators-and-targets).
+
+### Encrypted secrets
+
+Drop `<name>.age` files into `secrets/` or
+`octocompose/targets/<target>/secrets/`. `octoctl` auto-detects `.age`
+extensions, decrypts natively in Go via `filippo.io/age`, and never prints
+plaintext in `octo config show` or `octo config diff`. See
+[Secrets](/secrets).
+
+### Signed Git charts and stepped upgrades
+
+Charts live in plain Git repositories verified with SSH-signed commits — no
+OCI chart registry and no GPG. `octoctl octo upgrade` walks
+`<semver>/r<N>` releases, preflight-rendering every step before touching a
+single container. See [Charts and Trust](/charts-and-trust).
+
+## Quick Start
+
+See [Getting Started](/getting-started) for building from source, running a
+standalone stack, and initializing a chart-backed deployment.
+
+```bash
+# Standalone stack
+octoctl up -d
+octoctl ps
+octoctl octo config show
+octoctl down
+
+# Chart-backed deployment
+octoctl octo init github.com/octocompose/charts/apps/penpot@v2.19.5/r1 ./my-penpot
+cd my-penpot && octoctl up -d
+```
+
+## Documentation map
+
+| Section | What it covers |
+| --- | --- |
+| [Getting Started](/getting-started) | Building `octoctl`, standalone and chart-backed walkthroughs |
+| [CLI Reference](/cli-reference) | Command routing, global flags, and every `octoctl octo` command |
+| [Configuration](/configuration) | File discovery, `x-octocompose`, overlays, `compose.cue`, and rewrites |
+| [Operators and Targets](/operators-and-targets) | Engine drivers, 5-step resolution, target vars, and remote engines |
+| [Secrets](/secrets) | `.age` auto-detection, per-target lookup, recipients, and identities |
+| [Charts and Trust](/charts-and-trust) | Monorepo layout, `<semver>/r<N>` immutability, SSH signers, and cache |
+| [Environment Variables](/environment-variables) | Complete reference of `OCTOCOMPOSE_*` and engine env vars |
+
+## Contributing
+
+Bug reports, fixes, and pull requests are welcome at
+[github.com/octocompose/octoctl](https://github.com/octocompose/octoctl). Read
+[CONTRIBUTING.md](https://github.com/octocompose/octoctl/blob/main/CONTRIBUTING.md)
+before opening a PR.

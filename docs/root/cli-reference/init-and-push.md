@@ -1,0 +1,105 @@
+---
+date: "2026-12-07T23:25:00Z"
+dateCreated: "2026-12-07T23:25:00Z"
+description: Initialize user deployments, scaffold charts repositories and versions, and publish signed chart versions.
+editor: markdown
+published: true
+tags: []
+title: init and push
+leafwiki_id: octoCli01
+leafwiki_title: init and push
+leafwiki_created_at: "2026-12-07T23:25:00Z"
+leafwiki_updated_at: "2026-12-07T23:25:00Z"
+leafwiki_creator_id: system
+leafwiki_last_author_id: system
+---
+
+# `octo init` and `octo push`
+
+## `octoctl octo init`
+
+`octo init` has four mutually exclusive modes: one for end users and three for
+chart authors.
+
+### User deployment
+
+```bash
+octoctl octo init <chart-ref> [dir]
+```
+
+Initializes a deployment in `dir` (default: current working directory) from a
+local path (`./`, `../`, or absolute) or a Git chart reference such as
+`github.com/octocompose/charts/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the
+latest `r<N>` revision, or without `@` for the latest version).
+
+| Flag | Description |
+| --- | --- |
+| `--format <yaml\|cue>` | Config format (`yaml` writes `compose.yaml`, `cue` writes `compose.cue`) |
+| `-t`, `--target <name>[@<op>]` | Target name (default `default`) and optional operator |
+| `-o`, `--operator <op>` | Compose operator (`incus`, `nerdctl`, `podman`, `docker`) |
+| `--cache-dir <dir>` | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`) |
+| `-y`, `--yes` | Skip interactive TOFU signer confirmation prompt |
+
+For Git chart references, `octo init`:
+
+1. Syncs the repository into the local blobless sparse cache and verifies the
+   SSH signature on `HEAD` against the repo's root `signers/`.
+2. Prompts to trust those signers and writes them under
+   `octocompose/signers/<repo>/`.
+3. Pins the repo under `octocompose/sources/<repo>/{url,branch,revision}` and
+   the selected chart version under
+   `octocompose/targets/<target>/versions/<repo>/<subpath>`.
+4. Runs the selected operator's `Init` hook (e.g. Incus remote, Podman
+   connection, `nerdctl` namespace, Docker context) and saves target vars
+   under `octocompose/targets/<target>/`.
+5. Walks the chart's `values` CUE schema, prompting for required fields and
+   emitting defaults as comments.
+6. Runs chart secret generators/prompts (`x-octocompose.generate` / `prompt`)
+   and writes encrypted `secrets/<name>.age` files.
+7. Writes `.gitignore` ignoring `builds/` and `octocompose/`.
+
+### Author modes
+
+| Command | Purpose |
+| --- | --- |
+| `octoctl octo init --charts <dir>` | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `packages/`, `library/`, `apps/`) |
+| `octoctl octo init --chart <dir>` | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default.yaml`) |
+| `octoctl octo init --version <from-dir> <new-ver>` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE |
+
+Use `--module <path>` with `--charts` or standalone `--chart` to set the CUE
+module path (default: `github.com/octocompose/charts`). Local Git config
+(`user.name`, `user.signingkey`) is used to populate maintainer metadata and
+the initial signer key under `signers/`.
+
+---
+
+## `octoctl octo push`
+
+```bash
+octoctl octo push [--dry-run] [--remote <name>] <version-dir>
+```
+
+Validates and publishes a new `<semver>/r<N>` directory under `apps/` or
+`packages/`:
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--dry-run` | `false` | Run all validation, immutability, and signer checks without committing or pushing (usable in CI) |
+| `--remote <name>` | `origin` | Git remote to check immutability against and push to |
+
+Execution steps:
+
+1. Verifies `<version-dir>` ends in a valid `<semver>/r<N>` path inside a CUE
+   module (`cue.mod/module.cue`).
+2. Loads and validates the CUE package; for `apps/`, renders and validates
+   every `examples/*.yaml` against the chart.
+3. For `packages/`, updates the matching `library/<pkg>/v<major>/` (and
+   `library/<pkg>/latest/` when it is the highest overall version) re-export
+   files and validates every app under `apps/` against the updated library.
+4. Fetches `--remote` and aborts if `<version-dir>` already exists on the
+   remote branch (hinting `octoctl octo init --version`).
+5. Verifies `git config gpg.format` is `ssh` and that `user.signingkey`
+   matches a public key in the repo's root `signers/`.
+6. Unless `--dry-run` is set, stages *only* `<version-dir>` (plus updated
+   `library/` files), creates an SSH-signed commit (`git commit -S`), and
+   pushes `HEAD` to `--remote`.

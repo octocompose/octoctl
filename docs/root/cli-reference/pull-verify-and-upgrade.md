@@ -1,0 +1,106 @@
+---
+date: "2026-12-07T23:25:00Z"
+dateCreated: "2026-12-07T23:25:00Z"
+description: Fetch and verify signed chart repositories and safely step deployments across chart versions.
+editor: markdown
+published: true
+tags: []
+title: pull, verify and upgrade
+leafwiki_id: octoCli02
+leafwiki_title: pull, verify and upgrade
+leafwiki_created_at: "2026-12-07T23:25:00Z"
+leafwiki_updated_at: "2026-12-07T23:25:00Z"
+leafwiki_creator_id: system
+leafwiki_last_author_id: system
+---
+
+# `octo pull`, `octo verify`, and `octo upgrade`
+
+## `octoctl octo pull`
+
+```bash
+octoctl octo pull [--repo <host>/<owner>/<repo>] [--cache-dir <dir>]
+```
+
+Fetches chart repositories into the local blobless sparse cache and verifies
+their SSH signature chain.
+
+- **Inside a deployment (with `octocompose/sources/`):**
+  Fetches every pinned repo (or only `--repo`), verifies the full
+  `<old-revision>..HEAD` chain of trust against `octocompose/signers/<repo>/`
+  (accepting `signers/` updates only in commits signed by an already-trusted
+  key), updates `octocompose/signers/<repo>/`, and advances
+  `octocompose/sources/<repo>/revision`.
+- **Standalone (`--repo` with no pinned sources):**
+  Clones/fetches `<host>/<owner>/<repo>` into the cache and verifies its
+  branch `HEAD` against the repo's own root `signers/` (self-anchored chain
+  from the first commit introducing `signers/`).
+
+| Flag | Description |
+| --- | --- |
+| `--repo <host>/<owner>/<repo>` | Filter to one pinned source, or pull an arbitrary chart repo standalone |
+| `--cache-dir <dir>` | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`) |
+
+---
+
+## `octoctl octo verify`
+
+```bash
+octoctl octo verify [--repo <host>/<owner>/<repo>] [--cache-dir <dir>]
+```
+
+Verifies SSH signatures and pinned chart paths.
+
+- **Inside a deployment (with `octocompose/sources/`):**
+  Runs **offline** against the local cache: verifies the pinned `revision`
+  commit against `octocompose/signers/<repo>/` and confirms that every
+  per-target version recorded under `octocompose/targets/*/versions/` exists
+  at that revision.
+- **Standalone (`--repo` with no pinned sources):**
+  Syncs `<host>/<owner>/<repo>` into the cache and verifies its branch `HEAD`
+  against its own root `signers/`.
+
+| Flag | Description |
+| --- | --- |
+| `--repo <host>/<owner>/<repo>` | Filter to one pinned source, or verify an arbitrary chart repo standalone |
+| `--cache-dir <dir>` | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`) |
+
+---
+
+## `octoctl octo upgrade`
+
+```bash
+octoctl [--target <name>[@<op>]] octo upgrade [--to <ver>] [--dry-run] [--cache-dir <dir>]
+```
+
+Steps a chart-backed deployment safely from its current version in
+`octocompose/targets/<target>/versions/` to a newer `<semver>/r<N>` version.
+
+| Flag | Description |
+| --- | --- |
+| `-t`, `--target <name>[@<op>]` | Target to upgrade |
+| `-o`, `--operator <op>` | Compose operator |
+| `--to <ver>` | Target version (`<semver>` or `<semver>/r<N>`); defaults to latest stable |
+| `--dry-run` | Preflight-render every step and print the upgrade plan without touching containers or pins |
+| `--cache-dir <dir>` | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`) |
+
+### Upgrade lifecycle
+
+1. Syncs the chart repository and verifies the `<old-revision>..HEAD` SSH
+   signature chain against `octocompose/signers/<repo>/`.
+2. Plans the version steps (stepping across intermediate minor/major versions
+   so migrations run in order).
+3. **Preflight-renders every step** in dry-run mode before touching any
+   container or pin. If any step cannot produce a valid `compose.yaml`,
+   `octo upgrade` aborts immediately.
+4. With `--dry-run`, prints the plan (`v1.0.0/r1 -> v1.2.0/r1 -> v2.0.0/r1`)
+   and exits.
+5. Otherwise, updates `octocompose/sources/` and `octocompose/signers/`, then
+   for each step:
+   - Updates `octocompose/targets/<target>/versions/`.
+   - Runs any matching `services.<svc>.x-octocompose.init` hooks with
+     `on: upgrade` or `on: always` (filtered by `operators` if set; `exec` and
+     `run` hooks execute through the selected Compose operator).
+   - Runs `up -d` via the selected operator.
+   - If a step fails, rolls back the target version pin to the last completed
+     step (and rolls back the source pin and signers if step 0 failed).

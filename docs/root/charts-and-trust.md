@@ -1,0 +1,112 @@
+---
+date: "2026-12-07T23:25:00Z"
+dateCreated: "2026-12-07T23:25:00Z"
+description: Git-distributed CUE charts monorepo layout, two-level semver/rN immutability, SSH commit verification, source pins, and the local cache.
+editor: markdown
+published: true
+tags: []
+title: Charts and Trust
+leafwiki_id: octoChrt1
+leafwiki_title: Charts and Trust
+leafwiki_created_at: "2026-12-07T23:25:00Z"
+leafwiki_updated_at: "2026-12-07T23:25:00Z"
+leafwiki_creator_id: system
+leafwiki_last_author_id: system
+---
+
+# Charts and Trust
+
+OctoCompose distributes charts as plain Git repositories verified with native
+Git SSH signatures (`gpg.format=ssh`) — no OCI chart registry and no GPG.
+
+## Chart references
+
+Chart references follow Go-style paths with an optional `@<version>` suffix:
+
+- `github.com/octocompose/charts/apps/penpot@v2.19.5/r1` — exact SemVer and
+  packaging revision
+- `github.com/octocompose/charts/apps/penpot@v2.19.5` — latest `r<N>` revision
+  under `v2.19.5/`
+- `github.com/octocompose/charts/apps/penpot@v2.19.5-beta.1/r1` — prerelease
+- `git.example.com/org/charts.git/apps/penpot@v2.19.5/r1` — self-hosted Git
+  server using `.git` to split repo from subpath
+
+## Charts monorepo layout
+
+```text
+charts/
+  cue.mod/
+    module.cue                      # module: "github.com/octocompose/charts"
+  signers/                          # root trust dir, one .pub file per key
+    jochumdev/
+      yubikey-1.pub
+  packages/                         # strictly immutable (<semver>/r<N>)
+    postgres/v15.12.0/r1/
+    redis/v7.4.2/r1/
+  library/                          # mutable floating tracks (re-exports packages/)
+    postgres/{v15,latest}/
+    redis/{v7,latest}/
+  apps/                             # strictly immutable (<semver>/r<N>)
+    penpot/v2.19.5/r1/
+      chart.cue                     # meta: { name, appVersion, description, maintainers }
+      config.cue                    # values: { ... } schema with *defaults
+      services.cue                  # services, secrets, networks, volumes
+      services.incus.cue            # optional engine file (@if(incus))
+      examples/
+        default.yaml                # validated by octo push and CI
+```
+
+- **Two-level `<semver>/r<N>` versioning:** Parent directories are pure
+  SemVer 2.0 (`v2.19.5`, `v2.19.5-beta.1`), ordered with standard
+  `semver.Compare`; `r<N>` tie-breaks on the integer revision (`r1 < r2 < r10`).
+- **Strict immutability:** Already-released directories under `packages/` and
+  `apps/` are never modified — always bump to `r<N+1>` (or a new SemVer) using
+  `octoctl octo init --version`. Enforced by `octo push` and CI.
+- **Native CUE imports:** Because the repo root is a standard CUE module,
+  apps import `library/` or `packages/` directly, and `cue vet` / CUE LSP work
+  out of the box.
+
+## Pinning and local cache
+
+Deployments pin Git sources and per-target chart versions one file per value:
+
+```text
+octocompose/
+  sources/
+    github.com/octocompose/charts/
+      url                           # https://github.com/octocompose/charts.git
+      branch                        # main
+      revision                      # full 40-char commit SHA
+  signers/
+    github.com/octocompose/charts/
+      jochumdev/
+        yubikey-1.pub
+  targets/
+    default@incus/
+      versions/
+        github.com/octocompose/charts/
+          apps/penpot               # v2.19.5/r1
+```
+
+Chart repos are cached locally as **blobless sparse clones**
+(`--filter=blob:none --no-checkout --sparse`) under your OS user cache
+directory (`os.UserCacheDir()`):
+
+- Linux / BSD: `~/.cache/octocompose/repos/<host>/<owner>/<repo>/`
+- macOS: `~/Library/Caches/octocompose/repos/<host>/<owner>/<repo>/`
+- Windows: `%LocalAppData%\octocompose\repos\<host>\<owner>\<repo>\`
+
+Override the cache location with `--cache-dir` or `OCTOCOMPOSE_CACHE_DIR`.
+Keeping full commit headers lets `octoctl` walk `<old-revision>..HEAD` for
+trust verification while downloading only the needed chart blobs.
+
+## SSH chain of trust
+
+- Each chart repo is a single trust domain defined by its root `signers/`
+  directory (one OpenSSH `.pub` file per key).
+- Users bootstrap trust once during `octo init` (TOFU) or with
+  `octo trust add <repo> github:<username>`.
+- On `octo pull` and `octo upgrade`, `octoctl` walks `<old-revision>..HEAD`
+  and verifies every commit touching `signers/` against the **previously
+  trusted** key set before accepting key additions, rotations, or revocations.
+- Commits are verified natively in Go via `golang.org/x/crypto/ssh`.

@@ -1,0 +1,132 @@
+---
+date: "2026-12-07T23:25:00Z"
+dateCreated: "2026-12-07T23:25:00Z"
+description: Build octoctl from source, run a standalone compose.yaml stack, and initialize a chart-backed deployment.
+editor: markdown
+published: true
+tags: []
+title: Getting Started
+leafwiki_id: octoStart
+leafwiki_title: Getting Started
+leafwiki_created_at: "2026-12-07T23:25:00Z"
+leafwiki_updated_at: "2026-12-07T23:25:00Z"
+leafwiki_creator_id: system
+leafwiki_last_author_id: system
+---
+
+# Getting Started
+
+## Prerequisites
+
+- At least one supported Compose runtime installed and reachable:
+  - `incus-compose` (preferred when available)
+  - `nerdctl` (`nerdctl compose`)
+  - `podman` (`podman compose`)
+  - `docker` (`docker compose`)
+- `git` on `$PATH` (required for Git chart repos, `octo pull`, `octo verify`,
+  `octo push`, and `octo upgrade`)
+- Go (to build from source until prebuilt releases are published)
+
+## Install
+
+Build `octoctl` from source and place it on your `$PATH`:
+
+```bash
+git clone https://github.com/octocompose/octoctl.git
+cd octoctl
+just build                      # or: go build -o dist/octoctl ./cmd/octoctl
+install -m 0755 dist/octoctl ~/.local/bin/octoctl
+```
+
+Verify the binary and auto-detected engine:
+
+<!-- doctest:version -->
+
+```bash
+octoctl --version
+```
+
+`octoctl` prints its own version followed by the selected Compose engine's
+version output.
+
+## Standalone mode (plain `compose.yaml`)
+
+You do not need a CUE chart to start using `octoctl`. In any directory with a
+`compose.yaml`, `compose.yml`, `docker-compose.yaml`, or `docker-compose.yml`:
+
+<!-- doctest:file compose.yaml -->
+
+```yaml
+services:
+  app:
+    image: docker.io/library/alpine:3.20
+    command: ["sleep", "infinity"]
+```
+
+<!-- doctest:standalone -->
+
+```bash
+# Validate against the embedded Compose Spec schema
+octoctl octo config validate
+
+# Inspect the rendered compose.yaml (secrets stay redacted)
+octoctl octo config show
+
+# Render builds/<target>/<project>/compose.yaml and start the stack
+octoctl up -d
+
+# Standard Compose commands pass straight through
+octoctl ps
+octoctl logs -f
+octoctl down
+```
+
+To add engine-specific overrides without touching your base file, create a
+`<stem>.<operator>.<ext>` overlay such as `compose.incus.yaml` or
+`compose.podman.yaml`, then run:
+
+```bash
+octoctl --operator podman up -d
+```
+
+## Chart-backed deployment
+
+To deploy from a signed Git CUE chart repository:
+
+<!-- doctest:chart -->
+
+```bash
+octoctl octo init github.com/octocompose/charts/apps/penpot@v2.19.5/r1 ./my-penpot
+```
+
+`octo init` walks you through:
+
+1. Cloning the chart repo into the local blobless sparse cache and verifying
+   its SSH-signed HEAD commit against the repo's root `signers/`.
+2. Prompting (TOFU) to pin those signers under
+   `octocompose/signers/<repo>/`.
+3. Choosing `yaml` (`compose.yaml`, default) or `cue` (`compose.cue`), project
+   name, and Compose operator (running the operator's `Init` prompt, e.g.
+   Incus remote or Docker context).
+4. Prompting for required `values:` fields from the chart's CUE schema and
+   emitting defaults as commented documentation.
+5. Generating or prompting for chart-defined secrets and encrypting them into
+   `secrets/*.age` (when recipients are configured).
+6. Writing `.gitignore` (ignoring `builds/` and `octocompose/` by default).
+
+Then validate and start the stack:
+
+<!-- doctest:chart -->
+
+```bash
+cd ./my-penpot
+octoctl octo config validate
+octoctl up -d
+```
+
+## Next steps
+
+- Review all `octoctl octo` commands in the [CLI Reference](/cli-reference).
+- Learn how overlays, `compose.cue`, and registry rewrites work in
+  [Configuration](/configuration).
+- Set up encrypted `.age` secrets and per-target keys in [Secrets](/secrets).
