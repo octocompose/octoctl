@@ -1,0 +1,118 @@
+package nerdctl
+
+import (
+	"context"
+	"os"
+	"os/exec"
+
+	"github.com/octocompose/octoctl/octo"
+)
+
+const binName = "nerdctl"
+
+// Operator drives nerdctl compose.
+type Operator struct {
+	eng *octo.Engine
+}
+
+// New constructs a nerdctl compose operator bound to eng.
+func New(eng *octo.Engine) *Operator {
+	return &Operator{eng: eng}
+}
+
+// Name returns "nerdctl".
+func (o *Operator) Name() string {
+	return "nerdctl"
+}
+
+// Available reports whether nerdctl is installed and reachable.
+func (o *Operator) Available(ctx context.Context) bool {
+	_, err := exec.LookPath(binName)
+	if err != nil {
+		return false
+	}
+
+	_, err = octo.ExecOutput(ctx, o.eng.Cwd, nil, binName, "info")
+	return err == nil
+}
+
+// Exists reports whether project already exists on nerdctl compose.
+func (o *Operator) Exists(ctx context.Context, project string, target string) (bool, error) {
+	extraEnv, err := o.targetEnv(target)
+	if err != nil {
+		return false, err
+	}
+
+	out, err := octo.ExecOutput(ctx, o.eng.Cwd, extraEnv, binName, "compose", "ls", "--all", "--format", "json")
+	if err != nil {
+		return false, err
+	}
+
+	return octo.ProjectExistsInJSON(out, project)
+}
+
+// Init prompts for the nerdctl namespace and persists it under TargetDir(target).
+func (o *Operator) Init(_ context.Context, target string) error {
+	ns, err := o.eng.PromptLine("nerdctl namespace", "default")
+	if err != nil {
+		return err
+	}
+	if ns == "" || ns == "default" {
+		return nil
+	}
+
+	return octo.WriteVar(o.eng.TargetDir(target), "namespace", ns)
+}
+
+// Run classifies eng.Args, renders if needed, fires lifecycle hooks, and invokes nerdctl compose.
+func (o *Operator) Run(ctx context.Context, target string) error {
+	command, class := octo.ClassifyArgs(o.eng.Args, nil)
+
+	var composeFile string
+	var err error
+	switch class {
+	case octo.ClassDeploy, octo.ClassRender:
+		composeFile, err = o.eng.Render(ctx, target)
+	case octo.ClassRuntime:
+		composeFile, err = o.eng.EnsureRendered(ctx, target)
+	case octo.ClassDirect, octo.ClassHelp, octo.ClassVersion:
+	}
+	if err != nil {
+		return err
+	}
+
+	extraEnv, err := o.targetEnv(target)
+	if err != nil {
+		return err
+	}
+
+	err = o.eng.Before(ctx, class, target, command)
+	if err != nil {
+		return err
+	}
+
+	argv := make([]string, 0, len(o.eng.Args)+3)
+	argv = append(argv, "compose")
+	if composeFile != "" {
+		argv = append(argv, "-f", composeFile)
+	}
+	argv = append(argv, o.eng.Args...)
+
+	runErr := o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)
+	return o.eng.After(ctx, class, target, command, runErr)
+}
+
+func (o *Operator) targetEnv(target string) ([]string, error) {
+	envNS, _ := os.LookupEnv("NERDCTL_NAMESPACE")
+	envContainerdNS, _ := os.LookupEnv("CONTAINERD_NAMESPACE")
+	if envNS != "" || envContainerdNS != "" {
+		return nil, nil
+	}
+
+	ns, err := octo.ReadVar(o.eng.TargetDir(target), "namespace")
+	if err != nil || ns == "" {
+		return nil, err
+	}
+
+	return []string{"NERDCTL_NAMESPACE=" + ns}, nil
+}

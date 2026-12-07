@@ -1,0 +1,131 @@
+package incus
+
+import (
+	"context"
+	"os"
+	"os/exec"
+
+	"github.com/octocompose/octoctl/octo"
+)
+
+const binName = "incus-compose"
+
+var classOverrides = map[string]octo.Class{
+	"healthd":      octo.ClassDirect,
+	"dns":          octo.ClassDirect,
+	"self-update":  octo.ClassDirect,
+	"backup":       octo.ClassRuntime,
+	"restore":      octo.ClassRuntime,
+	"list":         octo.ClassRuntime,
+	"port-forward": octo.ClassRuntime,
+	"incus":        octo.ClassRuntime,
+}
+
+// Operator drives incus-compose.
+type Operator struct {
+	eng *octo.Engine
+}
+
+// New constructs an incus-compose operator bound to eng.
+func New(eng *octo.Engine) *Operator {
+	return &Operator{eng: eng}
+}
+
+// Name returns "incus".
+func (o *Operator) Name() string {
+	return "incus"
+}
+
+// Available reports whether incus-compose is installed and its daemon is reachable.
+func (o *Operator) Available(ctx context.Context) bool {
+	_, err := exec.LookPath(binName)
+	if err != nil {
+		return false
+	}
+
+	_, err = octo.ExecOutput(ctx, o.eng.Cwd, nil, binName, "ls", "-q")
+	return err == nil
+}
+
+// Exists reports whether project already exists on incus-compose.
+func (o *Operator) Exists(ctx context.Context, project string, target string) (bool, error) {
+	extraEnv, err := o.targetEnv(target)
+	if err != nil {
+		return false, err
+	}
+
+	out, err := octo.ExecOutput(ctx, o.eng.Cwd, extraEnv, binName, "ls", "--all", "--format", "json")
+	if err != nil {
+		return false, err
+	}
+
+	return octo.ProjectExistsInJSON(out, project)
+}
+
+// Init prompts for the Incus remote and persists it under TargetDir(target).
+func (o *Operator) Init(_ context.Context, target string) error {
+	remote, err := o.eng.PromptLine("Incus remote", "local")
+	if err != nil {
+		return err
+	}
+	if remote == "" || remote == "local" {
+		return nil
+	}
+
+	return octo.WriteVar(o.eng.TargetDir(target), "remote", remote)
+}
+
+// Run classifies eng.Args, renders if needed, fires lifecycle hooks, and invokes incus-compose.
+func (o *Operator) Run(ctx context.Context, target string) error {
+	command, class := octo.ClassifyArgs(o.eng.Args, classOverrides)
+
+	var composeFile string
+	var err error
+	switch class {
+	case octo.ClassDeploy, octo.ClassRender:
+		composeFile, err = o.eng.Render(ctx, target)
+	case octo.ClassRuntime:
+		composeFile, err = o.eng.EnsureRendered(ctx, target)
+	case octo.ClassDirect, octo.ClassHelp, octo.ClassVersion:
+	}
+	if err != nil {
+		return err
+	}
+
+	extraEnv, err := o.targetEnv(target)
+	if err != nil {
+		return err
+	}
+
+	err = o.eng.Before(ctx, class, target, command)
+	if err != nil {
+		return err
+	}
+
+	argv := make([]string, 0, len(o.eng.Args)+2)
+	if composeFile != "" {
+		argv = append(argv, "-f", composeFile)
+	}
+	if class == octo.ClassVersion && len(o.eng.Args) == 1 && (o.eng.Args[0] == "--version" || o.eng.Args[0] == "-v") {
+		argv = append(argv, "version")
+	} else {
+		argv = append(argv, o.eng.Args...)
+	}
+
+	runErr := o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)
+	return o.eng.After(ctx, class, target, command, runErr)
+}
+
+func (o *Operator) targetEnv(target string) ([]string, error) {
+	envRemote, _ := os.LookupEnv("INCUS_REMOTE")
+	if envRemote != "" {
+		return nil, nil
+	}
+
+	remote, err := octo.ReadVar(o.eng.TargetDir(target), "remote")
+	if err != nil || remote == "" {
+		return nil, err
+	}
+
+	return []string{"INCUS_REMOTE=" + remote}, nil
+}

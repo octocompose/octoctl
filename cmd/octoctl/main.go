@@ -1,0 +1,200 @@
+// Package main provides the octoctl command-line entrypoint.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/octocompose/octoctl/config"
+	"github.com/octocompose/octoctl/octo"
+	"github.com/octocompose/octoctl/operator"
+)
+
+var version = "dev"
+
+type globalFlags struct {
+	target           string
+	targetExplicit   bool
+	operator         string
+	operatorExplicit bool
+}
+
+func main() {
+	cwd, err := os.Getwd()
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	eng := octo.NewEngine(cwd, os.Args[1:])
+	err = run(context.Background(), eng)
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			os.Exit(exitErr.ExitCode())
+		}
+		_, _ = fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, eng *octo.Engine) error {
+	flags, rest, err := peelGlobalFlags(eng.Args)
+	if err != nil {
+		return err
+	}
+	eng.Args = rest
+
+	if len(eng.Args) > 0 && eng.Args[0] == "octo" {
+		return runOctoCLI(ctx, eng, flags, eng.Args[1:])
+	}
+
+	eng.AddBefore(octo.ClassHelp, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
+		return printOctoHelp(eng.Out)
+	})
+	eng.AddBefore(octo.ClassVersion, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
+		return printOctoVersion(eng.Out)
+	})
+
+	_, class := octo.ClassifyArgs(eng.Args, nil)
+	projectless := class == octo.ClassHelp || class == octo.ClassVersion || class == octo.ClassDirect
+
+	target, op, err := resolveForEngine(ctx, eng, flags.target, flags.operator, projectless)
+	if err != nil {
+		if errors.Is(err, octo.ErrNoOperator) {
+			if class == octo.ClassHelp {
+				return printOctoHelp(eng.Out)
+			}
+			if class == octo.ClassVersion {
+				return printOctoVersion(eng.Out)
+			}
+		}
+		return err
+	}
+
+	return op.Run(ctx, target)
+}
+
+func peelGlobalFlags(args []string) (globalFlags, []string, error) {
+	envTarget, _ := os.LookupEnv("OCTOCOMPOSE_TARGET")
+	envOperator, _ := os.LookupEnv("OCTOCOMPOSE_OPERATOR")
+	flags := globalFlags{
+		target:   strings.TrimSpace(envTarget),
+		operator: strings.TrimSpace(envOperator),
+	}
+
+	i := 0
+	for i < len(args) {
+		arg := args[i]
+		name, val, hasEq := strings.Cut(arg, "=")
+
+		switch name {
+		case "--target", "-t":
+			v, next, err := takeFlagValue(args, i, val, hasEq)
+			if err != nil {
+				return globalFlags{}, nil, err
+			}
+			flags.target = v
+			flags.targetExplicit = true
+			i = next
+		case "--operator", "-o":
+			v, next, err := takeFlagValue(args, i, val, hasEq)
+			if err != nil {
+				return globalFlags{}, nil, err
+			}
+			flags.operator = v
+			flags.operatorExplicit = true
+			i = next
+		default:
+			return flags, args[i:], nil
+		}
+	}
+
+	return flags, nil, nil
+}
+
+func takeFlagValue(args []string, i int, inlineVal string, hasEq bool) (string, int, error) {
+	if hasEq {
+		return inlineVal, i + 1, nil
+	}
+	if i+1 >= len(args) {
+		return "", 0, fmt.Errorf("flag %s requires a value", args[i])
+	}
+
+	return args[i+1], i + 2, nil
+}
+
+func resolveForEngine(
+	ctx context.Context,
+	eng *octo.Engine,
+	targetArg string,
+	operatorArg string,
+	projectless bool,
+) (string, octo.Operator, error) {
+	globalCfg, err := config.LoadGlobal(eng.GlobalConfigPath)
+	if err != nil {
+		return "", nil, err
+	}
+
+	projectName, deployOp := config.Peek(eng.Cwd)
+	configuredOp := globalCfg.Operator
+	if deployOp != "" {
+		configuredOp = deployOp
+	}
+
+	projectHint := projectName
+	if projectHint == "" && !projectless {
+		_, discErr := config.Discover(eng.Cwd, "")
+		if discErr == nil {
+			projectHint = filepath.Base(eng.Cwd)
+		}
+	}
+
+	return octo.Resolve(ctx, eng.Cwd, operator.All(eng), octo.ResolveOptions{
+		TargetArg:    targetArg,
+		OperatorArg:  operatorArg,
+		ConfiguredOp: configuredOp,
+		ProjectHint:  projectHint,
+		Projectless:  projectless,
+		AllowFresh:   true,
+	})
+}
+
+func printOctoVersion(w io.Writer) error {
+	_, err := fmt.Fprintf(w, "octoctl %s\n", version)
+	return err
+}
+
+func printOctoHelp(w io.Writer) error {
+	_, err := fmt.Fprintf(w, `octoctl %s - Compose lifecycle and chart manager
+
+Leading global options (must appear before the Compose command; octoctl
+consumes them and does NOT forward them to the engine):
+  -t, --target <name>[@<op>]   Target name and optional operator [$OCTOCOMPOSE_TARGET]
+  -o, --operator <op>          Compose operator (incus|nerdctl|podman|docker) [$OCTOCOMPOSE_OPERATOR]
+
+octo is reserved: "octoctl octo ..." runs the OctoCompose management commands
+below and never reaches the engine. Everything else - including top-level
+--help/--version and any flags after the subcommand - is forwarded verbatim to
+the selected Compose engine (to pass an engine flag spelled like a global
+option, put it after the subcommand: octoctl up --target x).
+
+OctoCompose commands:
+  octoctl octo init <chart-ref> [dir]     Initialize a deployment (or --charts/--chart/--version)
+  octoctl octo push <version-dir>         Validate, SSH-sign, and publish a chart version
+  octoctl octo upgrade [--dry-run]        Safely step deployment across chart versions
+  octoctl octo config validate [--json]   Validate compose file and chart schema
+  octoctl octo config show                Render merged compose.yaml (secrets redacted)
+  octoctl octo config diff                Diff rendered compose.yaml against last build
+  octoctl octo trust add|remove|list      Manage trusted SSH signers per chart repo
+  octoctl octo chart sync-signers         Sync chart repo signers/ from GitHub collaborators
+
+`, version)
+	return err
+}

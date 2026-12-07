@@ -1,0 +1,139 @@
+package docker
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/octocompose/octoctl/octo"
+)
+
+const binName = "docker"
+
+// Operator drives docker compose.
+type Operator struct {
+	eng *octo.Engine
+}
+
+// New constructs a docker compose operator bound to eng.
+func New(eng *octo.Engine) *Operator {
+	return &Operator{eng: eng}
+}
+
+// Name returns "docker".
+func (o *Operator) Name() string {
+	return "docker"
+}
+
+// Available reports whether docker, its compose plugin, and its daemon are reachable.
+func (o *Operator) Available(ctx context.Context) bool {
+	_, err := exec.LookPath(binName)
+	if err != nil {
+		return false
+	}
+
+	_, err = octo.ExecOutput(ctx, o.eng.Cwd, nil, binName, "compose", "version")
+	if err != nil {
+		return false
+	}
+
+	_, err = octo.ExecOutput(ctx, o.eng.Cwd, nil, binName, "info")
+	return err == nil
+}
+
+// Exists reports whether project already exists on docker compose.
+func (o *Operator) Exists(ctx context.Context, project string, target string) (bool, error) {
+	extraEnv, _, err := o.targetEnv(target)
+	if err != nil {
+		return false, err
+	}
+
+	out, err := octo.ExecOutput(ctx, o.eng.Cwd, extraEnv, binName, "compose", "ls", "--all", "--format", "json")
+	if err != nil {
+		return false, err
+	}
+
+	return octo.ProjectExistsInJSON(out, project)
+}
+
+// Init prompts for the Docker context and persists it under TargetDir(target).
+func (o *Operator) Init(_ context.Context, target string) error {
+	ctxName, err := o.eng.PromptLine("Docker context", "default")
+	if err != nil {
+		return err
+	}
+	if ctxName == "" || ctxName == "default" {
+		return nil
+	}
+
+	return octo.WriteVar(o.eng.TargetDir(target), "context", ctxName)
+}
+
+// Run classifies eng.Args, renders if needed, enforces remote guards, and invokes docker compose.
+func (o *Operator) Run(ctx context.Context, target string) error {
+	command, class := octo.ClassifyArgs(o.eng.Args, nil)
+
+	var composeFile string
+	var err error
+	switch class {
+	case octo.ClassDeploy, octo.ClassRender:
+		composeFile, err = o.eng.Render(ctx, target)
+	case octo.ClassRuntime:
+		composeFile, err = o.eng.EnsureRendered(ctx, target)
+	case octo.ClassDirect, octo.ClassHelp, octo.ClassVersion:
+	}
+	if err != nil {
+		return err
+	}
+
+	extraEnv, remote, err := o.targetEnv(target)
+	if err != nil {
+		return err
+	}
+
+	err = o.eng.Before(ctx, class, target, command)
+	if err != nil {
+		return err
+	}
+
+	if remote && composeFile != "" {
+		hasLocal, checkErr := octo.HasLocalFiles(composeFile)
+		if checkErr != nil {
+			return checkErr
+		}
+		if hasLocal {
+			return fmt.Errorf("%w: remote docker context cannot mount local files from %s", octo.ErrRemoteLocalFiles, composeFile)
+		}
+	}
+
+	argv := make([]string, 0, len(o.eng.Args)+3)
+	argv = append(argv, "compose")
+	if composeFile != "" {
+		argv = append(argv, "-f", composeFile)
+	}
+	argv = append(argv, o.eng.Args...)
+
+	runErr := o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)
+	return o.eng.After(ctx, class, target, command, runErr)
+}
+
+func (o *Operator) targetEnv(target string) ([]string, bool, error) {
+	hostEnv, _ := os.LookupEnv("DOCKER_HOST")
+	ctxEnv, _ := os.LookupEnv("DOCKER_CONTEXT")
+	host := strings.TrimSpace(hostEnv)
+	envCtx := strings.TrimSpace(ctxEnv)
+
+	if host != "" || envCtx != "" {
+		remote := (envCtx != "" && envCtx != "default") || (host != "" && !strings.HasPrefix(host, "unix://"))
+		return nil, remote, nil
+	}
+
+	ctxName, err := octo.ReadVar(o.eng.TargetDir(target), "context")
+	if err != nil || ctxName == "" {
+		return nil, false, err
+	}
+
+	return []string{"DOCKER_CONTEXT=" + ctxName}, ctxName != "default", nil
+}

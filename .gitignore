@@ -1,0 +1,7 @@
+dist/
+builds/
+octocompose/
+.vscode/
+*.test
+coverage.out
+work/

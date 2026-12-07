@@ -1,0 +1,239 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/urfave/cli/v3"
+
+	"github.com/octocompose/octoctl/octo"
+	"github.com/octocompose/octoctl/render"
+)
+
+func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args []string) error {
+	targetFlags := func() []cli.Flag {
+		return []cli.Flag{
+			&cli.StringFlag{
+				Name:    "target",
+				Aliases: []string{"t"},
+				Usage:   "Target name and optional operator (<name>[@<op>])",
+			},
+			&cli.StringFlag{
+				Name:    "operator",
+				Aliases: []string{"o"},
+				Usage:   "Compose operator (incus, nerdctl, podman, docker)",
+			},
+		}
+	}
+
+	resolveCmdTarget := func(ctx context.Context, cmd *cli.Command) (string, error) {
+		targetArg, operatorArg, err := mergeOctoFlags(leading, cmd)
+		if err != nil {
+			return "", err
+		}
+		target, _, err := resolveForEngine(ctx, eng, targetArg, operatorArg, false)
+		return target, err
+	}
+
+	commands := []*cli.Command{
+		{
+			Name:  "config",
+			Usage: "Validate, inspect, and diff rendered Compose configurations",
+			Flags: targetFlags(),
+			Commands: []*cli.Command{
+				{
+					Name:  "validate",
+					Usage: "Validate Compose file, overlays, and chart schema",
+					Flags: append(targetFlags(), &cli.BoolFlag{
+						Name:  "json",
+						Usage: "Emit structured JSON output",
+					}),
+					Action: func(ctx context.Context, cmd *cli.Command) error {
+						target, err := resolveCmdTarget(ctx, cmd)
+						if err != nil {
+							return err
+						}
+
+						res, err := render.Build(ctx, render.Options{
+							Cwd:              eng.Cwd,
+							Target:           target,
+							GlobalConfigPath: eng.GlobalConfigPath,
+							DryRun:           true,
+						})
+						if err != nil {
+							return err
+						}
+
+						if cmd.Bool("json") {
+							payload := struct {
+								Valid   bool   `json:"valid"`
+								Target  string `json:"target"`
+								Project string `json:"project"`
+							}{
+								Valid:   true,
+								Target:  target,
+								Project: res.Project,
+							}
+							enc := json.NewEncoder(eng.Out)
+							enc.SetIndent("", "  ")
+							return enc.Encode(payload)
+						}
+
+						_, err = fmt.Fprintf(eng.Out, "valid (%s, project: %s)\n", target, res.Project)
+						return err
+					},
+				},
+				{
+					Name:  "show",
+					Usage: "Render merged compose.yaml to stdout without decrypting secrets",
+					Flags: targetFlags(),
+					Action: func(ctx context.Context, cmd *cli.Command) error {
+						target, err := resolveCmdTarget(ctx, cmd)
+						if err != nil {
+							return err
+						}
+
+						res, err := render.Build(ctx, render.Options{
+							Cwd:              eng.Cwd,
+							Target:           target,
+							GlobalConfigPath: eng.GlobalConfigPath,
+							DryRun:           true,
+						})
+						if err != nil {
+							return err
+						}
+
+						_, err = eng.Out.Write(res.YAML)
+						return err
+					},
+				},
+				{
+					Name:  "diff",
+					Usage: "Show diff between last rendered build and current configuration",
+					Flags: targetFlags(),
+					Action: func(ctx context.Context, cmd *cli.Command) error {
+						target, err := resolveCmdTarget(ctx, cmd)
+						if err != nil {
+							return err
+						}
+
+						res, err := render.Build(ctx, render.Options{
+							Cwd:              eng.Cwd,
+							Target:           target,
+							GlobalConfigPath: eng.GlobalConfigPath,
+							DryRun:           true,
+						})
+						if err != nil {
+							return err
+						}
+
+						oldYAML, err := readPreviousBuild(eng.Cwd, target, res.Project)
+						if err != nil {
+							return err
+						}
+
+						diff := unifiedDiff(
+							filepath.Join("builds", target, res.Project, "compose.yaml"),
+							"rendered/compose.yaml",
+							oldYAML,
+							res.YAML,
+						)
+						if diff == "" {
+							return nil
+						}
+
+						_, err = eng.Out.Write([]byte(diff))
+						return err
+					},
+				},
+			},
+		},
+		trustCommand(eng),
+		chartCommand(eng),
+		initCommand(eng, leading),
+		pushCommand(eng),
+		upgradeCommand(eng, leading),
+	}
+
+	if version != "latest" && selfUpdateWritable() {
+		commands = append(commands, selfUpdateCommand(eng))
+	}
+
+	app := &cli.Command{
+		Name:      "octo",
+		Usage:     "OctoCompose management commands",
+		Writer:    eng.Out,
+		ErrWriter: eng.Err,
+		Flags:     targetFlags(),
+		Commands:  commands,
+	}
+
+	argv := make([]string, 0, len(args)+1)
+	argv = append(argv, "octo")
+	argv = append(argv, args...)
+
+	return app.Run(ctx, argv)
+}
+
+func mergeOctoFlags(leading globalFlags, cmd *cli.Command) (string, string, error) {
+	targetArg := leading.target
+	operatorArg := leading.operator
+
+	subTarget := collectFlagValue(cmd, "target")
+	if subTarget != "" {
+		if leading.targetExplicit && leading.target != subTarget {
+			return "", "", fmt.Errorf("%w: conflicting --target values %q and %q", octo.ErrConflictingTarget, leading.target, subTarget)
+		}
+		targetArg = subTarget
+	}
+
+	subOp := collectFlagValue(cmd, "operator")
+	if subOp != "" {
+		if leading.operatorExplicit && leading.operator != subOp {
+			return "", "", fmt.Errorf("%w: conflicting --operator values %q and %q", octo.ErrConflictingOperator, leading.operator, subOp)
+		}
+		operatorArg = subOp
+	}
+
+	return targetArg, operatorArg, nil
+}
+
+func collectFlagValue(cmd *cli.Command, name string) string {
+	var found string
+	for _, c := range cmd.Lineage() {
+		if c.IsSet(name) {
+			val := c.String(name)
+			if found == "" {
+				found = val
+			}
+		}
+	}
+
+	return found
+}
+
+func readPreviousBuild(cwd string, target string, project string) ([]byte, error) {
+	buildsRoot, err := os.OpenRoot(filepath.Join(cwd, "builds"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("opening builds dir: %w", err)
+	}
+	defer func() { _ = buildsRoot.Close() }()
+
+	rel := filepath.Join(target, project, "compose.yaml")
+	data, err := buildsRoot.ReadFile(rel)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("reading previous build %s: %w", rel, err)
+	}
+
+	return data, nil
+}

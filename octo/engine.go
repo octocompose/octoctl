@@ -1,0 +1,338 @@
+package octo
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/octocompose/octoctl/config"
+	"github.com/octocompose/octoctl/render"
+)
+
+// Class groups Compose commands by the octoctl lifecycle hooks they need.
+type Class string
+
+const (
+	// ClassDeploy renders and runs deploy lifecycle hooks (up).
+	ClassDeploy Class = "deploy"
+	// ClassRender always re-renders compose.yaml before invoking the engine.
+	ClassRender Class = "render"
+	// ClassRuntime uses an existing rendered compose.yaml or renders if missing.
+	ClassRuntime Class = "runtime"
+	// ClassDirect invokes the engine without a project or compose file.
+	ClassDirect Class = "direct"
+	// ClassHelp runs top-level help hooks before forwarding to the engine.
+	ClassHelp Class = "help"
+	// ClassVersion runs version hooks before forwarding to the engine.
+	ClassVersion Class = "version"
+)
+
+// HookFunc runs before (FIFO) or after (LIFO) a command class.
+type HookFunc func(ctx context.Context, class Class, target string, command string, err error) error
+
+// Operator drives a single Compose engine; constructed with *Engine via operator.NewOperator.
+type Operator interface {
+	// Name returns the operator identifier ("incus", "nerdctl", "podman", "docker").
+	Name() string
+
+	// Available reports whether the engine binary is installed and reachable.
+	Available(ctx context.Context) bool
+
+	// Exists reports whether project already exists on this engine (target may be "").
+	Exists(ctx context.Context, project string, target string) (bool, error)
+
+	// Init prompts via Engine I/O for engine-specific target vars and writes them under TargetDir(target).
+	Init(ctx context.Context, target string) error
+
+	// Run parses Engine.Args, renders via Engine, fires Before/After hooks, and invokes the engine CLI.
+	Run(ctx context.Context, target string) error
+}
+
+// Engine is the OctoEngine hook runner, working directory, argv, and I/O handle.
+type Engine struct {
+	Cwd              string
+	Args             []string
+	In               io.Reader
+	Out              io.Writer
+	Err              io.Writer
+	Interactive      bool
+	GlobalConfigPath string
+	CacheDir         string
+
+	before map[Class]HookFunc
+	after  map[Class]HookFunc
+}
+
+// NewEngine constructs an Engine with default standard I/O streams.
+func NewEngine(cwd string, args []string) *Engine {
+	globalPath, _ := config.GlobalConfigPath()
+
+	return &Engine{
+		Cwd:              cwd,
+		Args:             args,
+		In:               os.Stdin,
+		Out:              os.Stdout,
+		Err:              os.Stderr,
+		Interactive:      isTerminal(os.Stdin),
+		GlobalConfigPath: globalPath,
+		before:           make(map[Class]HookFunc),
+		after:            make(map[Class]HookFunc),
+	}
+}
+
+// AddBefore chains fn to run before class in FIFO order; a non-nil error aborts.
+func (e *Engine) AddBefore(class Class, fn HookFunc) {
+	prev := e.before[class]
+	if prev == nil {
+		e.before[class] = fn
+		return
+	}
+
+	e.before[class] = func(ctx context.Context, c Class, target string, command string, err error) error {
+		err = prev(ctx, c, target, command, err)
+		if err != nil {
+			return err
+		}
+
+		return fn(ctx, c, target, command, nil)
+	}
+}
+
+// AddAfter chains fn to run after class in LIFO order, passing the error down.
+func (e *Engine) AddAfter(class Class, fn HookFunc) {
+	prev := e.after[class]
+	if prev == nil {
+		e.after[class] = fn
+		return
+	}
+
+	e.after[class] = func(ctx context.Context, c Class, target string, command string, err error) error {
+		err = fn(ctx, c, target, command, err)
+		return prev(ctx, c, target, command, err)
+	}
+}
+
+// Before fires before hooks for class in FIFO order.
+func (e *Engine) Before(ctx context.Context, class Class, target string, command string) error {
+	if e == nil {
+		return nil
+	}
+
+	fn := e.before[class]
+	if fn != nil {
+		return fn(ctx, class, target, command, nil)
+	}
+
+	return nil
+}
+
+// After fires after hooks for class in LIFO order.
+func (e *Engine) After(ctx context.Context, class Class, target string, command string, err error) error {
+	if e == nil {
+		return err
+	}
+
+	fn := e.after[class]
+	if fn != nil {
+		err = fn(ctx, class, target, command, err)
+	}
+
+	return err
+}
+
+// TargetDir returns octocompose/targets/<target> under e.Cwd (or "" if target is empty).
+func (e *Engine) TargetDir(target string) string {
+	if target == "" {
+		return ""
+	}
+
+	return filepath.Join(e.Cwd, "octocompose", "targets", target)
+}
+
+// Render evaluates config, chart, and secrets for target and writes builds/<target>/<project>/compose.yaml.
+func (e *Engine) Render(ctx context.Context, target string) (string, error) {
+	res, err := render.Build(ctx, render.Options{
+		Cwd:              e.Cwd,
+		Target:           target,
+		GlobalConfigPath: e.GlobalConfigPath,
+		CacheDir:         e.CacheDir,
+	})
+	if err != nil {
+		return "", err
+	}
+
+	return res.ComposeFile, nil
+}
+
+// EnsureRendered returns an existing builds/<target>/<project>/compose.yaml if present, or calls Render.
+func (e *Engine) EnsureRendered(ctx context.Context, target string) (string, error) {
+	if target != "" {
+		targetDir := filepath.Join(e.Cwd, "builds", target)
+		entries, err := os.ReadDir(targetDir)
+		if err == nil {
+			var found string
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					continue
+				}
+				candidate := filepath.Join(targetDir, entry.Name(), "compose.yaml")
+				info, statErr := os.Stat(candidate)
+				if statErr == nil && !info.IsDir() {
+					if found != "" {
+						found = ""
+						break
+					}
+					found = candidate
+				}
+			}
+			if found != "" {
+				return found, nil
+			}
+		}
+	}
+
+	return e.Render(ctx, target)
+}
+
+// ClassifyArgs identifies the Compose subcommand and lifecycle Class while preserving all flags verbatim.
+func ClassifyArgs(args []string, overrides map[string]Class) (string, Class) {
+	if len(args) == 0 {
+		return "", ClassHelp
+	}
+
+	limit := len(args)
+	for i, arg := range args {
+		if arg == "--" {
+			limit = i
+			break
+		}
+	}
+
+	cmdIdx := -1
+	cmdClass := ClassRuntime
+	firstPositional := -1
+	for i := 0; i < limit; i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" {
+			if firstPositional == -1 {
+				return "help", ClassHelp
+			}
+			continue
+		}
+		if arg == "-v" || arg == "--version" {
+			if firstPositional == -1 {
+				return "version", ClassVersion
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+
+		if firstPositional == -1 {
+			firstPositional = i
+		}
+		class, ok := knownClass(arg, overrides)
+		if ok {
+			cmdIdx = i
+			cmdClass = class
+			break
+		}
+	}
+
+	if cmdIdx == -1 {
+		if firstPositional == -1 {
+			return "", ClassHelp
+		}
+		cmdIdx = firstPositional
+	}
+
+	cmd := args[cmdIdx]
+	for _, arg := range args[cmdIdx+1 : limit] {
+		if arg == "-h" || arg == "--help" {
+			return cmd, ClassDirect
+		}
+	}
+
+	return cmd, cmdClass
+}
+
+func knownClass(cmd string, overrides map[string]Class) (Class, bool) {
+	if class, ok := overrides[cmd]; ok {
+		return class, true
+	}
+
+	switch cmd {
+	case "help":
+		return ClassHelp, true
+	case "version":
+		return ClassVersion, true
+	case "ls":
+		return ClassDirect, true
+	case "up":
+		return ClassDeploy, true
+	case "build", "create", "pull", "push", "run", "watch", "images", "config":
+		return ClassRender, true
+	case "down", "stop", "start", "restart", "kill", "rm", "pause", "unpause",
+		"ps", "logs", "exec", "top", "port", "cp", "events", "wait", "attach", "stats":
+		return ClassRuntime, true
+	default:
+		return "", false
+	}
+}
+
+func isTerminal(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+
+	return info.Mode()&os.ModeCharDevice != 0
+}
+
+// PromptLine writes a prompt to e.Out and reads one trimmed line from e.In, falling back to defaultVal.
+func (e *Engine) PromptLine(label string, defaultVal string) (string, error) {
+	if defaultVal != "" {
+		_, err := fmt.Fprintf(e.Out, "%s [%s]: ", label, defaultVal)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		_, err := fmt.Fprintf(e.Out, "%s: ", label)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	var buf []byte
+	one := make([]byte, 1)
+	for {
+		n, err := e.In.Read(one)
+		if n > 0 {
+			if one[0] == '\n' {
+				break
+			}
+			buf = append(buf, one[0])
+		}
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			return "", err
+		}
+	}
+
+	val := strings.TrimSpace(string(buf))
+	if val == "" {
+		return defaultVal, nil
+	}
+
+	return val, nil
+}
