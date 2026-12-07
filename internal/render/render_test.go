@@ -17,11 +17,11 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/octocompose/octoctl/config"
-	"github.com/octocompose/octoctl/git"
-	"github.com/octocompose/octoctl/render"
-	"github.com/octocompose/octoctl/secrets"
-	"github.com/octocompose/octoctl/trust"
+	"github.com/octocompose/octoctl/internal/config"
+	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/render"
+	"github.com/octocompose/octoctl/internal/secrets"
+	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func encryptSecret(t *testing.T, plaintext []byte, recipient age.Recipient) []byte {

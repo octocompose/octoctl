@@ -13,9 +13,9 @@ import (
 	"cuelang.org/go/cue/load"
 	"github.com/urfave/cli/v3"
 
-	"github.com/octocompose/octoctl/git"
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/trust"
+	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func pushCommand(eng *octo.Engine) *cli.Command {

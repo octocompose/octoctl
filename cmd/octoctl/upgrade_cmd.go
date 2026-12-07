@@ -10,12 +10,12 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/octocompose/octoctl/config"
-	"github.com/octocompose/octoctl/git"
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/operator"
-	"github.com/octocompose/octoctl/render"
-	"github.com/octocompose/octoctl/trust"
+	"github.com/octocompose/octoctl/internal/config"
+	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/operator"
+	"github.com/octocompose/octoctl/internal/render"
+	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {

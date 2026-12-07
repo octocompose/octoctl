@@ -3,11 +3,11 @@ package operator
 import (
 	"fmt"
 
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/operator/docker"
-	"github.com/octocompose/octoctl/operator/incus"
-	"github.com/octocompose/octoctl/operator/nerdctl"
-	"github.com/octocompose/octoctl/operator/podman"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/operator/docker"
+	"github.com/octocompose/octoctl/internal/operator/incus"
+	"github.com/octocompose/octoctl/internal/operator/nerdctl"
+	"github.com/octocompose/octoctl/internal/operator/podman"
 )
 
 // All returns all built-in operators in reverse-popularity ranking order.

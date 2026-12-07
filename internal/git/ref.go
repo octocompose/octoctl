@@ -6,7 +6,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/octocompose/octoctl/config"
+	"github.com/octocompose/octoctl/internal/config"
 )
 
 var (

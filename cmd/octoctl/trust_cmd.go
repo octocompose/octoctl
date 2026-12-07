@@ -9,8 +9,8 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/trust"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func trustCommand(eng *octo.Engine) *cli.Command {

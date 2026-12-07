@@ -9,9 +9,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/git"
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/trust"
+	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/trust"
 )
 
 const testChartsRepo = "example.com/team/charts"

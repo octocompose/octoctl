@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/octocompose/octoctl/octo"
+	"github.com/octocompose/octoctl/internal/octo"
 )
 
 const binName = "nerdctl"

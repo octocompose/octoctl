@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/octo"
+	"github.com/octocompose/octoctl/internal/octo"
 )
 
 func TestEngineHooksOrderAndAbort(t *testing.T) {

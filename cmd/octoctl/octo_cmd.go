@@ -10,8 +10,8 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/render"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/render"
 )
 
 func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args []string) error {

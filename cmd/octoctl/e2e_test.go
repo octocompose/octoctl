@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/operator"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/operator"
 )
 
 // The environment a stage runs in. `just test` sets neither, which is what

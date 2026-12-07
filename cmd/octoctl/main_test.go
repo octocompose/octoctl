@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/trust"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func writeFakeBin(t *testing.T, dir string, name string, script string) {

@@ -16,11 +16,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/octocompose/octoctl/git"
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/render"
-	"github.com/octocompose/octoctl/secrets"
-	"github.com/octocompose/octoctl/trust"
+	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/render"
+	"github.com/octocompose/octoctl/internal/secrets"
+	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func genTestSSHKeyPair(t *testing.T, dir string, name string) (string, string) {

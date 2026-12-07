@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/octocompose/octoctl/octo"
+	"github.com/octocompose/octoctl/internal/octo"
 )
 
 const (

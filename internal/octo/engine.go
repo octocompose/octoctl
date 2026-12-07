@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/octocompose/octoctl/config"
-	"github.com/octocompose/octoctl/render"
+	"github.com/octocompose/octoctl/internal/config"
+	"github.com/octocompose/octoctl/internal/render"
 )
 
 // Class groups Compose commands by the octoctl lifecycle hooks they need.

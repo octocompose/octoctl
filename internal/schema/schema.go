@@ -19,7 +19,7 @@ import (
 //go:embed v1/*.cue v1/compose-spec.json
 var V1FS embed.FS
 
-const v1ModuleCue = `module: "github.com/octocompose/octoctl/schema"
+const v1ModuleCue = `module: "github.com/octocompose/octoctl/internal/schema"
 language: {
 	version: "v0.18.0"
 }

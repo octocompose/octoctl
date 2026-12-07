@@ -10,9 +10,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/git"
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/trust"
+	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func writeDemoChartVersion(t *testing.T, repoDir string, ver string, imageTag string, extraConfig string, initHooks string) {

@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/octocompose/octoctl/config"
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/operator"
+	"github.com/octocompose/octoctl/internal/config"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/operator"
 )
 
 var version = "dev"

@@ -16,13 +16,13 @@ import (
 	"cuelang.org/go/cue/load"
 	"github.com/urfave/cli/v3"
 
-	"github.com/octocompose/octoctl/config"
-	"github.com/octocompose/octoctl/git"
-	"github.com/octocompose/octoctl/octo"
-	"github.com/octocompose/octoctl/operator"
-	"github.com/octocompose/octoctl/render"
-	"github.com/octocompose/octoctl/secrets"
-	"github.com/octocompose/octoctl/trust"
+	"github.com/octocompose/octoctl/internal/config"
+	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/operator"
+	"github.com/octocompose/octoctl/internal/render"
+	"github.com/octocompose/octoctl/internal/secrets"
+	"github.com/octocompose/octoctl/internal/trust"
 )
 
 const defaultGitignore = `# Generated runtime compose files and decrypted secrets (always gitignored)

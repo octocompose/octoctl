@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/octocompose/octoctl/trust"
+	"github.com/octocompose/octoctl/internal/trust"
 )
 
 type testSSHKey struct {

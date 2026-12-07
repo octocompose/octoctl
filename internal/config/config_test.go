@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/octocompose/octoctl/config"
+	"github.com/octocompose/octoctl/internal/config"
 )
 
 func TestDiscover(t *testing.T) {

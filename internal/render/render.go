@@ -18,11 +18,11 @@ import (
 	"filippo.io/age"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/octocompose/octoctl/config"
-	"github.com/octocompose/octoctl/git"
-	"github.com/octocompose/octoctl/schema"
-	"github.com/octocompose/octoctl/secrets"
-	"github.com/octocompose/octoctl/trust"
+	"github.com/octocompose/octoctl/internal/config"
+	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/schema"
+	"github.com/octocompose/octoctl/internal/secrets"
+	"github.com/octocompose/octoctl/internal/trust"
 )
 
 // ErrInvalidTarget reports a target string not in "<name>@<operator>" format.

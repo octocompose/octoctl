@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/git"
+	"github.com/octocompose/octoctl/internal/git"
 )
 
 func runGitTest(t *testing.T, dir string, args ...string) string {

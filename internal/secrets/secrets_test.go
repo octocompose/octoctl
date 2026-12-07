@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/octocompose/octoctl/secrets"
+	"github.com/octocompose/octoctl/internal/secrets"
 )
 
 func encryptFor(t *testing.T, plaintext []byte, recipients ...age.Recipient) []byte {

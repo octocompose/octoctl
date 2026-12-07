@@ -10,7 +10,7 @@ import (
 	"github.com/creativeprojects/go-selfupdate"
 	"github.com/urfave/cli/v3"
 
-	"github.com/octocompose/octoctl/octo"
+	"github.com/octocompose/octoctl/internal/octo"
 )
 
 const selfUpdateSlug = "octocompose/octoctl"

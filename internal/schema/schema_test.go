@@ -12,7 +12,7 @@ import (
 	"cuelang.org/go/encoding/jsonschema"
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/schema"
+	"github.com/octocompose/octoctl/internal/schema"
 )
 
 func loadV1(t *testing.T) (*cue.Context, cue.Value) {

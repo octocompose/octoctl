@@ -54,7 +54,7 @@ incus *args:
 # report has to run on a failing suite too.
 #
 #   just test                          # everything
-#   just test ./octo/... -run TestX    # one package / pattern
+#   just test ./internal/octo/... -run TestX    # one package / pattern
 [doc("Run tests, then report coverage")]
 test folder="./..." *args:
     mkdir -p work/logs
@@ -326,15 +326,15 @@ boundary:
         fi
     }
 
-    for pkg in ./schema/... ./config/... ./secrets/...; do
-        check "$pkg" "^${mod}/(render|octo|operator|cmd)(/|$)" "render, octo, operator, or cmd"
+    for pkg in ./internal/schema/... ./internal/config/... ./internal/secrets/...; do
+        check "$pkg" "^${mod}/(internal/(render|octo|operator)|cmd)(/|$)" "internal render, octo, operator, or cmd"
     done
 
-    check ./render/... "^${mod}/(octo|operator|cmd)(/|$)" "octo, operator, or cmd"
-    check ./octo/... "^${mod}/(operator|cmd)(/|$)" "operator or cmd"
-    check ./operator/... "^${mod}/cmd(/|$)" "cmd"
+    check ./internal/render/... "^${mod}/(internal/(octo|operator)|cmd)(/|$)" "internal octo, operator, or cmd"
+    check ./internal/octo/... "^${mod}/(internal/operator|cmd)(/|$)" "internal operator or cmd"
+    check ./internal/operator/... "^${mod}/cmd(/|$)" "cmd"
 
-    for pkg in ./git/... ./trust/... ./tools/...; do
+    for pkg in ./internal/git/... ./internal/trust/... ./internal/tools/...; do
         check "$pkg" "^${mod}/cmd(/|$)" "cmd"
     done
 
