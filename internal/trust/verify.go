@@ -240,11 +240,14 @@ func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 
 	err := cmd.Run()
 	if err != nil {
+		// Deliberately drop *exec.ExitError so git failures exit octoctl with 1
+		// instead of leaking git's exit code (engine pass-through keeps its own).
 		msg := strings.TrimSpace(stderr.String())
 		if msg != "" {
-			return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, msg)
+			return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
 		}
-		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		errStr := err.Error()
+		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), errStr)
 	}
 
 	return stdout.Bytes(), nil

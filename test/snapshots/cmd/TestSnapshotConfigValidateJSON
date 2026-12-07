@@ -1,0 +1,6 @@
+{
+  "valid": true,
+  "target": "default@incus",
+  "project": "standalone-app"
+}
+

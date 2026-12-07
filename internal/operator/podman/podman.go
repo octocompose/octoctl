@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -10,12 +11,9 @@ import (
 	"github.com/octocompose/octoctl/internal/octo"
 )
 
-const (
-	binName           = "podman"
-	standaloneCompose = "podman-compose"
-)
+const binName = "podman"
 
-// Operator drives podman compose (falling back to standalone podman-compose when unavailable).
+// Operator drives podman compose.
 type Operator struct {
 	eng *octo.Engine
 }
@@ -42,32 +40,26 @@ func (o *Operator) Available(ctx context.Context) bool {
 		return false
 	}
 
-	_, _, ok := o.composeBin(ctx)
-	return ok
+	_, err = octo.ExecOutput(ctx, o.eng.Cwd, nil, binName, "compose", "version")
+	return err == nil
 }
 
-// Exists reports whether project already exists on podman compose.
+// Exists reports whether project already exists on podman compose. The compose
+// provider has no `ls`, so probe the project label on containers directly.
 func (o *Operator) Exists(ctx context.Context, project string, target string) (bool, error) {
 	extraEnv, _, err := o.targetEnv(target)
 	if err != nil {
 		return false, err
 	}
 
-	bin, prefix, ok := o.composeBin(ctx)
-	if !ok {
-		return false, octo.ErrNoOperator
-	}
-
-	argv := make([]string, 0, len(prefix)+4)
-	argv = append(argv, prefix...)
-	argv = append(argv, "ls", "--all", "--format", "json")
-
-	out, err := octo.ExecOutput(ctx, o.eng.Cwd, extraEnv, bin, argv...)
+	out, err := octo.ExecOutput(ctx, o.eng.Cwd, extraEnv, binName,
+		"ps", "-a", "--filter", "label=com.docker.compose.project="+project, "--format", "json")
 	if err != nil {
 		return false, err
 	}
 
-	return octo.ProjectExistsInJSON(out, project)
+	trimmed := bytes.TrimSpace(out)
+	return len(trimmed) > 2 && string(trimmed) != "[]", nil
 }
 
 // Init prompts for the Podman connection and persists it under TargetDir(target).
@@ -120,34 +112,20 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 		}
 	}
 
-	bin, prefix, ok := o.composeBin(ctx)
-	if !ok {
+	_, err = octo.ExecOutput(ctx, o.eng.Cwd, nil, binName, "compose", "version")
+	if err != nil {
 		return octo.ErrNoOperator
 	}
 
-	argv := make([]string, 0, len(prefix)+len(o.eng.Args)+2)
-	argv = append(argv, prefix...)
+	argv := make([]string, 0, len(o.eng.Args)+3)
+	argv = append(argv, "compose")
 	if composeFile != "" {
 		argv = append(argv, "-f", composeFile)
 	}
 	argv = append(argv, o.eng.Args...)
 
-	runErr := o.eng.Exec(ctx, o.eng.Cwd, extraEnv, bin, argv...)
+	runErr := o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)
 	return o.eng.After(ctx, class, target, command, runErr)
-}
-
-func (o *Operator) composeBin(ctx context.Context) (string, []string, bool) {
-	_, err := octo.ExecOutput(ctx, o.eng.Cwd, nil, binName, "compose", "version")
-	if err == nil {
-		return binName, []string{"compose"}, true
-	}
-
-	_, err = exec.LookPath(standaloneCompose)
-	if err == nil {
-		return standaloneCompose, nil, true
-	}
-
-	return "", nil, false
 }
 
 func (o *Operator) targetEnv(target string) ([]string, bool, error) {

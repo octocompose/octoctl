@@ -1,0 +1,26 @@
+octoctl dev - Compose lifecycle and chart manager
+
+Leading global options (must appear before the Compose command; octoctl
+consumes them and does NOT forward them to the engine):
+  -t, --target <name>[@<op>]   Target name and optional operator [$OCTOCOMPOSE_TARGET]
+  -o, --operator <op>          Compose operator (incus|nerdctl|podman|docker) [$OCTOCOMPOSE_OPERATOR]
+
+octo is reserved: "octoctl octo ..." runs the OctoCompose management commands
+below and never reaches the engine. Everything else - including top-level
+--help/--version and any flags after the subcommand - is forwarded verbatim to
+the selected Compose engine (to pass an engine flag spelled like a global
+option, put it after the subcommand: octoctl up --target x).
+
+OctoCompose commands:
+  octoctl octo init <chart-ref> [dir]     Initialize a deployment (or --charts/--chart/--version)
+  octoctl octo push <version-dir>         Validate, SSH-sign, and publish a chart version
+  octoctl octo pull [--repo <repo>]       Fetch+verify pinned sources, or any repo via --repo
+  octoctl octo verify [--repo <repo>]     Verify pinned sources, or any repo against its root signers/
+  octoctl octo upgrade [--dry-run]        Safely step deployment across chart versions
+  octoctl octo config validate [--json]   Validate compose file and chart schema
+  octoctl octo config show                Render merged compose.yaml (secrets redacted)
+  octoctl octo config diff                Diff rendered compose.yaml against last build
+  octoctl octo trust add|remove|list      Manage trusted SSH signers per chart repo
+  octoctl octo chart sync-signers         Sync chart repo signers/ from GitHub collaborators
+
+

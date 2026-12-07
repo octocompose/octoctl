@@ -3,64 +3,32 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/pem"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"filippo.io/age"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/crypto/ssh"
 
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/secrets"
+	"github.com/octocompose/octoctl/internal/testutil"
 	"github.com/octocompose/octoctl/internal/trust"
 )
 
-func genTestSSHKeyPair(t *testing.T, dir string, name string) (string, string) {
-	t.Helper()
-
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	require.NoError(t, err)
-	sshPub, err := ssh.NewPublicKey(pub)
-	require.NoError(t, err)
-	pubLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
-
-	pemBlock, err := ssh.MarshalPrivateKey(priv, "")
-	require.NoError(t, err)
-
-	privPath := filepath.Join(dir, name)
-	require.NoError(t, os.WriteFile(privPath, pem.EncodeToMemory(pemBlock), 0o600))
-	require.NoError(t, os.WriteFile(privPath+".pub", []byte(pubLine+"\n"), 0o644))
-
-	return privPath, pubLine
-}
-
-func runTestGit(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", args...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, "git %v: %s", args, string(out))
-	return strings.TrimSpace(string(out))
-}
-
 func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	keysDir := t.TempDir()
-	privPath, pubLine := genTestSSHKeyPair(t, keysDir, "maint")
-	untrustedPriv, _ := genTestSSHKeyPair(t, keysDir, "untrusted")
+	privPath, pubLine := testutil.GenSSHKeyPair(t, keysDir, "maint")
+	untrustedPriv, _ := testutil.GenSSHKeyPair(t, keysDir, "untrusted")
 
 	base := t.TempDir()
 	bareOrigin := filepath.Join(base, "origin.git")
 	repoDir := filepath.Join(base, "charts")
 	require.NoError(t, os.MkdirAll(bareOrigin, 0o750))
-	runTestGit(t, bareOrigin, "init", "--bare", "-b", "main")
+	testutil.RunGit(t, bareOrigin, "init", "--bare", "-b", "main")
 
 	runOcto := func(cwd string, args ...string) (string, error) {
 		var out, errBuf bytes.Buffer
@@ -79,16 +47,16 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	require.FileExists(t, filepath.Join(repoDir, "cue.mod", "module.cue"))
 
 	// Set up git repo + trusted signer + remote.
-	runTestGit(t, repoDir, "init", "-b", "main")
-	runTestGit(t, repoDir, "config", "user.name", "Maintainer")
-	runTestGit(t, repoDir, "config", "user.email", "maint@example.com")
-	runTestGit(t, repoDir, "config", "gpg.format", "ssh")
-	runTestGit(t, repoDir, "config", "user.signingkey", privPath)
-	runTestGit(t, repoDir, "remote", "add", "origin", bareOrigin)
+	testutil.RunGit(t, repoDir, "init", "-b", "main")
+	testutil.RunGit(t, repoDir, "config", "user.name", "Maintainer")
+	testutil.RunGit(t, repoDir, "config", "user.email", "maint@example.com")
+	testutil.RunGit(t, repoDir, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
+	testutil.RunGit(t, repoDir, "remote", "add", "origin", bareOrigin)
 	require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "maint/key1.pub", pubLine))
-	runTestGit(t, repoDir, "add", "cue.mod", "signers")
-	runTestGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap repo")
-	runTestGit(t, repoDir, "push", "-u", "origin", "main")
+	testutil.RunGit(t, repoDir, "add", "cue.mod", "signers")
+	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap repo")
+	testutil.RunGit(t, repoDir, "push", "-u", "origin", "main")
 
 	// 2. Scaffold a new chart and bump revision + version.
 	v1r1 := filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r1")
@@ -118,7 +86,7 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	require.Contains(t, out, "published apps/myapp/v1.0.0/r1")
 
 	// Verify pushed commit on bare origin is validly SSH-signed by maint.
-	originHead := runTestGit(t, bareOrigin, "rev-parse", "refs/heads/main")
+	originHead := testutil.RunGit(t, bareOrigin, "rev-parse", "refs/heads/main")
 	repoSigners, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
 	require.NoError(t, err)
 	_, err = trust.VerifyCommit(context.Background(), bareOrigin, originHead, repoSigners)
@@ -129,10 +97,10 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	require.ErrorIs(t, err, errAlreadyPublished)
 
 	// 5. Pushing with an untrusted signing key fails with trust.ErrUntrustedSigner.
-	runTestGit(t, repoDir, "config", "user.signingkey", untrustedPriv)
+	testutil.RunGit(t, repoDir, "config", "user.signingkey", untrustedPriv)
 	_, err = runOcto(repoDir, "push", "--dry-run", filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r2"))
 	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
-	runTestGit(t, repoDir, "config", "user.signingkey", privPath)
+	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
 
 	// 6. Publishing a package auto-updates library/<pkg>/v<major>/ and library/<pkg>/latest/.
 	pkgV1 := filepath.Join(repoDir, "packages", "redis", "v7.4.0", "r1")
@@ -176,7 +144,7 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 
 func TestUserInitRemoteSignedChartYAMLAndCUE(t *testing.T) {
 	keysDir := t.TempDir()
-	privPath, pubLine := genTestSSHKeyPair(t, keysDir, "maint")
+	privPath, pubLine := testutil.GenSSHKeyPair(t, keysDir, "maint")
 
 	ageID, err := age.GenerateHybridIdentity()
 	require.NoError(t, err)
@@ -186,11 +154,11 @@ func TestUserInitRemoteSignedChartYAMLAndCUE(t *testing.T) {
 
 	// Build a real SSH-signed chart repo mirror.
 	mirrorDir := t.TempDir()
-	runTestGit(t, mirrorDir, "init", "-b", "main")
-	runTestGit(t, mirrorDir, "config", "user.name", "Maintainer")
-	runTestGit(t, mirrorDir, "config", "user.email", "maint@example.com")
-	runTestGit(t, mirrorDir, "config", "gpg.format", "ssh")
-	runTestGit(t, mirrorDir, "config", "user.signingkey", privPath)
+	testutil.RunGit(t, mirrorDir, "init", "-b", "main")
+	testutil.RunGit(t, mirrorDir, "config", "user.name", "Maintainer")
+	testutil.RunGit(t, mirrorDir, "config", "user.email", "maint@example.com")
+	testutil.RunGit(t, mirrorDir, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, mirrorDir, "config", "user.signingkey", privPath)
 
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
@@ -230,9 +198,9 @@ services: web: {
 }
 `), 0o600))
 
-	runTestGit(t, mirrorDir, "add", "-A")
-	runTestGit(t, mirrorDir, "commit", "-S", "-m", "release demo v1.0.0/r1")
-	rev := runTestGit(t, mirrorDir, "rev-parse", "HEAD")
+	testutil.RunGit(t, mirrorDir, "add", "-A")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "release demo v1.0.0/r1")
+	rev := testutil.RunGit(t, mirrorDir, "rev-parse", "HEAD")
 
 	// Global config pointing github.com/octocompose/charts to our local mirror.
 	globalCfg := filepath.Join(t.TempDir(), "config.yaml")

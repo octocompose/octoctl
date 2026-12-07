@@ -58,6 +58,11 @@ incus *args:
 [doc("Run tests, then report coverage")]
 test folder="./..." *args:
     mkdir -p work/logs
+    # Detect compose operators by binary presence; a caller-provided
+    # OCTOCTL_TEST_E2E_OPERATORS wins. go test treats a set list as
+    # authoritative and fails hard on a listed operator that does not work.
+    detected=""; for pair in incus:incus-compose nerdctl:nerdctl podman:podman docker:docker; do bin="${pair##*:}"; if command -v "${bin}" >/dev/null 2>&1; then detected="${detected:+${detected},}${pair%%:*}"; fi; done; \
+    export OCTOCTL_TEST_E2E_OPERATORS="${OCTOCTL_TEST_E2E_OPERATORS:-${detected}}"
     version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"; \
       export DATE=`date +%Y%m%d-%H%M%S`; \
       export OCTOCTL_TEST_COVERDIR="${PWD}/work/covdata/${DATE}"; \
@@ -76,13 +81,19 @@ test folder="./..." *args:
 test-race folder="./..." *args="":
     @just test {{ folder }} {{ args }}
 
-# Run remote end-to-end tests against a real Compose engine. Needs one
-# installed and reachable (e.g. INCUS_REMOTE for incus); pick it with
-# OCTOCTL_TEST_E2E_OPERATOR, otherwise the first available wins.
+# Run remote end-to-end tests against every available Compose engine.
+# The Go test fans out per engine (one subtest each) over
+# OCTOCTL_TEST_E2E_OPERATORS (comma-separated: incus,nerdctl,podman,docker;
+# unset means all). Needs a reachable engine, e.g. INCUS_REMOTE for incus.
 [env("OCTOCTL_TEST_E2E", "1")]
 [env("TEST_TIMEOUT", "60m")]
 test-e2e folder="./..." *args:
     @just test {{ folder }} "${@:2}"
+
+# Regenerate cupaloy snapshots under test/snapshots/, then review the diff
+# before committing (snapshot hygiene).
+update-snapshots folder="./...":
+    UPDATE_SNAPSHOTS=true go test {{ folder }} -count=1
 
 #   just cover                          # the newest run
 #   just cover work/logs/X-cover.out    # a profile you name

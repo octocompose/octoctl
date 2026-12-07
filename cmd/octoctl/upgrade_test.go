@@ -12,6 +12,7 @@ import (
 
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/testutil"
 	"github.com/octocompose/octoctl/internal/trust"
 )
 
@@ -43,15 +44,15 @@ services: web: {
 
 func TestOctoUpgradeSteppedWithHooksTrustRotationAndPreflightAbort(t *testing.T) {
 	keysDir := t.TempDir()
-	alicePriv, alicePub := genTestSSHKeyPair(t, keysDir, "alice")
-	bobPriv, bobPub := genTestSSHKeyPair(t, keysDir, "bob")
+	alicePriv, alicePub := testutil.GenSSHKeyPair(t, keysDir, "alice")
+	bobPriv, bobPub := testutil.GenSSHKeyPair(t, keysDir, "bob")
 
 	mirrorDir := t.TempDir()
-	runTestGit(t, mirrorDir, "init", "-b", "main")
-	runTestGit(t, mirrorDir, "config", "user.name", "Maintainer")
-	runTestGit(t, mirrorDir, "config", "user.email", "maint@example.com")
-	runTestGit(t, mirrorDir, "config", "gpg.format", "ssh")
-	runTestGit(t, mirrorDir, "config", "user.signingkey", alicePriv)
+	testutil.RunGit(t, mirrorDir, "init", "-b", "main")
+	testutil.RunGit(t, mirrorDir, "config", "user.name", "Maintainer")
+	testutil.RunGit(t, mirrorDir, "config", "user.email", "maint@example.com")
+	testutil.RunGit(t, mirrorDir, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, mirrorDir, "config", "user.signingkey", alicePriv)
 
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
@@ -60,9 +61,9 @@ func TestOctoUpgradeSteppedWithHooksTrustRotationAndPreflightAbort(t *testing.T)
 
 	// Commit 1: v1.0.0/r1 signed by Alice.
 	writeDemoChartVersion(t, mirrorDir, "v1.0.0/r1", "1.0.0", "", "")
-	runTestGit(t, mirrorDir, "add", "-A")
-	runTestGit(t, mirrorDir, "commit", "-S", "-m", "v1.0.0/r1")
-	rev1 := runTestGit(t, mirrorDir, "rev-parse", "HEAD")
+	testutil.RunGit(t, mirrorDir, "add", "-A")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v1.0.0/r1")
+	rev1 := testutil.RunGit(t, mirrorDir, "rev-parse", "HEAD")
 
 	// Set up deployment pinned to rev1 + v1.0.0/r1 with Alice trusted.
 	deployDir := t.TempDir()
@@ -95,25 +96,25 @@ x-octocompose:
 		{ tool: "exec", args: ["install-only"], on: "install" },
 	]
 `)
-	runTestGit(t, mirrorDir, "add", "-A")
-	runTestGit(t, mirrorDir, "commit", "-S", "-m", "v1.2.0/r1")
+	testutil.RunGit(t, mirrorDir, "add", "-A")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v1.2.0/r1")
 
 	// Commit 3: Alice rotates signers/ to Bob (signed by Alice).
 	require.NoError(t, trust.WriteSigner(filepath.Join(mirrorDir, "signers"), "bob/key1.pub", bobPub))
 	require.NoError(t, trust.RemoveSigner(filepath.Join(mirrorDir, "signers"), "alice"))
-	runTestGit(t, mirrorDir, "add", "-A")
-	runTestGit(t, mirrorDir, "commit", "-S", "-m", "rotate signers alice -> bob")
+	testutil.RunGit(t, mirrorDir, "add", "-A")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "rotate signers alice -> bob")
 
 	// Commit 4: Bob publishes v2.0.0/r1 with upgrade hook (signed by Bob).
-	runTestGit(t, mirrorDir, "config", "user.signingkey", bobPriv)
+	testutil.RunGit(t, mirrorDir, "config", "user.signingkey", bobPriv)
 	writeDemoChartVersion(t, mirrorDir, "v2.0.0/r1", "2.0.0", "", `
 	"x-octocompose": init: [
 		{ tool: "exec", args: ["migrate-v2"], on: "upgrade" },
 	]
 `)
-	runTestGit(t, mirrorDir, "add", "-A")
-	runTestGit(t, mirrorDir, "commit", "-S", "-m", "v2.0.0/r1")
-	revFinal := runTestGit(t, mirrorDir, "rev-parse", "HEAD")
+	testutil.RunGit(t, mirrorDir, "add", "-A")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v2.0.0/r1")
+	revFinal := testutil.RunGit(t, mirrorDir, "rev-parse", "HEAD")
 
 	// Fake incus-compose logging every invocation and rendered image tag.
 	binDir := t.TempDir()
@@ -196,8 +197,8 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	// Upgrade MUST abort at preflight before running v2.1.0/r1!
 	writeDemoChartVersion(t, mirrorDir, "v2.1.0/r1", "2.1.0", "", "")
 	writeDemoChartVersion(t, mirrorDir, "v3.0.0/r1", "3.0.0", "\trequired_v3_field: string", "")
-	runTestGit(t, mirrorDir, "add", "-A")
-	runTestGit(t, mirrorDir, "commit", "-S", "-m", "v2.1.0 and breaking v3.0.0")
+	testutil.RunGit(t, mirrorDir, "add", "-A")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v2.1.0 and breaking v3.0.0")
 
 	_, err = runUpgradeCmd()
 	require.Error(t, err)
@@ -214,15 +215,15 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 
 func TestOctoUpgradeFirstStepFailureRollsBackSourceAndSigners(t *testing.T) {
 	keysDir := t.TempDir()
-	alicePriv, alicePub := genTestSSHKeyPair(t, keysDir, "alice")
-	bobPriv, bobPub := genTestSSHKeyPair(t, keysDir, "bob")
+	alicePriv, alicePub := testutil.GenSSHKeyPair(t, keysDir, "alice")
+	bobPriv, bobPub := testutil.GenSSHKeyPair(t, keysDir, "bob")
 
 	mirrorDir := t.TempDir()
-	runTestGit(t, mirrorDir, "init", "-b", "main")
-	runTestGit(t, mirrorDir, "config", "user.name", "Maintainer")
-	runTestGit(t, mirrorDir, "config", "user.email", "maint@example.com")
-	runTestGit(t, mirrorDir, "config", "gpg.format", "ssh")
-	runTestGit(t, mirrorDir, "config", "user.signingkey", alicePriv)
+	testutil.RunGit(t, mirrorDir, "init", "-b", "main")
+	testutil.RunGit(t, mirrorDir, "config", "user.name", "Maintainer")
+	testutil.RunGit(t, mirrorDir, "config", "user.email", "maint@example.com")
+	testutil.RunGit(t, mirrorDir, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, mirrorDir, "config", "user.signingkey", alicePriv)
 
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
@@ -230,20 +231,20 @@ func TestOctoUpgradeFirstStepFailureRollsBackSourceAndSigners(t *testing.T) {
 	require.NoError(t, trust.WriteSigner(filepath.Join(mirrorDir, "signers"), "alice/key1.pub", alicePub))
 
 	writeDemoChartVersion(t, mirrorDir, "v1.0.0/r1", "1.0.0", "", "")
-	runTestGit(t, mirrorDir, "add", "-A")
-	runTestGit(t, mirrorDir, "commit", "-S", "-m", "v1.0.0/r1")
-	rev1 := runTestGit(t, mirrorDir, "rev-parse", "HEAD")
+	testutil.RunGit(t, mirrorDir, "add", "-A")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v1.0.0/r1")
+	rev1 := testutil.RunGit(t, mirrorDir, "rev-parse", "HEAD")
 
 	// Rotate signers to Bob and publish v1.1.0/r1.
 	require.NoError(t, trust.WriteSigner(filepath.Join(mirrorDir, "signers"), "bob/key1.pub", bobPub))
 	require.NoError(t, trust.RemoveSigner(filepath.Join(mirrorDir, "signers"), "alice"))
-	runTestGit(t, mirrorDir, "add", "-A")
-	runTestGit(t, mirrorDir, "commit", "-S", "-m", "rotate signers alice -> bob")
+	testutil.RunGit(t, mirrorDir, "add", "-A")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "rotate signers alice -> bob")
 
-	runTestGit(t, mirrorDir, "config", "user.signingkey", bobPriv)
+	testutil.RunGit(t, mirrorDir, "config", "user.signingkey", bobPriv)
 	writeDemoChartVersion(t, mirrorDir, "v1.1.0/r1", "1.1.0", "", "")
-	runTestGit(t, mirrorDir, "add", "-A")
-	runTestGit(t, mirrorDir, "commit", "-S", "-m", "v1.1.0/r1")
+	testutil.RunGit(t, mirrorDir, "add", "-A")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v1.1.0/r1")
 
 	deployDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(`

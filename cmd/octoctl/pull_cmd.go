@@ -84,7 +84,7 @@ func syncVerifyRemote(ctx context.Context, cacheDir string, repo string, repoRew
 	cloneURL := git.ResolveCloneURL(repo, repoRewrites)
 	repoDir, branch, headRev, err := git.Sync(ctx, cacheDir, repo, cloneURL, "")
 	if err != nil {
-		return "", "", trust.VerifiedCommit{}, 0, err
+		return "", "", trust.VerifiedCommit{}, 0, fmt.Errorf("pulling %s from %s (check the repo exists and repos.rewrite mirrors): %w", repo, cloneURL, err)
 	}
 
 	signers, err := trust.LoadSignersFromGitTree(ctx, repoDir, headRev)

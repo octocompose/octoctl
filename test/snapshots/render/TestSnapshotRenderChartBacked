@@ -1,0 +1,27 @@
+name: demo-app
+services:
+  db:
+    image: docker.io/library/postgres:15.8
+    restart: always
+    healthcheck:
+      interval: 5s
+      retries: 5
+      test:
+        - CMD-SHELL
+        - pg_isready -U $${POSTGRES_USER:-postgres}
+      timeout: 5s
+  web:
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PUBLIC_URI: https://demo.example.com
+    image: docker.io/library/nginx:1.27
+    networks:
+      - demo
+    ports:
+      - "8080:80"
+    restart: always
+networks:
+  demo: {}
+

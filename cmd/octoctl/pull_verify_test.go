@@ -11,6 +11,7 @@ import (
 
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/testutil"
 	"github.com/octocompose/octoctl/internal/trust"
 )
 
@@ -23,14 +24,14 @@ func setupSignedChartsRemote(t *testing.T) (string, string, string) {
 	t.Helper()
 
 	keysDir := t.TempDir()
-	privPath, pubLine := genTestSSHKeyPair(t, keysDir, "maint")
+	privPath, pubLine := testutil.GenSSHKeyPair(t, keysDir, "maint")
 
 	repoDir := t.TempDir()
-	runTestGit(t, repoDir, "init", "-b", "main")
-	runTestGit(t, repoDir, "config", "user.name", "Maintainer")
-	runTestGit(t, repoDir, "config", "user.email", "maint@example.com")
-	runTestGit(t, repoDir, "config", "gpg.format", "ssh")
-	runTestGit(t, repoDir, "config", "user.signingkey", privPath)
+	testutil.RunGit(t, repoDir, "init", "-b", "main")
+	testutil.RunGit(t, repoDir, "config", "user.name", "Maintainer")
+	testutil.RunGit(t, repoDir, "config", "user.email", "maint@example.com")
+	testutil.RunGit(t, repoDir, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
 
 	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "cue.mod", "module.cue"),
@@ -38,8 +39,8 @@ func setupSignedChartsRemote(t *testing.T) (string, string, string) {
 	require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "maint/key1.pub", pubLine))
 
 	commitChartVersion(t, repoDir, "apps", "demo", "v1.0.0", "r1", "1.0.0")
-	runTestGit(t, repoDir, "add", "-A")
-	runTestGit(t, repoDir, "commit", "-S", "-m", "release demo v1.0.0/r1")
+	testutil.RunGit(t, repoDir, "add", "-A")
+	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "release demo v1.0.0/r1")
 
 	return repoDir, privPath, pubLine
 }
@@ -90,7 +91,7 @@ func runOctoCmd(t *testing.T, cwd string, globalCfg string, args ...string) (str
 
 func TestOctoPullAndVerify(t *testing.T) {
 	remoteDir, privPath, pubLine := setupSignedChartsRemote(t)
-	rev1 := runTestGit(t, remoteDir, "rev-parse", "HEAD")
+	rev1 := testutil.RunGit(t, remoteDir, "rev-parse", "HEAD")
 	deployDir, cacheDir, globalCfg := setupPullDeployment(t, remoteDir, pubLine, rev1)
 
 	// Pull with nothing new reports up to date and verifies the pinned commit.
@@ -101,9 +102,9 @@ func TestOctoPullAndVerify(t *testing.T) {
 
 	// A new signed release commit on the remote advances the pin on pull.
 	commitChartVersion(t, remoteDir, "apps", "demo", "v1.1.0", "r1", "1.1.0")
-	runTestGit(t, remoteDir, "add", "-A")
-	runTestGit(t, remoteDir, "commit", "-S", "-m", "release demo v1.1.0/r1")
-	rev2 := runTestGit(t, remoteDir, "rev-parse", "HEAD")
+	testutil.RunGit(t, remoteDir, "add", "-A")
+	testutil.RunGit(t, remoteDir, "commit", "-S", "-m", "release demo v1.1.0/r1")
+	rev2 := testutil.RunGit(t, remoteDir, "rev-parse", "HEAD")
 
 	out, err = runOctoCmd(t, deployDir, globalCfg, "pull", "--cache-dir", cacheDir)
 	require.NoError(t, err)
@@ -145,14 +146,14 @@ func TestOctoPullAndVerify(t *testing.T) {
 	require.Contains(t, err.Error(), "--repo")
 
 	// A commit signed by an untrusted key is rejected during pull.
-	_, untrustedPub := genTestSSHKeyPair(t, t.TempDir(), "attacker")
+	_, untrustedPub := testutil.GenSSHKeyPair(t, t.TempDir(), "attacker")
 	_ = untrustedPub
-	attackerPriv, _ := genTestSSHKeyPair(t, t.TempDir(), "attacker2")
-	runTestGit(t, remoteDir, "config", "user.signingkey", attackerPriv)
+	attackerPriv, _ := testutil.GenSSHKeyPair(t, t.TempDir(), "attacker2")
+	testutil.RunGit(t, remoteDir, "config", "user.signingkey", attackerPriv)
 	commitChartVersion(t, remoteDir, "apps", "demo", "v9.9.9", "r1", "9.9.9")
-	runTestGit(t, remoteDir, "add", "-A")
-	runTestGit(t, remoteDir, "commit", "-S", "-m", "malicious release")
-	runTestGit(t, remoteDir, "config", "user.signingkey", privPath)
+	testutil.RunGit(t, remoteDir, "add", "-A")
+	testutil.RunGit(t, remoteDir, "commit", "-S", "-m", "malicious release")
+	testutil.RunGit(t, remoteDir, "config", "user.signingkey", privPath)
 
 	_, err = runOctoCmd(t, deployDir, globalCfg, "pull", "--cache-dir", cacheDir)
 	require.ErrorIs(t, err, trust.ErrUntrustedSigner)

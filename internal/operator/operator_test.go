@@ -308,7 +308,7 @@ fi
 	require.Contains(t, string(logBytes), "NS=k8s.io ARGS=compose -f "+filepath.Join(cwd, "builds", "default@nerdctl", "nerd-app", "compose.yaml")+" up -d")
 }
 
-func TestPodmanOperatorFallbackAndRemoteGuard(t *testing.T) {
+func TestPodmanOperatorRemoteGuard(t *testing.T) {
 	cwd := t.TempDir()
 	binDir := t.TempDir()
 	argLog := filepath.Join(cwd, "args.log")
@@ -321,15 +321,13 @@ services:
     volumes:
       - ./data:/data
 `)
-	// podman info works, podman compose fails -> falls back to standalone podman-compose.
+	// podman with working `compose version`; ps answers the project-label probe.
 	writeFakeBin(t, binDir, "podman", `
 if [ "$1" = "info" ]; then exit 0; fi
-if [ "$1" = "compose" ]; then exit 1; fi
-exit 0
-`)
-	writeFakeBin(t, binDir, "podman-compose", `
+if [ "$1" = "compose" ] && [ "$2" = "version" ]; then exit 0; fi
+if [ "$1" = "ps" ]; then echo '[{"Names":["pod-app_web_1"]}]'; exit 0; fi
 printf 'CONN=%s ARGS=%s\n' "${CONTAINER_CONNECTION:-}" "$*" >> "`+argLog+`"
-if [ "$1" = "ls" ]; then echo '[{"Name":"pod-app"}]'; fi
+exit 0
 `)
 	t.Setenv("PATH", binDir)
 	t.Setenv("CONTAINER_CONNECTION", "")
@@ -349,11 +347,11 @@ if [ "$1" = "ls" ]; then echo '[{"Name":"pod-app"}]'; fi
 	require.NoError(t, err)
 	require.True(t, exists)
 
-	// Local run succeeds using standalone podman-compose fallback.
+	// Local run succeeds via `podman compose`.
 	require.NoError(t, op.Run(context.Background(), "default@podman"))
 	logBytes, err := os.ReadFile(argLog)
 	require.NoError(t, err)
-	require.Contains(t, string(logBytes), "ARGS=-f "+filepath.Join(cwd, "builds", "default@podman", "pod-app", "compose.yaml")+" up -d")
+	require.Contains(t, string(logBytes), "ARGS=compose -f "+filepath.Join(cwd, "builds", "default@podman", "pod-app", "compose.yaml")+" up -d")
 
 	// Remote connection + local bind mount fails with ErrRemoteLocalFiles before calling engine.
 	eng.In = strings.NewReader("remote-pod\n")
@@ -375,7 +373,7 @@ services:
 	require.NoError(t, op.Run(context.Background(), "prod@podman"))
 	logBytes, err = os.ReadFile(argLog)
 	require.NoError(t, err)
-	require.Contains(t, string(logBytes), "CONN=remote-pod ARGS=-f ")
+	require.Contains(t, string(logBytes), "CONN=remote-pod ARGS=compose -f ")
 }
 
 func TestDockerOperatorRemoteGuardAndLifecycle(t *testing.T) {

@@ -1,0 +1,6 @@
+name: overlay-app
+services:
+  web:
+    image: docker.io/library/nginx:1.27
+    ports:
+      - "8080:80"

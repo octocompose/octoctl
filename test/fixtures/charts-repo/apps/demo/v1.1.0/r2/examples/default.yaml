@@ -1,0 +1,10 @@
+name: demo
+x-octocompose:
+  chart: example.com/team/charts/apps/demo
+  values:
+    public_uri: https://demo.example.com
+services:
+  web:
+    image: docker.io/library/nginx:1.27.3
+    ports:
+      - "8080:80"

@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,8 +24,8 @@ import (
 // keeps remote end-to-end tests out of the default run; `just test-e2e` sets
 // EnvE2E.
 const (
-	EnvE2E         = "OCTOCTL_TEST_E2E"
-	EnvE2EOperator = "OCTOCTL_TEST_E2E_OPERATOR"
+	EnvE2E          = "OCTOCTL_TEST_E2E"
+	EnvE2EOperators = "OCTOCTL_TEST_E2E_OPERATORS"
 )
 
 // skipE2E skips a remote end-to-end test unless asked for. Opposite polarity
@@ -36,40 +38,73 @@ func skipE2E(t *testing.T) {
 	}
 }
 
-// e2eOperator picks the engine to run against: EnvE2EOperator when set,
-// otherwise the first available in reverse-popularity order. Skips when none
-// is installed and reachable.
-func e2eOperator(t *testing.T) octo.Operator {
+// e2eOperators returns the engines to test against, or skips when none is
+// available.
+func e2eOperators(t *testing.T) []octo.Operator {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	eng := octo.NewEngine(t.TempDir(), nil)
-	if name, _ := os.LookupEnv(EnvE2EOperator); strings.TrimSpace(name) != "" {
-		op, err := operator.NewOperator(strings.TrimSpace(name), eng)
-		require.NoError(t, err)
-		if !op.Available(ctx) {
-			t.Skipf("engine %q from %s is not available", name, EnvE2EOperator)
-		}
-		return op
+	ops, skipped, err := resolveE2EOperators(ctx, eng, strings.TrimSpace(os.Getenv(EnvE2EOperators)))
+	require.NoError(t, err)
+	for _, name := range skipped {
+		t.Logf("skipping engine %q: not installed or not reachable", name)
 	}
 
-	for _, op := range operator.All(eng) {
+	if len(ops) == 0 {
+		t.Skip("no compose engine available")
+	}
+
+	return ops
+}
+
+// resolveE2EOperators maps requested operator names to operators.
+// EnvE2EOperators is a comma-separated list of operator names (incus,
+// nerdctl, podman, docker - the incus operator is always "incus", never
+// "incus-compose"); empty means all four in reverse-popularity order,
+// skipping the ones that are unavailable. A non-empty list is authoritative -
+// the justfile sets it from the binaries it detected - so an unknown or
+// unavailable entry is an error, which fails `go test` hard.
+func resolveE2EOperators(ctx context.Context, eng *octo.Engine, requested string) (ops []octo.Operator, skipped []string, err error) {
+	var names []string
+	if requested != "" {
+		for _, n := range strings.Split(requested, ",") {
+			names = append(names, strings.TrimSpace(n))
+		}
+	} else {
+		for _, op := range operator.All(eng) {
+			names = append(names, op.Name())
+		}
+	}
+
+	for _, name := range names {
+		op, nerr := operator.NewOperator(name, eng)
+		if nerr != nil {
+			if requested != "" {
+				return nil, nil, nerr
+			}
+			skipped = append(skipped, name)
+			continue
+		}
 		if op.Available(ctx) {
-			return op
+			ops = append(ops, op)
+		} else if requested != "" {
+			return nil, nil, fmt.Errorf("operator %q from %s is not installed or not reachable", name, EnvE2EOperators)
+		} else {
+			skipped = append(skipped, name)
 		}
 	}
 
-	t.Skip("no compose engine available")
-	return nil
+	return ops, skipped, nil
 }
 
 // TestE2EStageNames pins the literals: the other half of the contract is in
 // the justfile, which no Go test can read.
 func TestE2EStageNames(t *testing.T) {
 	assert.Equal(t, "OCTOCTL_TEST_E2E", EnvE2E, "justfile test-e2e sets this")
-	assert.Equal(t, "OCTOCTL_TEST_E2E_OPERATOR", EnvE2EOperator)
+	assert.Equal(t, "OCTOCTL_TEST_E2E_OPERATORS", EnvE2EOperators, "comma-separated engine list, probed in Go")
 }
 
 // TestSkipE2E pins the polarity: an e2e test runs only when asked for.
@@ -95,11 +130,47 @@ func TestSkipE2E(t *testing.T) {
 	})
 }
 
+// TestResolveE2EOperators pins the two modes: an empty list probes and skips,
+// a set list (the justfile detects binaries and sets it) errors hard.
+func TestResolveE2EOperators(t *testing.T) {
+	ctx := context.Background()
+	eng := octo.NewEngine(t.TempDir(), nil)
+
+	t.Run("explicit list with unknown operator errors", func(t *testing.T) {
+		_, _, err := resolveE2EOperators(ctx, eng, "bogus")
+		require.Error(t, err)
+	})
+
+	t.Run("explicit list with missing binary errors", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		_, _, err := resolveE2EOperators(ctx, eng, "docker")
+		require.Error(t, err)
+	})
+
+	t.Run("empty list probes and skips when nothing is installed", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		ops, skipped, err := resolveE2EOperators(ctx, eng, "")
+		require.NoError(t, err)
+		require.Empty(t, ops)
+		require.Len(t, skipped, 4)
+	})
+}
+
 // TestE2ERemoteUpPsExecLogsDown drives the real CLI path against a real
 // Compose engine: render, up, ps, exec, logs, down.
 func TestE2ERemoteUpPsExecLogsDown(t *testing.T) {
 	skipE2E(t)
-	op := e2eOperator(t)
+	for _, op := range e2eOperators(t) {
+		t.Run(op.Name(), func(t *testing.T) {
+			testE2ERemoteUpPsExecLogsDown(t, op)
+		})
+	}
+}
+
+func testE2ERemoteUpPsExecLogsDown(t *testing.T, op octo.Operator) {
+	if op.Name() == "podman" {
+		ensurePodmanSocket(t)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -143,7 +214,9 @@ services:
 	out, err := runCLI("ps")
 	require.NoError(t, err)
 	require.Contains(t, out, "app")
-	require.Contains(t, out, "Running")
+	// Status wording differs per engine: docker "Running", podman "Up".
+	require.True(t, strings.Contains(out, "Running") || strings.Contains(out, "Up"),
+		"ps should show the container as running, got:\n%s", out)
 
 	out, err = runCLI("exec", "app", "echo", "hello-from-e2e")
 	require.NoError(t, err)
@@ -158,10 +231,41 @@ services:
 	out, err = runCLI("ps")
 	require.NoError(t, err)
 	require.NotContains(t, out, "Running", "no container should be running after down")
+	require.NotContains(t, out, "Up ", "no container should be up after down")
 }
 
 func randHex(n int) string {
 	buf := make([]byte, n)
 	_, _ = rand.Read(buf)
 	return hex.EncodeToString(buf)
+}
+
+// ensurePodmanSocket starts the rootless podman API socket when it is missing:
+// podman's preferred compose provider (docker-compose) talks to the socket,
+// while podman-compose drives the CLI directly and does not need it.
+func ensurePodmanSocket(t *testing.T) {
+	t.Helper()
+
+	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
+	if runtimeDir == "" {
+		runtimeDir = fmt.Sprintf("/run/user/%d", os.Getuid())
+	}
+	sock := filepath.Join(runtimeDir, "podman", "podman.sock")
+	if _, err := os.Stat(sock); err == nil {
+		return
+	}
+
+	require.NoError(t, os.MkdirAll(filepath.Dir(sock), 0o700))
+	cmd := exec.CommandContext(t.Context(), "podman", "system", "service", "--time=0", "unix://"+sock) //nolint:gosec // test-only daemon
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(sock); err == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("podman socket %s did not come up", sock)
 }

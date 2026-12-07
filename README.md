@@ -129,7 +129,9 @@ the workspace `flake.nix`.
 just build          # build dist/octoctl
 just run -- up -d   # run from source
 just test           # tests with race detector + coverage report
-just test-e2e       # also remote end-to-end tests (needs a real engine, e.g. INCUS_REMOTE)
+just test-e2e       # remote end-to-end tests, one subtest per available engine;
+                    # pick engines with OCTOCTL_TEST_E2E_OPERATORS=incus,nerdctl,podman,docker
+                    # (needs a reachable engine, e.g. INCUS_REMOTE for incus)
 just test-log       # plain text of the newest test run's log
 just lint           # golangci-lint run ./...
 just fix <path>     # golangci-lint run --fix <path>
