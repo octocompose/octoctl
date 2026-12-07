@@ -1,0 +1,64 @@
+# Lint, tidy, and pre-commit gates.
+
+# Run golangci-lint on the given package path.
+lint path="./...":
+    golangci-lint run {{ path }}
+
+# Run golangci-lint with auto-fixes on the given package path.
+fix path="./...":
+    golangci-lint run --fix {{ path }}
+
+# Tidy go.mod and go.sum.
+tidy:
+    go mod tidy
+
+# Check one-way package import boundaries.
+boundary:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    mod="github.com/octocompose/octoctl"
+    failed=()
+
+    check() {
+        local pkg="$1" pattern="$2" why="$3"
+        local deps
+        deps=$(go list -deps "$pkg" 2>/dev/null || true)
+        if [ -z "$deps" ]; then
+            echo "==> $pkg does not resolve"
+            failed+=("$pkg")
+            return
+        fi
+        local hits
+        hits=$(echo "$deps" | grep -E "$pattern" || true)
+        if [ -n "$hits" ]; then
+            echo "==> $pkg must not import $why"
+            echo "$hits" | sed 's/^/    /'
+            failed+=("$pkg")
+        fi
+    }
+
+    for pkg in ./internal/schema/... ./internal/config/... ./internal/secrets/...; do
+        check "$pkg" "^${mod}/(internal/(render|octo|operator)|cmd)(/|$)" "internal render, octo, operator, or cmd"
+    done
+
+    check ./internal/render/... "^${mod}/(internal/(octo|operator)|cmd)(/|$)" "internal octo, operator, or cmd"
+    check ./internal/octo/... "^${mod}/(internal/operator|cmd)(/|$)" "internal operator or cmd"
+    check ./internal/operator/... "^${mod}/cmd(/|$)" "cmd"
+
+    for pkg in ./internal/git/... ./internal/trust/... ./internal/tools/...; do
+        check "$pkg" "^${mod}/cmd(/|$)" "cmd"
+    done
+
+    if [ ${#failed[@]} -gt 0 ]; then
+        echo "boundary violated in: ${failed[*]}" >&2
+        exit 1
+    fi
+
+    echo "boundaries hold"
+
+# Run all pre-commit checks: tidy, boundary, lint, and tests.
+pre-commit:
+    just tidy
+    just boundary
+    just lint
+    just test
