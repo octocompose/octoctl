@@ -16,6 +16,8 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # Pass args as real positional parameters so "$@" preserves shell metacharacters
 # (e.g. a -run 'TestA|TestB' pattern is not split on the pipe).
 set positional-arguments
+# Load .env (INCUS_REMOTE etc.) into every recipe's environment.
+set dotenv-load
 
 v_test_procs := env("TEST_PROCS", "2")
 
