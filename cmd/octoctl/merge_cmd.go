@@ -18,6 +18,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/octocompose/octoctl/internal/config"
+	"github.com/octocompose/octoctl/internal/forge"
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/trust"
@@ -171,12 +172,10 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 		remote = "origin"
 	}
 
-	apiBase := strings.TrimSpace(os.Getenv("OCTOCOMPOSE_GITHUB_API"))
-	token := os.Getenv("GITHUB_TOKEN")
-
 	var host string
 	var ownerRepo string
 	var cloneURL string
+	var forgeURL string
 
 	if repo != "" {
 		remote = "origin"
@@ -193,6 +192,7 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 		} else {
 			cloneURL = git.ResolveCloneURL(repo, nil)
 		}
+		forgeURL = cloneURL
 	} else {
 		localRoot = findChartRepoRoot(eng.Cwd)
 		if localRoot == "" {
@@ -202,33 +202,39 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 			return fmt.Errorf("%s is not a Git repository", localRoot)
 		}
 
-		urlOut, urlErr := runGitCLI(ctx, localRoot, "remote", "get-url", remote)
+		// Raw configured URL: `remote get-url` would apply url.insteadOf
+		// rewrites meant for transport, not for forge resolution.
+		urlOut, urlErr := runGitCLI(ctx, localRoot, "config", "--get", "remote."+remote+".url")
 		if urlErr != nil {
 			return fmt.Errorf("resolving remote %s: %w", remote, urlErr)
 		}
-		host, ownerRepo = parseRepoFromGitURL(strings.TrimSpace(string(urlOut)))
-		if apiBase != "" && ownerRepo == "" {
+		forgeURL = strings.TrimSpace(string(urlOut))
+		_, ownerRepo = parseRepoFromGitURL(forgeURL)
+		if ownerRepo == "" {
 			_, ownerRepo = extractHostAndOwnerRepo(readCueModulePath(localRoot))
 		}
 	}
 
-	// Step 1: optional GitHub API metadata check before cloning or creating a worktree.
-	var prMeta trust.GitHubPR
-	shouldFetchGitHub := ownerRepo != "" && (apiBase != "" || (host == "github.com" && !strings.HasPrefix(cloneURL, "file://")))
-	if shouldFetchGitHub {
-		prMeta, err = trust.FetchGitHubPullRequest(ctx, apiBase, ownerRepo, prID, token)
-		if err != nil {
-			return err
+	// Step 1: optional forge metadata check before cloning or creating a
+	// worktree. Remotes without a detectable forge skip it (zero metadata).
+	var prMeta forge.PRInfo
+	if ownerRepo != "" && forgeURL != "" && !strings.HasPrefix(forgeURL, "file://") {
+		if target, resolveErr := forge.Resolve(ctx, forgeURL, forge.ResolveOpts{RequireAuth: false}); resolveErr == nil {
+			meta, metaErr := target.GetPR(ctx, prID)
+			if metaErr != nil {
+				return fmt.Errorf("fetching PR #%d metadata: %w", prID, metaErr)
+			}
+			prMeta = *meta
 		}
-		if prMeta.Merged {
-			return fmt.Errorf("PR #%d is already merged", prID)
-		}
-		if prMeta.State != "" && prMeta.State != "open" {
-			return fmt.Errorf("PR #%d is %s (expected open)", prID, prMeta.State)
-		}
-		if prMeta.Draft {
-			return fmt.Errorf("PR #%d is a draft", prID)
-		}
+	}
+	if prMeta.Merged {
+		return fmt.Errorf("PR #%d is already merged", prID)
+	}
+	if prMeta.State != "" && prMeta.State != "open" {
+		return fmt.Errorf("PR #%d is %s (expected open)", prID, prMeta.State)
+	}
+	if prMeta.Draft {
+		return fmt.Errorf("PR #%d is a draft", prID)
 	}
 
 	// Step 2: prepare isolated workspace (temp clone or temp detached worktree).
@@ -840,7 +846,7 @@ func printMergeSummary(
 	return nil
 }
 
-func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, strategy string, customMsg string, prMeta trust.GitHubPR) string {
+func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, strategy string, customMsg string, prMeta forge.PRInfo) string {
 	if strings.TrimSpace(customMsg) != "" {
 		return customMsg
 	}
@@ -854,18 +860,15 @@ func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, stra
 		return subject
 	}
 
+	// The forge's normalized user has no numeric ID, so the Co-authored-by
+	// identity comes from the PR head commit's author.
 	var authorName, authorEmail string
-	if prMeta.AuthorLogin != "" && prMeta.AuthorID > 0 {
-		authorName = prMeta.AuthorLogin
-		authorEmail = fmt.Sprintf("%d+%s@users.noreply.github.com", prMeta.AuthorID, prMeta.AuthorLogin)
-	} else {
-		out, err := runGitCLI(ctx, workDir, "log", "-1", "--format=%an%n%ae", "FETCH_HEAD")
-		if err == nil {
-			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-			if len(lines) == 2 {
-				authorName = lines[0]
-				authorEmail = lines[1]
-			}
+	out, err := runGitCLI(ctx, workDir, "log", "-1", "--format=%an%n%ae", "FETCH_HEAD")
+	if err == nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		if len(lines) == 2 {
+			authorName = lines[0]
+			authorEmail = lines[1]
 		}
 	}
 

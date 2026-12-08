@@ -136,16 +136,22 @@ signer key under `signers/` (under `octo/signers/` with `--vendor`).
 ### `octoctl octo chart push`
 
 ```bash
-octoctl octo chart push [--dry-run] [--remote <name>] <version-dir>
+octoctl octo chart push [--dry-run] [--remote <name>] [--base <branch>] [--title <t>] [--body <b>] [--draft] <version-dir>
 ```
 
-Validates and publishes a new `<semver>/r<N>` directory (under `apps/`, at the
-module root of a standalone chart repo, or under `octo/` in a vendor repo):
+Validates a new `<semver>/r<N>` directory (under `apps/`, at the module root of
+a standalone chart repo, or under `octo/` in a vendor repo), pushes it as an
+SSH-signed commit on a publish branch, and opens a pull request against the
+remote's default branch. `octoctl octo chart merge <pr-id>` then lands it.
 
-| Flag              | Default  | Description                                                                                      |
-| ----------------- | -------- | ------------------------------------------------------------------------------------------------ |
-| `--dry-run`       | `false`  | Run all validation, immutability, and signer checks without committing or pushing (usable in CI) |
-| `--remote <name>` | `origin` | Git remote to check immutability against and push to                                             |
+| Flag              | Default                        | Description                                                                  |
+| ----------------- | ------------------------------ | ---------------------------------------------------------------------------- |
+| `--dry-run`       | `false`                        | Run all validation, immutability, and signer checks without committing (CI) |
+| `--remote <name>` | `origin`                       | Git remote to check immutability against, push the branch to, and open the PR on |
+| `--base <branch>` | remote HEAD                    | PR target branch                                                             |
+| `--title`         | `chore(charts): publish <dir>` | PR title                                                                     |
+| `--body`          | validation summary             | PR body                                                                      |
+| `--draft`         | `false`                        | Open the PR as a draft                                                       |
 
 Execution steps:
 
@@ -157,15 +163,21 @@ Execution steps:
 3. For `packages/`, updates the matching `library/<pkg>/v<major>/` (and
    `library/<pkg>/latest/` when it is the highest overall version) re-export
    files and validates every app under `apps/` against the updated library.
-4. Fetches `--remote` and aborts if `<version-dir>` already exists on the remote
-   branch (hinting `octoctl octo chart version`).
+4. Aborts if `<version-dir>` already exists on the remote base branch (checked
+   via the forge contents API when the remote maps to a forge, else
+   `git fetch` + `ls-tree`; hinting `octoctl octo chart version`).
 5. Verifies `git config gpg.format` is `ssh` and that `user.signingkey` matches
    a public key in the repo's `signers/` next to `cue.mod/` (for vendor `octo/`
    layouts, the module path must also equal `<host>/<owner>/<repo>/octo`).
-6. Unless `--dry-run` is set, stages _only_ `<version-dir>` (plus updated
-   `library/` files), creates an SSH-signed commit (`git commit -S`), and pushes
-   `HEAD` to `--remote`. Git operations run at the git root with git-root
-   relative pathspecs (`octo/vX/rN` for vendor layouts).
+6. Unless `--dry-run` is set, stages _only_ `<version-dir>` in a temporary
+   detached worktree (your branch and working tree are never touched), creates
+   an SSH-signed commit (`git commit -S`), and pushes it to
+   `octo/<version-dir>` with `--force-with-lease`. Re-pushing updates
+   the same branch and PR.
+7. Opens the PR via the forge API (GitHub, GitLab, Gitea/Forgejo, Bitbucket
+   Cloud through `git-pkgs/forge`). Auth is resolved as `gh auth token` first,
+   `GITHUB_TOKEN` second, then `FORGE_TOKEN`/provider tokens. Remotes without a
+   detectable forge get the pushed branch plus a manual-PR hint instead.
 
 ### `octoctl octo chart merge`
 

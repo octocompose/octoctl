@@ -77,7 +77,9 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(chartCue), `"1.1.0"`)
 
-	// 3. Dry-run push validates without committing; real push signs and pushes to origin.
+	// 3. Dry-run push validates without committing; real push signs, pushes a
+	// publish branch (default branch untouched), and prints a manual-PR hint
+	// because a file:// remote has no detectable forge.
 	out, err = runOcto(repoDir, "chart", "push", "--dry-run", v1r1)
 	require.NoError(t, err)
 	require.Contains(t, out, "validated example examples/default/values.yaml")
@@ -85,16 +87,31 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 
 	out, err = runOcto(repoDir, "chart", "push", v1r1)
 	require.NoError(t, err)
-	require.Contains(t, out, "published apps/myapp/v1.0.0/r1")
+	require.Contains(t, out, "pushed octo/apps/myapp/v1.0.0/r1")
+	require.Contains(t, out, "open a PR from it manually")
 
-	// Verify pushed commit on bare origin is validly SSH-signed by maint.
-	originHead := testutil.RunGit(t, bareOrigin, "rev-parse", "refs/heads/main")
+	// The default branch is untouched; the publish branch holds the signed commit.
+	mainHead := testutil.RunGit(t, bareOrigin, "rev-parse", "refs/heads/main")
+	publishRef := "refs/heads/octo/apps/myapp/v1.0.0/r1"
+	publishHead := testutil.RunGit(t, bareOrigin, "rev-parse", publishRef)
+	require.NotEqual(t, mainHead, publishHead)
 	repoSigners, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
 	require.NoError(t, err)
-	_, err = trust.VerifyCommit(context.Background(), bareOrigin, originHead, repoSigners, "")
+	_, err = trust.VerifyCommit(context.Background(), bareOrigin, publishHead, repoSigners, "")
 	require.NoError(t, err)
 
-	// 4. Re-pushing the same immutable version dir fails with errAlreadyPublished.
+	// The local checkout is untouched: still on main, no publish branch, and
+	// the version dir still in the working tree.
+	require.Equal(t, "main", strings.TrimSpace(testutil.RunGit(t, repoDir, "symbolic-ref", "--short", "HEAD")))
+	require.Empty(t, testutil.RunGit(t, repoDir, "branch", "--list", "octo/*"))
+	require.DirExists(t, v1r1)
+
+	// 4. Re-push before merge updates the same branch (idempotent, no error);
+	// once the version lands on the default branch, push fails errAlreadyPublished.
+	out, err = runOcto(repoDir, "chart", "push", v1r1)
+	require.NoError(t, err)
+	require.Contains(t, out, "pushed octo/apps/myapp/v1.0.0/r1")
+	testutil.RunGit(t, bareOrigin, "update-ref", "refs/heads/main", publishHead)
 	_, err = runOcto(repoDir, "chart", "push", v1r1)
 	require.ErrorIs(t, err, errAlreadyPublished)
 
@@ -1131,9 +1148,13 @@ func TestVendorOctoDirLifecycle(t *testing.T) {
 
 	out, err = runOcto(repoDir, "chart", "push", v1r1)
 	require.NoError(t, err)
-	require.Contains(t, out, "published octo/v1.0.0/r1")
+	require.Contains(t, out, "pushed octo/octo/v1.0.0/r1")
 
-	// 4. Re-pushing the same version dir is rejected as immutable.
+	// 4. Re-push before merge updates the publish branch; once the version is
+	// on the default branch, re-push is rejected as immutable.
+	_, err = runOcto(repoDir, "chart", "push", v1r1)
+	require.NoError(t, err)
+	testutil.RunGit(t, bareOrigin, "update-ref", "refs/heads/main", "refs/heads/octo/octo/v1.0.0/r1")
 	_, err = runOcto(repoDir, "chart", "push", v1r1)
 	require.ErrorIs(t, err, errAlreadyPublished)
 
@@ -1146,7 +1167,10 @@ func TestVendorOctoDirLifecycle(t *testing.T) {
 	require.Contains(t, out, "dry-run ok: octo/v1.1.0/r1")
 	out, err = runOcto(repoDir, "chart", "push", v110r1)
 	require.NoError(t, err)
-	require.Contains(t, out, "published octo/v1.1.0/r1")
+	require.Contains(t, out, "pushed octo/octo/v1.1.0/r1")
+
+	// Simulate both PRs being merged so the consumer side sees the versions.
+	testutil.RunGit(t, bareOrigin, "update-ref", "refs/heads/main", "refs/heads/octo/octo/v1.1.0/r1")
 
 	// 6. Module path must match <host>/<owner>/<repo>/octo for vendor layouts;
 	//    a mismatch fails fast, before any fetch, even on --dry-run.

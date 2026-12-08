@@ -494,20 +494,6 @@ func TestGitHubFetchers(t *testing.T) {
 			_ = json.NewEncoder(w).Encode([]trust.GitHubKey{
 				{ID: 42, Title: "YubiKey", Key: keyA.pubLine},
 			})
-		case "/repos/octocompose/charts/pulls/42":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"number": 42,
-				"title":  "feat(apps): add myapp v1.0.0/r1",
-				"state":  "open",
-				"draft":  false,
-				"merged": false,
-				"base":   map[string]string{"ref": "main"},
-				"head":   map[string]string{"sha": "deadbeef1234"},
-				"user": map[string]any{
-					"login": "contrib",
-					"id":    99,
-				},
-			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -518,19 +504,6 @@ func TestGitHubFetchers(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, keys, 1)
 	require.Equal(t, int64(42), keys[0].ID)
-
-	pr, err := trust.FetchGitHubPullRequest(context.Background(), srv.URL, "octocompose/charts", 42, "")
-	require.NoError(t, err)
-	require.Equal(t, "feat(apps): add myapp v1.0.0/r1", pr.Title)
-	require.Equal(t, "open", pr.State)
-	require.Equal(t, "main", pr.BaseRef)
-	require.Equal(t, "deadbeef1234", pr.HeadSHA)
-	require.Equal(t, "contrib", pr.AuthorLogin)
-	require.Equal(t, int64(99), pr.AuthorID)
-
-	// Invalid PR ID returns an error.
-	_, err = trust.FetchGitHubPullRequest(context.Background(), srv.URL, "octocompose/charts", 0, "")
-	require.Error(t, err)
 }
 
 func TestVendorModulePrefixChain(t *testing.T) {

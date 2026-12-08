@@ -492,6 +492,12 @@ func TestOctoChartMergeDryRunAndSignersWarning(t *testing.T) {
 func TestOctoChartMergeGitHubMetadata(t *testing.T) {
 	f := setupMergeFixture(t)
 
+	// Point the maint repo's origin at a github.com URL (rewritten to the bare
+	// path for transport) so merge resolves the forge and fetches PR metadata
+	// from the fake API.
+	testutil.RunGit(t, f.maintRepo, "remote", "set-url", "origin", "https://github.com/octocompose/charts.git")
+	testutil.RunGit(t, f.maintRepo, "config", "url."+f.bareOrigin+".insteadOf", "https://github.com/octocompose/charts.git")
+
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-gh", "origin/main")
 	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
@@ -501,7 +507,7 @@ func TestOctoChartMergeGitHubMetadata(t *testing.T) {
 
 	var prPayload map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/repos/octocompose/charts/pulls/42" {
+		if r.URL.Path == "/api/v3/repos/octocompose/charts/pulls/42" {
 			_ = json.NewEncoder(w).Encode(prPayload)
 			return
 		}
@@ -509,6 +515,9 @@ func TestOctoChartMergeGitHubMetadata(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	// No real gh auth in tests; the backend is unauthenticated (public reads).
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
+	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("OCTOCOMPOSE_GITHUB_API", srv.URL)
 
 	// 1. Draft PR is rejected.
@@ -556,7 +565,9 @@ func TestOctoChartMergeGitHubMetadata(t *testing.T) {
 	originHead := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
 	commitBody := testutil.RunGit(t, f.bareOrigin, "show", "-s", "--format=%B", originHead)
 	assert.Contains(t, commitBody, "feat(myapp): release r2 (#42)")
-	assert.Contains(t, commitBody, "Co-authored-by: octocat <12345+octocat@users.noreply.github.com>")
+	// The forge's normalized user carries no numeric ID, so the Co-authored-by
+	// trailer comes from the PR head commit's author.
+	assert.Contains(t, commitBody, "Co-authored-by: External Contrib <contrib@example.com>")
 }
 
 func TestValidateAllAppsNested(t *testing.T) {
