@@ -94,10 +94,12 @@ type plannedStep struct {
 }
 
 // chartPlan is one chart instance's upgrade: pins, planned steps, and
-// last completed version for rollback.
+// last completed version for rollback. subpath is the effective chart
+// subpath (the ref's subpath, or the vendor namespace octo/ for bare refs).
 type chartPlan struct {
 	chart         render.Chart
 	ref           git.Ref
+	subpath       string
 	curVer        git.Version
 	steps         []git.Version
 	preflight     []plannedStep
@@ -179,6 +181,7 @@ func runUpgrade(
 		repoDir        string
 		branch         string
 		newRev         string
+		modPrefix      string
 		signersDir     string
 		trustedSigners []trust.Signer
 		signersSynced  bool
@@ -201,11 +204,15 @@ func runUpgrade(
 			if err != nil {
 				return err
 			}
+			modPrefix, err := git.DetectModuleRoot(ctx, repoDir, newRev)
+			if err != nil {
+				return fmt.Errorf("detecting module root in %s: %w", p.ref.Repo, err)
+			}
 			trustedSigners, err := trust.LoadSigners(trust.SignersDir(eng.Cwd, p.ref.Repo))
 			if err != nil {
 				return err
 			}
-			_, _, err = trust.VerifyChain(ctx, repoDir, oldPin.Revision, newRev, trustedSigners)
+			_, _, err = trust.VerifyChain(ctx, repoDir, oldPin.Revision, newRev, trustedSigners, modPrefix)
 			if err != nil {
 				return fmt.Errorf("verifying upgrade trust chain for %s: %w", p.ref.Repo, err)
 			}
@@ -215,6 +222,7 @@ func runUpgrade(
 				repoDir:        repoDir,
 				branch:         branch,
 				newRev:         newRev,
+				modPrefix:      modPrefix,
 				signersDir:     trust.SignersDir(eng.Cwd, p.ref.Repo),
 				trustedSigners: trustedSigners,
 			}
@@ -223,11 +231,17 @@ func runUpgrade(
 		}
 		rp.charts = append(rp.charts, p)
 
-		curVer, err := git.ReadTargetVersion(eng.Cwd, target, p.ref.Repo, p.ref.Subpath)
+		subpath := p.ref.Subpath
+		if subpath == "" {
+			subpath = git.ModuleRootPrefix
+		}
+		p.subpath = subpath
+
+		curVer, err := git.ReadTargetVersion(eng.Cwd, target, p.ref.Repo, p.subpath)
 		if err != nil {
 			return err
 		}
-		available, err := git.DiscoverVersionsAt(ctx, rp.repoDir, rp.newRev, p.ref.Subpath)
+		available, err := git.DiscoverVersionsAt(ctx, rp.repoDir, rp.newRev, subpath)
 		if err != nil {
 			return err
 		}
@@ -262,11 +276,7 @@ func runUpgrade(
 
 	// chartDirAt returns the repo working-tree dir for a chart at a version.
 	chartDirAt := func(rp *repoPlan, p *chartPlan, ver git.Version) string {
-		chartRel := ver.String()
-		if p.ref.Subpath != "" {
-			chartRel = p.ref.Subpath + "/" + ver.String()
-		}
-		return filepath.Join(rp.repoDir, filepath.FromSlash(chartRel))
+		return filepath.Join(rp.repoDir, filepath.FromSlash(p.subpath+"/"+ver.String()))
 	}
 
 	// checkoutFor checks out every chart path of every repo at the versions
@@ -276,12 +286,7 @@ func runUpgrade(
 			rp := repos[repo]
 			var paths []string
 			for _, p := range rp.charts {
-				ver := versions[p]
-				chartRel := ver.String()
-				if p.ref.Subpath != "" {
-					chartRel = p.ref.Subpath + "/" + ver.String()
-				}
-				paths = append(paths, chartRel)
+				paths = append(paths, p.subpath+"/"+versions[p].String())
 			}
 			if err := git.Checkout(ctx, rp.repoDir, rp.newRev, paths...); err != nil {
 				return err
@@ -381,7 +386,7 @@ func runUpgrade(
 	var writtenRepos []*repoPlan
 	rollbackAll := func() {
 		for _, p := range plans {
-			_ = git.WriteTargetVersion(eng.Cwd, target, p.ref.Repo, p.ref.Subpath, p.curVer)
+			_ = git.WriteTargetVersion(eng.Cwd, target, p.ref.Repo, p.subpath, p.curVer)
 		}
 		for _, rp := range writtenRepos {
 			_ = git.WriteSourcePin(eng.Cwd, rp.repo, rp.pin)
@@ -395,7 +400,7 @@ func runUpgrade(
 	for _, p := range plans {
 		rp := repos[p.ref.Repo]
 		if !slices.Contains(writtenRepos, rp) {
-			newSignersHash, signersSynced, err := syncSignersOnHashChange(ctx, rp.repoDir, rp.newRev, rp.signersDir, rp.pin.SignersHash)
+			newSignersHash, signersSynced, err := syncSignersOnHashChange(ctx, rp.repoDir, rp.newRev, rp.signersDir, rp.pin.SignersHash, rp.modPrefix)
 			if err != nil {
 				return fmt.Errorf("syncing signers for %s@%s: %w", rp.repo, shortRev(rp.newRev), err)
 			}
@@ -415,7 +420,7 @@ func runUpgrade(
 		}
 
 		for _, ps := range p.preflight {
-			err = git.WriteTargetVersion(eng.Cwd, target, p.ref.Repo, p.ref.Subpath, ps.version)
+			err = git.WriteTargetVersion(eng.Cwd, target, p.ref.Repo, p.subpath, ps.version)
 			if err != nil {
 				rollbackAll()
 				return err

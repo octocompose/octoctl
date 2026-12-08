@@ -98,16 +98,20 @@ func initCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 func chartInitCommand(eng *octo.Engine) *cli.Command {
 	return &cli.Command{
 		Name:      "init",
-		Usage:     "Scaffold a new chart directory (or a charts monorepo root with --repo)",
+		Usage:     "Scaffold a new chart directory (or a charts monorepo root with --repo, or a vendor octo/ module with --vendor)",
 		ArgsUsage: "<dir>",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:  "repo",
 				Usage: "Scaffold a charts monorepo root (cue.mod/, signers/, library/, apps/)",
 			},
+			&cli.BoolFlag{
+				Name:  "vendor",
+				Usage: "Scaffold an octo/ module root (cue.mod/, signers/, v1.0.0/r1/) inside a vendor repo",
+			},
 			&cli.StringFlag{
 				Name:  "module",
-				Usage: "CUE module path for --repo or a standalone chart",
+				Usage: "CUE module path for --repo or a standalone chart; with --vendor, defaults to <origin host>/<owner>/<repo>/octo",
 				Value: "github.com/octocompose/charts",
 			},
 			&cli.BoolFlag{
@@ -122,15 +126,71 @@ func chartInitCommand(eng *octo.Engine) *cli.Command {
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.NArg() != 1 {
-				return fmt.Errorf("usage: octoctl octo chart init [--repo] <dir>")
+				return fmt.Errorf("usage: octoctl octo chart init [--repo|--vendor] <dir>")
+			}
+			if cmd.Bool("repo") && cmd.Bool("vendor") {
+				return fmt.Errorf("--repo and --vendor are mutually exclusive")
 			}
 			dir := resolvePath(eng.Cwd, cmd.Args().Get(0))
 			if cmd.Bool("repo") {
 				return initChartsRepo(ctx, eng, dir, cmd.String("module"), cmd.Bool("force"), cmd.Bool("dry-run"))
 			}
+			if cmd.Bool("vendor") {
+				return initVendorModule(ctx, eng, dir, cmd.String("module"), cmd.IsSet("module"), cmd.Bool("force"), cmd.Bool("dry-run"))
+			}
 			return initChart(ctx, eng, dir, cmd.String("module"), cmd.Bool("force"), cmd.Bool("dry-run"))
 		},
 	}
+}
+
+// initVendorModule scaffolds the octo/ module root inside a vendor repository:
+// octo/{cue.mod,signers} plus a first chart at octo/v1.0.0/r1. The module path
+// defaults to <origin host>/<owner>/<repo>/octo derived from the repo's origin
+// remote. Only the octo/ subdirectory is touched, never the vendor's own tree.
+func initVendorModule(ctx context.Context, eng *octo.Engine, dir string, module string, moduleSet bool, force bool, dryRun bool) error {
+	octoDir := filepath.Join(dir, filepath.FromSlash(git.ModuleRootPrefix))
+
+	if info, statErr := os.Stat(octoDir); statErr == nil && info.IsDir() {
+		entries, readErr := os.ReadDir(octoDir)
+		if readErr != nil {
+			return fmt.Errorf("reading %s: %w", octoDir, readErr)
+		}
+		if len(entries) > 0 && !force {
+			return fmt.Errorf("%s already exists and is not empty (use --force to delete and reinitialize it)", octoDir)
+		}
+	}
+
+	if !moduleSet {
+		urlOut, err := runGitCLI(ctx, dir, "remote", "get-url", "origin")
+		if err != nil {
+			return fmt.Errorf("deriving module path from the origin remote of %s (pass --module to set it explicitly): %w", dir, err)
+		}
+		host, ownerRepo := parseRepoFromGitURL(strings.TrimSpace(string(urlOut)))
+		if host == "" || ownerRepo == "" {
+			return fmt.Errorf("cannot derive module path from origin URL %q (pass --module <host>/<owner>/<repo>/%s)",
+				strings.TrimSpace(string(urlOut)), git.ModuleRootPrefix)
+		}
+		module = host + "/" + ownerRepo + "/" + git.ModuleRootPrefix
+	}
+
+	if dryRun {
+		_, err := fmt.Fprintf(eng.Out, "dry-run: would initialize vendor module octo/ in %s (module: %s)\n", dir, module)
+		return err
+	}
+
+	if force {
+		err := os.RemoveAll(octoDir) //nolint:gosec // user-sanctioned --force scope: only the octo/ subdir
+		if err != nil {
+			return fmt.Errorf("deleting existing %s: %w", octoDir, err)
+		}
+	}
+
+	err := initChartModuleRoot(ctx, octoDir, module)
+	if err != nil {
+		return err
+	}
+
+	return initChart(ctx, eng, filepath.Join(octoDir, "v1.0.0", "r1"), module, false, false)
 }
 
 func chartVersionCommand(eng *octo.Engine) *cli.Command {
@@ -275,7 +335,18 @@ func initChart(ctx context.Context, eng *octo.Engine, dir string, module string,
 	}
 
 	appDir := filepath.Dir(filepath.Dir(dir))
+	repoRoot := findChartRepoRoot(dir)
+	foundRoot := repoRoot != ""
+	if !foundRoot {
+		repoRoot = appDir
+	}
+
+	// A chart sitting at the module root (vendor octo/ layout) takes its name
+	// from the repository directory, not from the octo/ folder itself.
 	chartName := sanitizeChartName(filepath.Base(appDir))
+	if relApp, relErr := filepath.Rel(repoRoot, appDir); foundRoot && relErr == nil && relApp == "." {
+		chartName = sanitizeChartName(filepath.Base(filepath.Dir(repoRoot)))
+	}
 	if dryRun {
 		_, err = fmt.Fprintf(eng.Out, "dry-run: would initialize chart %s (%s) in %s\n", chartName, ver.String(), dir)
 		return err
@@ -286,9 +357,7 @@ func initChart(ctx context.Context, eng *octo.Engine, dir string, module string,
 		maintainer = "maintainer"
 	}
 
-	repoRoot := findChartRepoRoot(dir)
-	if repoRoot == "" {
-		repoRoot = appDir
+	if !foundRoot {
 		err = initChartModuleRoot(ctx, repoRoot, module)
 		if err != nil {
 			return err
@@ -888,12 +957,17 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 		return gitChartPin{}, err
 	}
 
-	verified, repoSigners, err := trust.VerifyRepoAt(ctx, repoDir, headRev)
+	modPrefix, err := git.DetectModuleRoot(ctx, repoDir, headRev)
+	if err != nil {
+		return gitChartPin{}, fmt.Errorf("detecting module root in %s: %w", ref.Repo, err)
+	}
+
+	verified, repoSigners, err := trust.VerifyRepoAt(ctx, repoDir, headRev, modPrefix)
 	if err != nil {
 		return gitChartPin{}, fmt.Errorf("verifying chart repo trust chain: %w", err)
 	}
 
-	signersHash, err := git.TreeHash(ctx, repoDir, headRev, "signers")
+	signersHash, err := git.TreeHash(ctx, repoDir, headRev, git.PrefixPath(modPrefix, "signers"))
 	if err != nil {
 		return gitChartPin{}, fmt.Errorf("reading signers tree hash: %w", err)
 	}
@@ -914,19 +988,25 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 		return gitChartPin{}, err
 	}
 
+	// A bare ref (empty subpath) resolves into the vendor namespace octo/.
+	subpath := ref.Subpath
+	if subpath == "" {
+		subpath = git.ModuleRootPrefix
+	}
+
 	ver := ref.Version
 	if ver.Semver == "" || ver.Revision < 1 {
-		versions, discErr := git.DiscoverVersionsAt(ctx, repoDir, headRev, ref.Subpath)
+		versions, discErr := git.DiscoverVersionsAt(ctx, repoDir, headRev, subpath)
 		if discErr != nil {
 			return gitChartPin{}, discErr
 		}
 		if len(versions) == 0 {
-			return gitChartPin{}, fmt.Errorf("%w: no versions found under %s in %s", git.ErrNotFound, ref.Subpath, ref.Repo)
+			return gitChartPin{}, fmt.Errorf("%w: no versions found under %s in %s", git.ErrNotFound, subpath, ref.Repo)
 		}
 		if ver.Semver != "" {
 			latest, ok := git.LatestRevision(versions, ver.Semver)
 			if !ok {
-				return gitChartPin{}, fmt.Errorf("%w: version %s not found under %s", git.ErrNotFound, ver.Semver, ref.Subpath)
+				return gitChartPin{}, fmt.Errorf("%w: version %s not found under %s", git.ErrNotFound, ver.Semver, subpath)
 			}
 			ver = latest
 		} else {
@@ -934,27 +1014,19 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 		}
 	}
 
-	chartRel := ver.String()
-	if ref.Subpath != "" {
-		chartRel = ref.Subpath + "/" + ver.String()
-	}
+	chartRel := subpath + "/" + ver.String()
 	err = git.Checkout(ctx, repoDir, headRev, chartRel)
 	if err != nil {
 		return gitChartPin{}, err
 	}
 
-	refForCfg := ref.Repo
-	if ref.Subpath != "" {
-		refForCfg += "/" + ref.Subpath
-	}
-
 	return gitChartPin{
 		repo:      ref.Repo,
-		subpath:   ref.Subpath,
+		subpath:   subpath,
 		source:    git.SourcePin{URL: ref.CloneURL, Branch: branch, Revision: headRev, SignersHash: signersHash},
 		version:   ver,
 		chartDir:  filepath.Join(repoDir, filepath.FromSlash(chartRel)),
-		refForCfg: refForCfg,
+		refForCfg: ref.Repo + "/" + subpath,
 	}, nil
 }
 
@@ -1549,12 +1621,21 @@ func parseTrailingVersion(dir string) (git.Version, bool) {
 	return ver, true
 }
 
+// findChartRepoRoot walks up from dir and returns the nearest directory holding
+// cue.mod/module.cue, including the vendor module roots <dir>/octo and
+// <dir>/.octo. Returns "" when no module root is found.
 func findChartRepoRoot(dir string) string {
 	cur := filepath.Clean(dir)
 	for {
 		_, err := os.Stat(filepath.Join(cur, "cue.mod", "module.cue")) //nolint:gosec // walking up from user cwd to locate module root
 		if err == nil {
 			return cur
+		}
+		for _, prefix := range git.ModuleRootPrefixes {
+			_, err = os.Stat(filepath.Join(cur, filepath.FromSlash(prefix), "cue.mod", "module.cue")) //nolint:gosec // walking up from user cwd to locate module root
+			if err == nil {
+				return filepath.Join(cur, filepath.FromSlash(prefix))
+			}
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {

@@ -95,12 +95,26 @@ func RunGit(t *testing.T, dir string, args ...string) string {
 func SignedChartsRepo(t *testing.T, name string) (string, string, string) {
 	t.Helper()
 
+	return signedFixtureRepo(t, name, "signers")
+}
+
+// SignedVendorRepo is SignedChartsRepo for vendor fixtures whose CUE module
+// root (and signers/) lives under octo/ instead of the git root.
+func SignedVendorRepo(t *testing.T, name string) (string, string, string) {
+	t.Helper()
+
+	return signedFixtureRepo(t, name, "octo/signers")
+}
+
+func signedFixtureRepo(t *testing.T, name string, signersRel string) (string, string, string) {
+	t.Helper()
+
 	src := Fixture(t, name)
 	repoDir := t.TempDir()
 	copyDir(t, src, repoDir)
 
 	privPath, pubLine := GenSSHKeyPair(t, t.TempDir(), "maint")
-	signersDir := filepath.Join(repoDir, "signers", "maint")
+	signersDir := filepath.Join(repoDir, filepath.FromSlash(signersRel), "maint")
 	require.NoError(t, os.MkdirAll(signersDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(signersDir, "key1.pub"), []byte(pubLine+"\n"), 0o644)) //nolint:gosec // public key, world-readable on purpose
 	RunGit(t, repoDir, "init", "-b", "main")

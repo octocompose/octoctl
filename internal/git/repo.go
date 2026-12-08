@@ -11,6 +11,54 @@ import (
 	"strings"
 )
 
+// ModuleRootPrefix is the canonical subdirectory vendor repos host their whole
+// CUE module (cue.mod/, signers/, library/, <semver>/r<N>/) under, keeping the
+// vendor's own tree untouched at the git root. ModuleRootPrefixAlt is accepted
+// as an alias when detecting an existing module root.
+const (
+	ModuleRootPrefix    = "octo"
+	ModuleRootPrefixAlt = ".octo"
+)
+
+// ModuleRootPrefixes lists the accepted module-root subdirectory names in
+// detection order.
+var ModuleRootPrefixes = []string{ModuleRootPrefix, ModuleRootPrefixAlt}
+
+// DetectModuleRoot returns the git-root-relative prefix of the CUE module root
+// at rev: "" when cue.mod/ sits at the git root, or the matching entry of
+// ModuleRootPrefixes when it sits under octo/ or .octo/.
+func DetectModuleRoot(ctx context.Context, repoDir string, rev string) (string, error) {
+	ok, err := PathExistsAt(ctx, repoDir, rev, "cue.mod/module.cue")
+	if err != nil {
+		return "", err
+	}
+	if ok {
+		return "", nil
+	}
+	for _, prefix := range ModuleRootPrefixes {
+		ok, err = PathExistsAt(ctx, repoDir, rev, prefix+"/cue.mod/module.cue")
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return prefix, nil
+		}
+	}
+	return "", fmt.Errorf("%w: no cue.mod/module.cue at git root or under %s/ at %s",
+		ErrNotFound, strings.Join(ModuleRootPrefixes, "/ or "), rev)
+}
+
+// PrefixPath joins a module-root prefix onto a module-relative git path,
+// returning the git-root-relative path (prefix "" is the identity).
+func PrefixPath(prefix string, path string) string {
+	cleaned := strings.Trim(filepath.ToSlash(path), "/")
+	trimmed := strings.Trim(filepath.ToSlash(prefix), "/")
+	if trimmed == "" {
+		return cleaned
+	}
+	return trimmed + "/" + cleaned
+}
+
 // DefaultCacheDir returns the default local cache directory for cloned chart repositories.
 func DefaultCacheDir() (string, error) {
 	dir, err := os.UserCacheDir()
@@ -96,9 +144,13 @@ func Sync(ctx context.Context, cacheDir string, repo string, cloneURL string, br
 	return repoDir, branch, strings.TrimSpace(string(shaBytes)), nil
 }
 
-// Checkout detaches repoDir at revision with sparse-checkout paths enabled (cue.mod, signers, library + extra).
+// Checkout detaches repoDir at revision with sparse-checkout paths enabled
+// (cue.mod, signers, library, their octo//.octo module-root counterparts + extra).
 func Checkout(ctx context.Context, repoDir string, revision string, extraPaths ...string) error {
 	paths := []string{"cue.mod", "signers", "library"}
+	for _, prefix := range ModuleRootPrefixes {
+		paths = append(paths, prefix+"/cue.mod", prefix+"/signers", prefix+"/library")
+	}
 	for _, p := range extraPaths {
 		cleaned := strings.Trim(filepath.ToSlash(p), "/")
 		if cleaned != "" && !slices.Contains(paths, cleaned) {

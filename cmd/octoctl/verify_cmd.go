@@ -102,7 +102,12 @@ func verifySource(ctx context.Context, eng *octo.Engine, cacheDir string, repo s
 		return fmt.Errorf("%w: %s@%s not in cache %s (run `octoctl octo pull` first)", git.ErrNotFound, repo, shortRev(pin.Revision), repoDir)
 	}
 
-	verified, err := trust.VerifyCommit(ctx, repoDir, pin.Revision, trusted)
+	modPrefix, err := git.DetectModuleRoot(ctx, repoDir, pin.Revision)
+	if err != nil {
+		return fmt.Errorf("detecting module root in %s: %w", repo, err)
+	}
+
+	verified, err := trust.VerifyCommit(ctx, repoDir, pin.Revision, trusted, modPrefix)
 	if err != nil {
 		return fmt.Errorf("verifying %s@%s: %w", repo, shortRev(pin.Revision), err)
 	}

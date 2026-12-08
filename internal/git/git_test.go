@@ -317,3 +317,125 @@ func TestPlanUpgrade(t *testing.T) {
 		require.ErrorIs(t, err, git.ErrNotFound)
 	})
 }
+
+func TestDetectModuleRoot(t *testing.T) {
+	ctx := context.Background()
+
+	build := func(files map[string]string) (string, string) {
+		origin := t.TempDir()
+		runGitTest(t, origin, "init", "-b", "main")
+		runGitTest(t, origin, "config", "user.name", "Test Author")
+		runGitTest(t, origin, "config", "user.email", "test@example.com")
+		for rel, content := range files {
+			p := filepath.Join(origin, rel)
+			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+			require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+		}
+		runGitTest(t, origin, "add", ".")
+		runGitTest(t, origin, "-c", "commit.gpgsign=false", "commit", "-m", "initial")
+		return origin, runGitTest(t, origin, "rev-parse", "HEAD")
+	}
+
+	cacheDir := t.TempDir()
+	sync := func(origin string) (string, string) {
+		repoDir, _, sha, err := git.Sync(ctx, cacheDir, "example.com/x/y"+filepath.Base(origin), "file://"+origin, "")
+		require.NoError(t, err)
+		return repoDir, sha
+	}
+
+	// Monorepo: cue.mod at the git root -> prefix "".
+	monoOrigin, _ := build(map[string]string{
+		"cue.mod/module.cue":        "module: \"example.com/x/y\"\n",
+		"apps/demo/v1.0.0/r1/c.cue": "package demo\n",
+	})
+	monoDir, monoSHA := sync(monoOrigin)
+	prefix, err := git.DetectModuleRoot(ctx, monoDir, monoSHA)
+	require.NoError(t, err)
+	require.Equal(t, "", prefix)
+
+	// Vendor repo: module under octo/ -> prefix "octo".
+	vendorOrigin, _ := build(map[string]string{
+		"README.md":                   "# app\n",
+		"octo/cue.mod/module.cue":     "module: \"example.com/x/y/octo\"\n",
+		"octo/signers/maint/key1.pub": "ssh-ed25519 AAAAC3Nza test\n",
+		"octo/v1.0.0/r1/chart.cue":    "package app\n",
+		"octo/v1.1.0/r1/chart.cue":    "package app\n",
+	})
+	vendorDir, vendorSHA := sync(vendorOrigin)
+	prefix, err = git.DetectModuleRoot(ctx, vendorDir, vendorSHA)
+	require.NoError(t, err)
+	require.Equal(t, "octo", prefix)
+
+	// .octo alias is detected too.
+	dotOrigin, _ := build(map[string]string{
+		".octo/cue.mod/module.cue": ".octo module\n",
+	})
+	dotDir, dotSHA := sync(dotOrigin)
+	prefix, err = git.DetectModuleRoot(ctx, dotDir, dotSHA)
+	require.NoError(t, err)
+	require.Equal(t, ".octo", prefix)
+
+	// No module root anywhere -> ErrNotFound.
+	bareOrigin, _ := build(map[string]string{
+		"README.md": "# nothing here\n",
+	})
+	bareDir, bareSHA := sync(bareOrigin)
+	_, err = git.DetectModuleRoot(ctx, bareDir, bareSHA)
+	require.ErrorIs(t, err, git.ErrNotFound)
+}
+
+func TestVendorSparseCheckoutAndVersionDiscovery(t *testing.T) {
+	ctx := context.Background()
+	origin := t.TempDir()
+	runGitTest(t, origin, "init", "-b", "main")
+	runGitTest(t, origin, "config", "user.name", "Test Author")
+	runGitTest(t, origin, "config", "user.email", "test@example.com")
+
+	files := map[string]string{
+		"README.md":                   "# vendor app\n",
+		"octo/cue.mod/module.cue":     "module: \"example.com/vendor/app/octo\"\n",
+		"octo/signers/maint/key1.pub": "ssh-ed25519 AAAAC3Nza test\n",
+		"octo/v1.0.0/r1/chart.cue":    "package app\n",
+		"octo/v1.1.0/r1/chart.cue":    "package app\n",
+	}
+	for rel, content := range files {
+		p := filepath.Join(origin, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+	}
+	runGitTest(t, origin, "add", ".")
+	runGitTest(t, origin, "-c", "commit.gpgsign=false", "commit", "-m", "initial")
+
+	cacheDir := t.TempDir()
+	repoDir, _, sha, err := git.Sync(ctx, cacheDir, "example.com/vendor/app", "file://"+origin, "")
+	require.NoError(t, err)
+
+	prefix, err := git.DetectModuleRoot(ctx, repoDir, sha)
+	require.NoError(t, err)
+	require.Equal(t, "octo", prefix)
+
+	versions, err := git.DiscoverVersionsAt(ctx, repoDir, sha, prefix)
+	require.NoError(t, err)
+	require.Equal(t, []git.Version{
+		{Semver: "v1.0.0", Revision: 1},
+		{Semver: "v1.1.0", Revision: 1},
+	}, versions)
+
+	signersHash, err := git.TreeHash(ctx, repoDir, sha, git.PrefixPath(prefix, "signers"))
+	require.NoError(t, err)
+	require.Len(t, signersHash, 40)
+
+	// Sparse checkout materializes octo/cue.mod, octo/signers, and the pinned
+	// version dir only - not the other version.
+	require.NoError(t, git.Checkout(ctx, repoDir, sha, "octo/v1.1.0/r1"))
+	require.FileExists(t, filepath.Join(repoDir, "octo", "cue.mod", "module.cue"))
+	require.FileExists(t, filepath.Join(repoDir, "octo", "signers", "maint", "key1.pub"))
+	require.FileExists(t, filepath.Join(repoDir, "octo", "v1.1.0", "r1", "chart.cue"))
+	require.NoFileExists(t, filepath.Join(repoDir, "octo", "v1.0.0", "r1", "chart.cue"))
+}
+
+func TestPrefixPath(t *testing.T) {
+	require.Equal(t, "signers", git.PrefixPath("", "signers"))
+	require.Equal(t, "octo/signers", git.PrefixPath("octo", "signers"))
+	require.Equal(t, ".octo/v1.0.0/r1", git.PrefixPath(".octo", "/v1.0.0/r1/"))
+}

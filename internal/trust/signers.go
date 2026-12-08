@@ -185,9 +185,20 @@ func LoadSigners(dir string) ([]Signer, error) {
 	return applyRevocations(signers, revocations)
 }
 
-// LoadSignersFromGitTree loads all signers/**/*.pub and *.pub.revoked blobs from commit rev without checking out files.
-func LoadSignersFromGitTree(ctx context.Context, repoDir string, rev string) ([]Signer, error) {
-	out, err := runGit(ctx, repoDir, "ls-tree", "-r", "--name-only", rev, "--", "signers")
+// signersPath returns the git-root-relative path of the signers/ directory for
+// a module-root prefix ("" means the git root itself).
+func signersPath(modPrefix string) string {
+	trimmed := strings.Trim(filepath.ToSlash(modPrefix), "/")
+	if trimmed == "" {
+		return "signers"
+	}
+	return trimmed + "/signers"
+}
+
+// LoadSignersFromGitTree loads all signers/**/*.pub and *.pub.revoked blobs from commit rev without checking out files. modPrefix is the repo's module-root prefix ("" or "octo"/".octo").
+func LoadSignersFromGitTree(ctx context.Context, repoDir string, rev string, modPrefix string) ([]Signer, error) {
+	dir := signersPath(modPrefix)
+	out, err := runGit(ctx, repoDir, "ls-tree", "-r", "--name-only", rev, "--", dir)
 	if err != nil {
 		return nil, fmt.Errorf("listing signers in %s: %w", rev, err)
 	}
@@ -210,14 +221,14 @@ func LoadSignersFromGitTree(ctx context.Context, repoDir string, rev string) ([]
 			if parseErr != nil {
 				return nil, fmt.Errorf("parsing %s at %s: %w", line, rev, parseErr)
 			}
-			name := strings.TrimSuffix(strings.TrimPrefix(line, "signers/"), ".revoked")
+			name := strings.TrimSuffix(strings.TrimPrefix(line, dir+"/"), ".revoked")
 			revocations[name] = revocationEntry{until: until, reason: reason}
 		case strings.HasSuffix(line, ".pub"):
 			blob, readErr := runGit(ctx, repoDir, "cat-file", "blob", rev+":"+line)
 			if readErr != nil {
 				return nil, fmt.Errorf("reading %s at %s: %w", line, rev, readErr)
 			}
-			name := strings.TrimPrefix(line, "signers/")
+			name := strings.TrimPrefix(line, dir+"/")
 			signer, parseErr := ParseSigner(name, blob)
 			if parseErr != nil {
 				return nil, fmt.Errorf("parsing %s at %s: %w", line, rev, parseErr)

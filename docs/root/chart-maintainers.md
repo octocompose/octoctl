@@ -93,6 +93,42 @@ repo, it also initializes `cue.mod/module.cue` and `signers/`.
 All version directory names must be CUE import-path conformant (lowercase
 `[a-z0-9]`, `-`, `.`, `_` only).
 
+### Vendor repository (`octo/` layout)
+
+To host a chart inside your own (vendor) repository without touching its git
+root, scaffold the `octo/` module root:
+
+```bash
+cd myapp-repo
+git remote add origin git@github.com:myorg/myapp.git   # if not present yet
+octoctl octo chart init --vendor .                       # module defaults to github.com/myorg/myapp/octo
+```
+
+This creates `octo/cue.mod/module.cue` (module path
+`<host>/<owner>/<repo>/octo`, derived from the `origin` remote or set
+explicitly with `--module`), `octo/signers/`, and a first chart at
+`octo/v1.0.0/r1/`. `.octo/` is accepted as an alias when reading existing
+repos, but the scaffold always creates `octo/`.
+
+Publish rules for the vendor layout are the same as for the monorepo, with all
+paths relative to the `octo/` module root:
+
+- `signers/` lives at `octo/signers/` (next to `cue.mod/`), and every commit
+  on the default branch must be SSH-signed by an active key listed there.
+- Chart versions live at `octo/vX/rN/` (single app) or `octo/apps/<app>/vX/rN/`
+  (multiple apps) and are strictly immutable once published.
+- The module path must equal the ref's host path
+  (`<host>/<owner>/<repo>/octo`); `octo chart push` rejects a mismatch.
+- Consumers reference the chart as `<host>/<owner>/<repo>/octo@vX/rN`, or with
+  a bare ref `<host>/<owner>/<repo>@vX/rN` which resolves into `octo/`
+  automatically.
+
+```bash
+# Validate and publish a new vendor version (CI recipe: use --dry-run)
+octoctl octo chart push --dry-run octo/v1.1.0/r1
+octoctl octo chart push octo/v1.1.0/r1
+```
+
 ## Authoring a chart
 
 ### `chart.cue`
@@ -336,9 +372,11 @@ octoctl octo chart push --dry-run charts/apps/penpot/v2.19.5/r2
 2. Fetches `--remote` (default `origin`) and aborts if the version directory
    already exists remotely.
 3. Verifies `git config gpg.format` is `ssh` and that your `user.signingkey` is
-   present in root `signers/`.
-4. Without `--dry-run`, stages _only_ the new version directory, creates an
-   SSH-signed commit (`git commit -S`), and pushes `HEAD`.
+   present in the `signers/` directory next to `cue.mod/` (at the git root for
+   a monorepo, under `octo/` for a vendor repo).
+4. Without `--dry-run`, stages _only_ the new version directory (git-root
+   relative, e.g. `octo/v1.1.0/r1` for a vendor repo), creates an SSH-signed
+   commit (`git commit -S`), and pushes `HEAD`.
 
 Publish when ready:
 

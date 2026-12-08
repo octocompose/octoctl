@@ -191,7 +191,7 @@ func TestOctoChartMergeSquashAndVerify(t *testing.T) {
 	require.Len(t, parents, 1)
 	assert.Equal(t, beforeHead, parents[0])
 
-	verified, err := trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner})
+	verified, err := trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner}, "")
 	require.NoError(t, err)
 	assert.Equal(t, f.maintSigner.Fingerprint, verified.Fingerprint)
 
@@ -224,7 +224,7 @@ func TestOctoChartMergeStrategyMergeAndFF(t *testing.T) {
 	require.Len(t, parents, 2)
 	assert.Equal(t, prHead, parents[1])
 
-	_, err = trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner})
+	_, err = trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner}, "")
 	require.NoError(t, err)
 
 	// 2. Signed PR branch on top of current origin/main succeeds with --strategy ff.
@@ -454,7 +454,7 @@ func TestOctoChartMergeWithRepoFlag(t *testing.T) {
 	assert.Contains(t, out, "merged PR #5 into example.com/team/charts/main")
 
 	originHead := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
-	_, err = trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner})
+	_, err = trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner}, "")
 	require.NoError(t, err)
 }
 
@@ -568,17 +568,17 @@ func TestValidateAllAppsNested(t *testing.T) {
 	}
 
 	// No apps/ directory at all is fine.
-	require.NoError(t, validateAllApps(repo))
+	require.NoError(t, validateAllApps(repo, ""))
 
 	writeChart("apps/flat/v1.0.0/r1", "package flat\n\nmeta: name: \"flat\"\n")
-	require.NoError(t, validateAllApps(repo))
+	require.NoError(t, validateAllApps(repo, ""))
 
 	// A broken nested chart must fail and name the full nested release dir.
 	writeChart("apps/vendor/nested/v1.0.0/r1", "package nested\n{{{ broken cue\n")
-	err := validateAllApps(repo)
+	err := validateAllApps(repo, "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "apps/vendor/nested/v1.0.0/r1")
 
 	writeChart("apps/vendor/nested/v1.0.0/r1", "package nested\n\nmeta: name: \"nested\"\n")
-	require.NoError(t, validateAllApps(repo))
+	require.NoError(t, validateAllApps(repo, ""))
 }

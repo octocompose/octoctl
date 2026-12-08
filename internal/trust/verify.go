@@ -56,16 +56,16 @@ type sshSigSignedData struct {
 	Hash          []byte
 }
 
-// VerifyCommit verifies that commit rev in repoDir has a valid SSH signature from one of trusted.
-func VerifyCommit(ctx context.Context, repoDir string, rev string, trusted []Signer) (VerifiedCommit, error) {
-	return verifyCommit(ctx, repoDir, rev, trusted, false)
+// VerifyCommit verifies that commit rev in repoDir has a valid SSH signature from one of trusted. modPrefix is the repo's module-root prefix ("" or "octo"/".octo").
+func VerifyCommit(ctx context.Context, repoDir string, rev string, trusted []Signer, modPrefix string) (VerifiedCommit, error) {
+	return verifyCommit(ctx, repoDir, rev, trusted, false, modPrefix)
 }
 
-func verifyActiveCommit(ctx context.Context, repoDir string, rev string, trusted []Signer) (VerifiedCommit, error) {
-	return verifyCommit(ctx, repoDir, rev, trusted, true)
+func verifyActiveCommit(ctx context.Context, repoDir string, rev string, trusted []Signer, modPrefix string) (VerifiedCommit, error) {
+	return verifyCommit(ctx, repoDir, rev, trusted, true, modPrefix)
 }
 
-func verifyCommit(ctx context.Context, repoDir string, rev string, trusted []Signer, requireActive bool) (VerifiedCommit, error) {
+func verifyCommit(ctx context.Context, repoDir string, rev string, trusted []Signer, requireActive bool, modPrefix string) (VerifiedCommit, error) {
 	if len(trusted) == 0 {
 		return VerifiedCommit{}, ErrNoSigners
 	}
@@ -103,7 +103,7 @@ func verifyCommit(ctx context.Context, repoDir string, rev string, trusted []Sig
 	}
 
 	// Rule 1 (anti-backdating): if fp is revoked in rev's own signers/ tree, reject unconditionally.
-	treeSigners, err := LoadSignersFromGitTree(ctx, repoDir, rev)
+	treeSigners, err := LoadSignersFromGitTree(ctx, repoDir, rev, modPrefix)
 	if err != nil {
 		return VerifiedCommit{}, err
 	}

@@ -290,12 +290,17 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 	}
 	baseSHA := strings.TrimSpace(string(baseSHAOut))
 
-	baseSigners, err := trust.LoadSignersFromGitTree(ctx, workDir, baseSHA)
+	modPrefix, err := git.DetectModuleRoot(ctx, workDir, baseSHA)
+	if err != nil {
+		return fmt.Errorf("detecting module root in %s: %w", repo, err)
+	}
+
+	baseSigners, err := trust.LoadSignersFromGitTree(ctx, workDir, baseSHA, modPrefix)
 	if err != nil {
 		return err
 	}
 	if len(baseSigners) == 0 {
-		return fmt.Errorf("%w in %s/signers", trust.ErrNoSigners, baseBranch)
+		return fmt.Errorf("%w in %s", trust.ErrNoSigners, git.PrefixPath(modPrefix, "signers"))
 	}
 
 	// Step 3: fetch PR head ref and verify HeadSHA when known.
@@ -336,7 +341,7 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 			return fmt.Errorf("PR #%d is already merged into %s", prID, baseBranch)
 		}
 	case "ff":
-		verifiedFF, err = verifyFFCommits(ctx, workDir, baseSHA, fetchHead, baseSigners)
+		verifiedFF, err = verifyFFCommits(ctx, workDir, baseSHA, fetchHead, baseSigners, modPrefix)
 		if err != nil {
 			return err
 		}
@@ -354,7 +359,7 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 		}
 	}
 
-	newApps, err := checkMergeImmutability(ctx, workDir, baseSHA, strategy == "ff")
+	newApps, err := checkMergeImmutability(ctx, workDir, baseSHA, strategy == "ff", modPrefix)
 	if err != nil {
 		return err
 	}
@@ -375,16 +380,20 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 		}
 	}
 
-	libChanges, err := diffMergeEntries(ctx, workDir, baseSHA, strategy == "ff", "library")
+	libChanges, err := diffMergeEntries(ctx, workDir, baseSHA, strategy == "ff", git.PrefixPath(modPrefix, "library"))
 	if err != nil {
 		return err
 	}
 	if len(libChanges) > 0 {
 		libTrackSet := make(map[string]struct{})
+		trackDepth := 3 // <modPrefix>/library/<pkg>/<track>
+		if modPrefix != "" {
+			trackDepth = 4
+		}
 		for _, e := range libChanges {
 			parts := strings.Split(e.path, "/")
-			if len(parts) >= 4 {
-				libTrackSet[strings.Join(parts[:3], "/")] = struct{}{}
+			if len(parts) > trackDepth {
+				libTrackSet[strings.Join(parts[:trackDepth], "/")] = struct{}{}
 			}
 		}
 		for _, relTrack := range slices.Sorted(maps.Keys(libTrackSet)) {
@@ -399,18 +408,18 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 			}
 		}
 
-		err = validateAllApps(workDir)
+		err = validateAllApps(workDir, modPrefix)
 		if err != nil {
 			return fmt.Errorf("validating apps/ after library update: %w", err)
 		}
 	}
 
-	signerChanges, err := inspectSignerChanges(ctx, workDir, baseSHA, strategy == "ff")
+	signerChanges, err := inspectSignerChanges(ctx, workDir, baseSHA, strategy == "ff", modPrefix)
 	if err != nil {
 		return err
 	}
 	if len(signerChanges) > 0 {
-		candSigners, loadErr := trust.LoadSigners(filepath.Join(workDir, "signers"))
+		candSigners, loadErr := trust.LoadSigners(filepath.Join(workDir, filepath.FromSlash(git.PrefixPath(modPrefix, "signers"))))
 		if loadErr != nil {
 			return loadErr
 		}
@@ -429,7 +438,7 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 		targetLabel = repo
 	}
 
-	err = printMergeSummary(eng.Out, prID, prMeta.Title, targetLabel, baseBranch, strategy, newApps, allChanges, signerChanges)
+	err = printMergeSummary(eng.Out, prID, prMeta.Title, targetLabel, baseBranch, strategy, newApps, allChanges, signerChanges, modPrefix)
 	if err != nil {
 		return err
 	}
@@ -457,7 +466,7 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 			return fmt.Errorf("creating signed commit: %w", err)
 		}
 
-		verified, err = trust.VerifyCommit(ctx, workDir, "HEAD", baseSigners)
+		verified, err = trust.VerifyCommit(ctx, workDir, "HEAD", baseSigners, modPrefix)
 		if err != nil {
 			return fmt.Errorf("self-verifying merge commit: %w", err)
 		}
@@ -528,7 +537,7 @@ func resolveMergeBaseBranch(ctx context.Context, repoDir string, remote string, 
 	return "main"
 }
 
-func verifyFFCommits(ctx context.Context, workDir string, baseSHA string, fetchHead string, baseSigners []trust.Signer) (trust.VerifiedCommit, error) {
+func verifyFFCommits(ctx context.Context, workDir string, baseSHA string, fetchHead string, baseSigners []trust.Signer, modPrefix string) (trust.VerifiedCommit, error) {
 	out, err := runGitCLI(ctx, workDir, "rev-list", "--reverse", baseSHA+".."+fetchHead)
 	if err != nil {
 		return trust.VerifiedCommit{}, fmt.Errorf("listing PR commits: %w", err)
@@ -545,7 +554,7 @@ func verifyFFCommits(ctx context.Context, workDir string, baseSHA string, fetchH
 	}
 
 	// Only reload signers/ on commits that actually touch signers/.
-	signersOut, err := runGitCLI(ctx, workDir, "rev-list", baseSHA+".."+fetchHead, "--", "signers")
+	signersOut, err := runGitCLI(ctx, workDir, "rev-list", baseSHA+".."+fetchHead, "--", git.PrefixPath(modPrefix, "signers"))
 	if err != nil {
 		return trust.VerifiedCommit{}, fmt.Errorf("listing signers commits: %w", err)
 	}
@@ -559,13 +568,13 @@ func verifyFFCommits(ctx context.Context, workDir string, baseSHA string, fetchH
 	active := baseSigners
 	var lastVerified trust.VerifiedCommit
 	for _, sha := range commits {
-		lastVerified, err = trust.VerifyCommit(ctx, workDir, sha, active)
+		lastVerified, err = trust.VerifyCommit(ctx, workDir, sha, active, modPrefix)
 		if err != nil {
 			return trust.VerifiedCommit{}, fmt.Errorf("fast-forward requires all PR commits to be signed by a trusted signer: %w", err)
 		}
 
 		if _, touchedSigners := signersCommits[sha]; touchedSigners {
-			updated, loadErr := trust.LoadSignersFromGitTree(ctx, workDir, sha)
+			updated, loadErr := trust.LoadSignersFromGitTree(ctx, workDir, sha, modPrefix)
 			if loadErr != nil {
 				return trust.VerifiedCommit{}, loadErr
 			}
@@ -613,21 +622,44 @@ func diffMergeEntries(ctx context.Context, workDir string, baseSHA string, isFF 
 	return entries, nil
 }
 
-func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string, isFF bool) ([]string, error) {
-	entries, err := diffMergeEntries(ctx, workDir, baseSHA, isFF, "apps")
+func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string, isFF bool, modPrefix string) ([]string, error) {
+	// Monorepos keep chart versions under apps/; vendor repos under the
+	// module root itself (octo/vX/rN), excluding cue.mod/signers/library.
+	pathspec := "apps"
+	if modPrefix != "" {
+		pathspec = modPrefix
+	}
+	entries, err := diffMergeEntries(ctx, workDir, baseSHA, isFF, pathspec)
 	if err != nil {
 		return nil, err
+	}
+
+	skipPrefixes := []string{"cue.mod/", "signers/", "library/"}
+	if modPrefix != "" {
+		for i, p := range skipPrefixes {
+			skipPrefixes[i] = modPrefix + "/" + p
+		}
 	}
 
 	appSet := make(map[string]struct{})
 
 	for _, e := range entries {
+		skip := false
+		for _, p := range skipPrefixes {
+			if strings.HasPrefix(e.path, p) {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
 		if e.status != "A" {
-			return nil, fmt.Errorf("%w: %s has status %s (existing files under apps/ are immutable)",
-				errImmutabilityViolation, e.path, e.status)
+			return nil, fmt.Errorf("%w: %s has status %s (existing files under %s are immutable)",
+				errImmutabilityViolation, e.path, e.status, pathspec)
 		}
 
-		_, chartDir, ver, ok := git.ParseChartPath(e.path)
+		chartDir, ver, ok := parseReleaseEntry(e.path, modPrefix)
 		if !ok {
 			continue
 		}
@@ -650,8 +682,32 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 	return newApps, nil
 }
 
-func validateAllApps(repoRoot string) error {
-	appsDir := filepath.Join(repoRoot, "apps")
+// parseReleaseEntry splits a git-root-relative path of a newly added file into
+// its chart dir and version. modPrefix "" parses monorepo apps/… paths;
+// otherwise vendor <modPrefix>/vX/rN/… paths.
+func parseReleaseEntry(path string, modPrefix string) (string, git.Version, bool) {
+	if modPrefix == "" {
+		_, chartDir, ver, ok := git.ParseChartPath(path)
+		return chartDir, ver, ok
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) < 3 || parts[0] != modPrefix {
+		return "", git.Version{}, false
+	}
+	ver, err := git.ParseVersion(parts[1] + "/" + parts[2])
+	if err != nil || ver.Revision < 1 {
+		return "", git.Version{}, false
+	}
+	return modPrefix, ver, true
+}
+
+func validateAllApps(repoRoot string, modPrefix string) error {
+	appsDir := filepath.Join(repoRoot, filepath.FromSlash(git.PrefixPath(modPrefix, "apps")))
+	if modPrefix != "" {
+		// Vendor repos keep versions directly under the module root.
+		appsDir = filepath.Join(repoRoot, filepath.FromSlash(modPrefix))
+	}
+
 	err := filepath.WalkDir(appsDir, func(dir string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if os.IsNotExist(walkErr) && dir == appsDir {
@@ -682,8 +738,9 @@ func validateAllApps(repoRoot string) error {
 	return err
 }
 
-func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, isFF bool) ([]signerChange, error) {
-	entries, err := diffMergeEntries(ctx, workDir, baseSHA, isFF, "signers")
+func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, isFF bool, modPrefix string) ([]signerChange, error) {
+	signersGitPath := git.PrefixPath(modPrefix, "signers")
+	entries, err := diffMergeEntries(ctx, workDir, baseSHA, isFF, signersGitPath)
 	if err != nil {
 		return nil, err
 	}
@@ -704,7 +761,7 @@ func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, i
 			if err != nil {
 				return nil, fmt.Errorf("reading signer %s: %w", e.path, err)
 			}
-			parsed, parseErr := trust.ParseSigner(strings.TrimPrefix(e.path, "signers/"), raw)
+			parsed, parseErr := trust.ParseSigner(strings.TrimPrefix(e.path, signersGitPath+"/"), raw)
 			if parseErr != nil {
 				return nil, fmt.Errorf("invalid signer key %s: %w", e.path, parseErr)
 			}
@@ -726,6 +783,7 @@ func printMergeSummary(
 	newApps []string,
 	allChanges []diffEntry,
 	signerChanges []signerChange,
+	modPrefix string,
 ) error {
 	header := fmt.Sprintf("PR #%d", prID)
 	if title != "" {
@@ -744,8 +802,9 @@ func printMergeSummary(
 	}
 
 	var libPaths []string
+	libPrefix := git.PrefixPath(modPrefix, "library") + "/"
 	for _, e := range allChanges {
-		if strings.HasPrefix(e.path, "library/") {
+		if strings.HasPrefix(e.path, libPrefix) {
 			libPaths = append(libPaths, e.path)
 		}
 	}

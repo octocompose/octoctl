@@ -88,7 +88,12 @@ func syncVerifyRemote(ctx context.Context, cacheDir string, repo string, repoRew
 		return "", "", trust.VerifiedCommit{}, 0, fmt.Errorf("pulling %s from %s (check the repo exists and repos.rewrite mirrors): %w", repo, cloneURL, err)
 	}
 
-	verified, signers, err := trust.VerifyRepoAt(ctx, repoDir, headRev)
+	modPrefix, err := git.DetectModuleRoot(ctx, repoDir, headRev)
+	if err != nil {
+		return "", "", trust.VerifiedCommit{}, 0, fmt.Errorf("detecting module root in %s: %w", repo, err)
+	}
+
+	verified, signers, err := trust.VerifyRepoAt(ctx, repoDir, headRev, modPrefix)
 	if err != nil {
 		return "", "", trust.VerifiedCommit{}, 0, fmt.Errorf("verifying %s@%s: %w", repo, shortRev(headRev), err)
 	}
@@ -115,12 +120,17 @@ func pullSource(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 		return err
 	}
 
-	verified, _, err := trust.VerifyChain(ctx, repoDir, pin.Revision, newRev, trusted)
+	modPrefix, err := git.DetectModuleRoot(ctx, repoDir, newRev)
+	if err != nil {
+		return fmt.Errorf("detecting module root in %s: %w", repo, err)
+	}
+
+	verified, _, err := trust.VerifyChain(ctx, repoDir, pin.Revision, newRev, trusted, modPrefix)
 	if err != nil {
 		return fmt.Errorf("verifying %s %s..%s: %w", repo, shortRev(pin.Revision), shortRev(newRev), err)
 	}
 
-	newSignersHash, signersSynced, err := syncSignersOnHashChange(ctx, repoDir, newRev, signersDir, pin.SignersHash)
+	newSignersHash, signersSynced, err := syncSignersOnHashChange(ctx, repoDir, newRev, signersDir, pin.SignersHash, modPrefix)
 	if err != nil {
 		return fmt.Errorf("syncing signers for %s@%s: %w", repo, shortRev(newRev), err)
 	}
@@ -151,8 +161,8 @@ func pullSource(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 	return err
 }
 
-func syncSignersOnHashChange(ctx context.Context, repoDir string, rev string, signersDir string, oldHash string) (string, bool, error) {
-	newHash, err := git.TreeHash(ctx, repoDir, rev, "signers")
+func syncSignersOnHashChange(ctx context.Context, repoDir string, rev string, signersDir string, oldHash string, modPrefix string) (string, bool, error) {
+	newHash, err := git.TreeHash(ctx, repoDir, rev, git.PrefixPath(modPrefix, "signers"))
 	if err != nil {
 		return "", false, err
 	}
@@ -160,7 +170,7 @@ func syncSignersOnHashChange(ctx context.Context, repoDir string, rev string, si
 		return newHash, false, nil
 	}
 
-	treeSigners, err := trust.LoadSignersFromGitTree(ctx, repoDir, rev)
+	treeSigners, err := trust.LoadSignersFromGitTree(ctx, repoDir, rev, modPrefix)
 	if err != nil {
 		return "", false, err
 	}

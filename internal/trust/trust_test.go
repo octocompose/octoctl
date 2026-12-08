@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/octocompose/octoctl/internal/testutil"
 	"github.com/octocompose/octoctl/internal/trust"
 )
 
@@ -119,20 +120,20 @@ func TestVerifyCommitAndChainOfTrust(t *testing.T) {
 	require.Equal(t, t0, inspected.CommitterTime)
 
 	// LoadSignersFromGitTree reads alice's key from Git tree directly.
-	initialTrusted, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1)
+	initialTrusted, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1, "")
 	require.NoError(t, err)
 	require.Len(t, initialTrusted, 1)
 
 	// VerifyCommit succeeds with alice trusted, fails with only bob trusted or empty trust store.
-	verified, err := trust.VerifyCommit(context.Background(), repoDir, rev1, initialTrusted)
+	verified, err := trust.VerifyCommit(context.Background(), repoDir, rev1, initialTrusted, "")
 	require.NoError(t, err)
 	require.Equal(t, "alice/yubikey.pub", verified.SignerName)
 	require.Equal(t, t0, verified.CommitterTime)
 
-	_, err = trust.VerifyCommit(context.Background(), repoDir, rev1, []trust.Signer{keyB.signer})
+	_, err = trust.VerifyCommit(context.Background(), repoDir, rev1, []trust.Signer{keyB.signer}, "")
 	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
 
-	_, err = trust.VerifyCommit(context.Background(), repoDir, rev1, nil)
+	_, err = trust.VerifyCommit(context.Background(), repoDir, rev1, nil, "")
 	require.ErrorIs(t, err, trust.ErrNoSigners)
 
 	// Commit 2: alice adds bob (keeping alice's .pub file).
@@ -153,7 +154,7 @@ func TestVerifyCommitAndChainOfTrust(t *testing.T) {
 	rev4 := commitSignedAt(t, repoDir, keyB, t3, "publish penpot v2.19.5/r1")
 
 	// VerifyChain from rev1..rev4 follows alice -> bob + revocation and returns both signers (alice revoked, bob active).
-	chainVerified, updated, err := trust.VerifyChain(context.Background(), repoDir, rev1, rev4, initialTrusted)
+	chainVerified, updated, err := trust.VerifyChain(context.Background(), repoDir, rev1, rev4, initialTrusted, "")
 	require.NoError(t, err)
 	require.Equal(t, "bob/key1.pub", chainVerified.SignerName)
 	require.Equal(t, keyB.signer.Fingerprint, chainVerified.Fingerprint)
@@ -165,16 +166,16 @@ func TestVerifyCommitAndChainOfTrust(t *testing.T) {
 	require.NotEqual(t, rev2, rev3)
 
 	// Direct VerifyCommit on rev4 with old alice-only set fails.
-	_, err = trust.VerifyCommit(context.Background(), repoDir, rev4, initialTrusted)
+	_, err = trust.VerifyCommit(context.Background(), repoDir, rev4, initialTrusted, "")
 	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
 
 	// VerifyRepoAt handles both the single-commit anchor and the full rotation+revocation chain.
-	anchorVerified, anchorSigners, err := trust.VerifyRepoAt(context.Background(), repoDir, rev1)
+	anchorVerified, anchorSigners, err := trust.VerifyRepoAt(context.Background(), repoDir, rev1, "")
 	require.NoError(t, err)
 	require.Equal(t, "alice/yubikey.pub", anchorVerified.SignerName)
 	require.Len(t, anchorSigners, 1)
 
-	repoVerified, repoSigners, err := trust.VerifyRepoAt(context.Background(), repoDir, rev4)
+	repoVerified, repoSigners, err := trust.VerifyRepoAt(context.Background(), repoDir, rev4, "")
 	require.NoError(t, err)
 	require.Equal(t, "bob/key1.pub", repoVerified.SignerName)
 	require.Equal(t, keyB.signer.Fingerprint, repoVerified.Fingerprint)
@@ -183,9 +184,9 @@ func TestVerifyCommitAndChainOfTrust(t *testing.T) {
 	// Commit 5: untrusted attacker modifies signers/ to add evil key -> both VerifyChain and VerifyRepoAt reject.
 	require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "evil/key.pub", keyEvil.pubLine))
 	revEvil := commitSignedAt(t, repoDir, keyEvil, t3.Add(time.Hour), "hijack signers")
-	_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revEvil, initialTrusted)
+	_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revEvil, initialTrusted, "")
 	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
-	_, _, err = trust.VerifyRepoAt(context.Background(), repoDir, revEvil)
+	_, _, err = trust.VerifyRepoAt(context.Background(), repoDir, revEvil, "")
 	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
 
 	// Unsigned commit fails with ErrUnsignedCommit.
@@ -194,7 +195,7 @@ func TestVerifyCommitAndChainOfTrust(t *testing.T) {
 	gitCmd(t, repoDir, "-c", "commit.gpgsign=false", "commit", "-m", "unsigned")
 	revUnsigned := gitCmd(t, repoDir, "rev-parse", "HEAD")
 
-	_, err = trust.VerifyCommit(context.Background(), repoDir, revUnsigned, updated)
+	_, err = trust.VerifyCommit(context.Background(), repoDir, revUnsigned, updated, "")
 	require.ErrorIs(t, err, trust.ErrUnsignedCommit)
 }
 
@@ -223,21 +224,21 @@ func TestRevocationRulesAndAntiBackdating(t *testing.T) {
 	require.NoError(t, trust.WriteRevocation(filepath.Join(repoDir, "signers"), "alice/key.pub", cutoff, "compromised"))
 	revRevoke := commitSignedAt(t, repoDir, keyB, t0.Add(4*time.Hour), "revoke alice")
 
-	finalSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, revRevoke)
+	finalSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, revRevoke, "")
 	require.NoError(t, err)
 
 	// Rule 2: commit <= cutoff passes.
-	_, err = trust.VerifyCommit(context.Background(), repoDir, revBeforeCutoff, finalSigners)
+	_, err = trust.VerifyCommit(context.Background(), repoDir, revBeforeCutoff, finalSigners, "")
 	require.NoError(t, err)
 
 	// Rule 2: commit > cutoff fails with ErrRevokedSigner.
-	_, err = trust.VerifyCommit(context.Background(), repoDir, revAfterCutoff, finalSigners)
+	_, err = trust.VerifyCommit(context.Background(), repoDir, revAfterCutoff, finalSigners, "")
 	require.ErrorIs(t, err, trust.ErrRevokedSigner)
 
 	// Rule 1 (anti-backdating): alice signs a new commit AFTER revocation with forged GIT_COMMITTER_DATE <= cutoff.
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "backdated.txt"), []byte("evil\n"), 0o600))
 	revBackdated := commitSignedAt(t, repoDir, keyA, t0.Add(30*time.Minute), "backdated commit")
-	_, err = trust.VerifyCommit(context.Background(), repoDir, revBackdated, finalSigners)
+	_, err = trust.VerifyCommit(context.Background(), repoDir, revBackdated, finalSigners, "")
 	require.ErrorIs(t, err, trust.ErrRevokedSigner)
 
 	// Self-revocation commit (signed by the key being revoked) fails with ErrRevokedSigner.
@@ -245,11 +246,11 @@ func TestRevocationRulesAndAntiBackdating(t *testing.T) {
 	require.NoError(t, trust.WriteRevocation(filepath.Join(repoDir, "signers"), "alice/key.pub", t0, "self"))
 	revSelf := commitSignedAt(t, repoDir, keyA, t0.Add(time.Hour), "alice self revokes")
 
-	initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, revInit)
+	initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, revInit, "")
 	require.NoError(t, err)
-	_, err = trust.VerifyCommit(context.Background(), repoDir, revSelf, initSigners)
+	_, err = trust.VerifyCommit(context.Background(), repoDir, revSelf, initSigners, "")
 	require.ErrorIs(t, err, trust.ErrRevokedSigner)
-	_, _, err = trust.VerifyChain(context.Background(), repoDir, revInit, revSelf, initSigners)
+	_, _, err = trust.VerifyChain(context.Background(), repoDir, revInit, revSelf, initSigners, "")
 	require.ErrorIs(t, err, trust.ErrRevokedSigner)
 }
 
@@ -266,7 +267,7 @@ func TestSplitStrictMonotonicityAndRetroactiveCheck(t *testing.T) {
 		require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "alice/key.pub", keyA.pubLine))
 		require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "bob/key.pub", keyB.pubLine))
 		rev1 := commitSignedAt(t, repoDir, keyA, t0, "init")
-		initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1)
+		initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1, "")
 		require.NoError(t, err)
 
 		// Revoke alice at t0+3h with until = t0+2h.
@@ -277,19 +278,19 @@ func TestSplitStrictMonotonicityAndRetroactiveCheck(t *testing.T) {
 		// Tighten until earlier to t0+1h -> succeeds.
 		require.NoError(t, trust.WriteRevocation(filepath.Join(repoDir, "signers"), "alice/key.pub", t0.Add(time.Hour), "tighter"))
 		revTight := commitSignedAt(t, repoDir, keyB, t0.Add(4*time.Hour), "tighten until")
-		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revTight, initSigners)
+		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revTight, initSigners, "")
 		require.NoError(t, err)
 
 		// Widen until later to t0+3h (== firstRevokeCommitTime) -> succeeds.
 		require.NoError(t, trust.WriteRevocation(filepath.Join(repoDir, "signers"), "alice/key.pub", firstRevokeAt, "typo fix"))
 		revWidenOK := commitSignedAt(t, repoDir, keyB, t0.Add(5*time.Hour), "widen within bound")
-		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revWidenOK, initSigners)
+		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revWidenOK, initSigners, "")
 		require.NoError(t, err)
 
 		// Widen until past firstRevokeCommitTime (t0+3h+1m) -> fails with ErrInvalidRevocation.
 		require.NoError(t, trust.WriteRevocation(filepath.Join(repoDir, "signers"), "alice/key.pub", firstRevokeAt.Add(time.Minute), "too late"))
 		revWidenBad := commitSignedAt(t, repoDir, keyB, t0.Add(6*time.Hour), "widen past bound")
-		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revWidenBad, initSigners)
+		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revWidenBad, initSigners, "")
 		require.ErrorIs(t, err, trust.ErrInvalidRevocation)
 	})
 
@@ -298,7 +299,7 @@ func TestSplitStrictMonotonicityAndRetroactiveCheck(t *testing.T) {
 		require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "alice/key.pub", keyA.pubLine))
 		require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "bob/key.pub", keyB.pubLine))
 		rev1 := commitSignedAt(t, repoDir, keyA, t0, "init")
-		initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1)
+		initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1, "")
 		require.NoError(t, err)
 
 		require.NoError(t, trust.WriteRevocation(filepath.Join(repoDir, "signers"), "alice/key.pub", t0, "revoked"))
@@ -308,21 +309,21 @@ func TestSplitStrictMonotonicityAndRetroactiveCheck(t *testing.T) {
 		gitCmd(t, repoDir, "checkout", "-b", "unrevoke", revRevoked)
 		require.NoError(t, os.Remove(filepath.Join(repoDir, "signers", "alice", "key.pub.revoked")))
 		revUnrevoke := commitSignedAt(t, repoDir, keyB, t0.Add(2*time.Hour), "unrevoke alice")
-		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revUnrevoke, initSigners)
+		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revUnrevoke, initSigners, "")
 		require.ErrorIs(t, err, trust.ErrInvalidRevocation)
 
 		// Branch 2: delete .pub -> ErrInvalidRevocation.
 		gitCmd(t, repoDir, "checkout", "-b", "delete-pub", rev1)
 		require.NoError(t, os.Remove(filepath.Join(repoDir, "signers", "alice", "key.pub")))
 		revDelPub := commitSignedAt(t, repoDir, keyB, t0.Add(2*time.Hour), "delete alice pub")
-		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revDelPub, initSigners)
+		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revDelPub, initSigners, "")
 		require.ErrorIs(t, err, trust.ErrInvalidRevocation)
 
 		// Branch 3: emptying signers/ leaves no active signers -> ErrNoSigners.
 		gitCmd(t, repoDir, "checkout", "-b", "empty-signers", rev1)
 		require.NoError(t, os.RemoveAll(filepath.Join(repoDir, "signers")))
 		revEmpty := commitSignedAt(t, repoDir, keyB, t0.Add(2*time.Hour), "empty signers")
-		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revEmpty, initSigners)
+		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revEmpty, initSigners, "")
 		require.ErrorIs(t, err, trust.ErrNoSigners)
 	})
 
@@ -331,7 +332,7 @@ func TestSplitStrictMonotonicityAndRetroactiveCheck(t *testing.T) {
 		require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "alice/key.pub", keyA.pubLine))
 		require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "bob/key.pub", keyB.pubLine))
 		rev1 := commitSignedAt(t, repoDir, keyA, t0, "init")
-		initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1)
+		initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1, "")
 		require.NoError(t, err)
 
 		// Compromised alice adds rogue key at t0 + 1h.
@@ -342,9 +343,9 @@ func TestSplitStrictMonotonicityAndRetroactiveCheck(t *testing.T) {
 		require.NoError(t, trust.WriteRevocation(filepath.Join(repoDir, "signers"), "alice/key.pub", t0, "compromised"))
 		revFinal := commitSignedAt(t, repoDir, keyB, t0.Add(2*time.Hour), "revoke alice")
 
-		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revFinal, initSigners)
+		_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revFinal, initSigners, "")
 		require.ErrorIs(t, err, trust.ErrRevokedSigner)
-		_, _, err = trust.VerifyRepoAt(context.Background(), repoDir, revFinal)
+		_, _, err = trust.VerifyRepoAt(context.Background(), repoDir, revFinal, "")
 		require.ErrorIs(t, err, trust.ErrRevokedSigner)
 	})
 
@@ -352,7 +353,7 @@ func TestSplitStrictMonotonicityAndRetroactiveCheck(t *testing.T) {
 		repoDir := initTestRepo(t)
 		require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "alice/key.pub", keyA.pubLine))
 		rev1 := commitSignedAt(t, repoDir, keyA, t0, "init")
-		initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1)
+		initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1, "")
 		require.NoError(t, err)
 
 		require.NoError(t, os.WriteFile(filepath.Join(repoDir, "f1.txt"), []byte("1\n"), 0o600))
@@ -362,7 +363,7 @@ func TestSplitStrictMonotonicityAndRetroactiveCheck(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(repoDir, "f2.txt"), []byte("2\n"), 0o600))
 		revB := commitSignedAt(t, repoDir, keyA, t0.Add(2*time.Hour), "branch B")
 
-		_, _, err = trust.VerifyChain(context.Background(), repoDir, revA, revB, initSigners)
+		_, _, err = trust.VerifyChain(context.Background(), repoDir, revA, revB, initSigners, "")
 		require.ErrorIs(t, err, trust.ErrHistoryRewritten)
 	})
 
@@ -370,7 +371,7 @@ func TestSplitStrictMonotonicityAndRetroactiveCheck(t *testing.T) {
 		repoDir := initTestRepo(t)
 		require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "alice/key.pub", keyA.pubLine))
 		rev1 := commitSignedAt(t, repoDir, keyA, t0, "init")
-		initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1)
+		initSigners, err := trust.LoadSignersFromGitTree(context.Background(), repoDir, rev1, "")
 		require.NoError(t, err)
 
 		// Unsigned PR branch touching signers/.
@@ -390,12 +391,12 @@ func TestSplitStrictMonotonicityAndRetroactiveCheck(t *testing.T) {
 		)
 		revMerged := gitCmd(t, repoDir, "rev-parse", "HEAD")
 
-		verified, signers, err := trust.VerifyChain(context.Background(), repoDir, rev1, revMerged, initSigners)
+		verified, signers, err := trust.VerifyChain(context.Background(), repoDir, rev1, revMerged, initSigners, "")
 		require.NoError(t, err)
 		require.Equal(t, keyA.signer.Fingerprint, verified.Fingerprint)
 		require.Len(t, signers, 2)
 
-		verified, signers, err = trust.VerifyRepoAt(context.Background(), repoDir, revMerged)
+		verified, signers, err = trust.VerifyRepoAt(context.Background(), repoDir, revMerged, "")
 		require.NoError(t, err)
 		require.Equal(t, keyA.signer.Fingerprint, verified.Fingerprint)
 		require.Len(t, signers, 2)
@@ -530,4 +531,61 @@ func TestGitHubFetchers(t *testing.T) {
 	// Invalid PR ID returns an error.
 	_, err = trust.FetchGitHubPullRequest(context.Background(), srv.URL, "octocompose/charts", 0, "")
 	require.Error(t, err)
+}
+
+func TestVendorModulePrefixChain(t *testing.T) {
+	ctx := context.Background()
+	repoDir, _, pubLine := testutil.SignedVendorRepo(t, "vendor-repo")
+	revHead := runTrustGit(t, repoDir, "rev-parse", "HEAD")
+
+	// Signers load from octo/signers with the vendor prefix, not from the git root.
+	signers, err := trust.LoadSignersFromGitTree(ctx, repoDir, revHead, "octo")
+	require.NoError(t, err)
+	require.Len(t, signers, 1)
+	require.Equal(t, "maint/key1.pub", signers[0].Name)
+	require.Contains(t, signers[0].Raw, strings.TrimSpace(pubLine))
+
+	rootSigners, err := trust.LoadSignersFromGitTree(ctx, repoDir, revHead, "")
+	require.NoError(t, err)
+	require.Empty(t, rootSigners)
+
+	// The self-anchored chain verifies with prefix "octo" and fails with "".
+	_, anchorSigners, err := trust.VerifyRepoAt(ctx, repoDir, revHead, "octo")
+	require.NoError(t, err)
+	require.Len(t, anchorSigners, 1)
+	_, _, err = trust.VerifyRepoAt(ctx, repoDir, revHead, "")
+	require.ErrorIs(t, err, trust.ErrNoSigners)
+
+	// A signed commit that adds signers/ at the GIT ROOT must not affect the
+	// octo/signers chain: with prefix "octo" verification still passes, with
+	// prefix "" the root signers/ handoff is picked up and rejected.
+	evilKey := generateSSHKey(t, t.TempDir(), "evil")
+	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "signers", "evil"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "signers", "evil", "key.pub"), []byte(evilKey.pubLine+"\n"), 0o644))
+	runTrustGit(t, repoDir, "add", "-A")
+	runTrustGit(t, repoDir, "commit", "-S", "-m", "add root signers (should be ignored)")
+	rev2 := runTrustGit(t, repoDir, "rev-parse", "HEAD")
+
+	_, _, err = trust.VerifyRepoAt(ctx, repoDir, rev2, "octo")
+	require.NoError(t, err)
+	_, _, err = trust.VerifyRepoAt(ctx, repoDir, rev2, "")
+	require.Error(t, err)
+
+	// VerifyChain across the two commits works with the vendor prefix.
+	_, _, err = trust.VerifyChain(ctx, repoDir, revHead, rev2, signers, "octo")
+	require.NoError(t, err)
+
+	// VerifyCommit on the pinned revision works with the prefix.
+	verified, err := trust.VerifyCommit(ctx, repoDir, revHead, signers, "octo")
+	require.NoError(t, err)
+	require.NotEmpty(t, verified.Fingerprint)
+}
+
+func runTrustGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // executes git CLI
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "git %v: %s", args, string(out))
+	return strings.TrimSpace(string(out))
 }

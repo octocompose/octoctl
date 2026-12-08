@@ -123,6 +123,24 @@ octoctl octo config validate
 octoctl up -d
 ```
 
+### Vendor repos hosting their chart under `octo/`
+
+Vendors keep their whole chart module in one `octo/` directory at the repo
+root, leaving their own tree untouched. Consuming such a chart works the same
+way; use the `octo` subpath in the ref, or a bare ref which resolves into the
+`octo/` namespace automatically:
+
+```bash
+octoctl octo init github.com/immich-app/immich/octo@v3.4.2/r1 ./my-immich
+# equivalent bare form:
+octoctl octo init github.com/immich-app/immich@v3.4.2 ./my-immich
+```
+
+To author a chart inside your own repository, scaffold the `octo/` module root
+with `octoctl octo chart init --vendor .` and publish versions with
+`octoctl octo chart push octo/v3.4.2/r1` - see
+[Chart Maintainers](/chart-maintainers) for the full vendor workflow.
+
 ## Next steps
 
 - Review all `octoctl octo` commands in the [CLI Reference](/cli-reference).

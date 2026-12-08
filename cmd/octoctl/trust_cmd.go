@@ -276,7 +276,26 @@ type revokeArgs struct {
 }
 
 func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) error {
-	signersDir := filepath.Join(args.repoRoot, "signers")
+	// args.repoRoot may be the git root of a vendor repo; the module root
+	// (holding cue.mod/ and signers/) can sit under octo/ or .octo/.
+	modRoot := findChartRepoRoot(args.repoRoot)
+	if modRoot == "" {
+		modRoot = args.repoRoot
+	}
+	gitRoot := modRoot
+	if top, topErr := gitShowToplevel(ctx, modRoot); topErr == nil {
+		gitRoot = top
+	}
+	modPrefix := ""
+	if rel, relErr := filepath.Rel(gitRoot, modRoot); relErr == nil {
+		modPrefix = filepath.ToSlash(rel)
+		if modPrefix == "." {
+			modPrefix = ""
+		}
+	}
+	signersGitPath := git.PrefixPath(modPrefix, "signers")
+
+	signersDir := filepath.Join(modRoot, "signers")
 	signers, err := trust.LoadSigners(signersDir)
 	if err != nil {
 		return err
@@ -318,7 +337,7 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 	}
 
 	if !existingUntil.IsZero() && until.After(existingUntil) {
-		firstRevokeTime, revErr := trust.FirstRevokeCommitTime(ctx, args.repoRoot, "HEAD", targetFP)
+		firstRevokeTime, revErr := trust.FirstRevokeCommitTime(ctx, gitRoot, "HEAD", targetFP, modPrefix)
 		if revErr != nil {
 			return revErr
 		}
@@ -333,7 +352,7 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 	}
 
 	if !args.noCommit {
-		localFP, keyErr := verifyLocalSigningKeyTrusted(ctx, args.repoRoot)
+		localFP, keyErr := verifyLocalSigningKeyTrusted(ctx, modRoot)
 		if keyErr != nil {
 			return keyErr
 		}
@@ -342,12 +361,12 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 		}
 	}
 
-	_, _, err = trust.VerifyRepoAt(ctx, args.repoRoot, "HEAD")
+	_, _, err = trust.VerifyRepoAt(ctx, gitRoot, "HEAD", modPrefix)
 	if err != nil {
 		return fmt.Errorf("preflight trust chain check failed: %w", err)
 	}
 
-	signersOut, err := runGitCLI(ctx, args.repoRoot, "rev-list", "--first-parent", "HEAD", "--", "signers")
+	signersOut, err := runGitCLI(ctx, gitRoot, "rev-list", "--first-parent", "HEAD", "--", signersGitPath)
 	if err != nil {
 		return fmt.Errorf("walking signers history: %w", err)
 	}
@@ -358,7 +377,7 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 		if sha == "" {
 			continue
 		}
-		inspected, inspectErr := trust.InspectCommitSignature(ctx, args.repoRoot, sha)
+		inspected, inspectErr := trust.InspectCommitSignature(ctx, gitRoot, sha)
 		if inspectErr != nil {
 			return fmt.Errorf("inspecting signers handoff %s: %w", sha, inspectErr)
 		}
@@ -380,7 +399,7 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 		)
 	}
 
-	allCommitsOut, err := runGitCLI(ctx, args.repoRoot, "rev-list", "--first-parent", "HEAD")
+	allCommitsOut, err := runGitCLI(ctx, gitRoot, "rev-list", "--first-parent", "HEAD")
 	if err != nil {
 		return fmt.Errorf("listing commits: %w", err)
 	}
@@ -392,7 +411,7 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 		if sha == "" {
 			continue
 		}
-		inspected, inspectErr := trust.InspectCommitSignature(ctx, args.repoRoot, sha)
+		inspected, inspectErr := trust.InspectCommitSignature(ctx, gitRoot, sha)
 		if inspectErr != nil || inspected.Fingerprint != targetFP {
 			continue
 		}
@@ -402,12 +421,12 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 		}
 
 		invalidatedSHAs = append(invalidatedSHAs, sha)
-		diffOut, diffErr := runGitCLI(ctx, args.repoRoot, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha)
+		diffOut, diffErr := runGitCLI(ctx, gitRoot, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha)
 		if diffErr != nil {
 			return fmt.Errorf("listing files in %s: %w", sha, diffErr)
 		}
 		for _, p := range strings.Split(strings.TrimSpace(string(diffOut)), "\n") {
-			if rel := extractReleaseDir(p); rel != "" {
+			if rel := extractReleaseDir(p, modPrefix); rel != "" {
 				invalidatedReleases[rel] = struct{}{}
 			}
 		}
@@ -458,7 +477,7 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 		if err != nil {
 			return err
 		}
-		stagePaths = append(stagePaths, filepath.ToSlash(filepath.Join("signers", s.Name+".revoked")))
+		stagePaths = append(stagePaths, git.PrefixPath(modPrefix, "signers/"+s.Name+".revoked"))
 	}
 
 	if args.noCommit {
@@ -466,13 +485,13 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 	}
 
 	addArgs := append([]string{"add", "--"}, stagePaths...)
-	_, err = runGitCLI(ctx, args.repoRoot, addArgs...)
+	_, err = runGitCLI(ctx, gitRoot, addArgs...)
 	if err != nil {
 		return fmt.Errorf("staging revocation files: %w", err)
 	}
 
 	msg := fmt.Sprintf("chore(signers): revoke %s until %s", matched[0].Name, until.Format(time.RFC3339))
-	_, err = runGitCLI(ctx, args.repoRoot, "commit", "-S", "-m", msg)
+	_, err = runGitCLI(ctx, gitRoot, "commit", "-S", "-m", msg)
 	if err != nil {
 		return fmt.Errorf("creating signed revocation commit: %w", err)
 	}
@@ -505,18 +524,27 @@ func resolveSignerFingerprint(signers []trust.Signer, target string) (string, er
 	return "", fmt.Errorf("signer %q not found in signers/", target)
 }
 
-func extractReleaseDir(path string) string {
+// extractReleaseDir returns the <…>/vX/rN release dir containing path, or "".
+// modPrefix is the repo's module-root prefix: "" for monorepos (apps/…),
+// "octo"/".octo" for vendor repos (octo/vX/rN/…).
+func extractReleaseDir(path string, modPrefix string) string {
 	parts := strings.Split(filepath.ToSlash(path), "/")
-	if len(parts) < 4 {
+	if modPrefix == "" {
+		if len(parts) < 4 || parts[0] != "apps" {
+			return ""
+		}
+		_, err := git.ParseVersion(parts[2] + "/" + parts[3])
+		if err != nil {
+			return ""
+		}
+		return strings.Join(parts[:4], "/")
+	}
+	if len(parts) < 3 || parts[0] != modPrefix {
 		return ""
 	}
-	if parts[0] != "apps" {
-		return ""
-	}
-	_, err := git.ParseVersion(parts[2] + "/" + parts[3])
+	_, err := git.ParseVersion(parts[1] + "/" + parts[2])
 	if err != nil {
 		return ""
 	}
-
-	return strings.Join(parts[:4], "/")
+	return strings.Join(parts[:3], "/")
 }

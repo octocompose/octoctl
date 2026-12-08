@@ -53,11 +53,44 @@ func runPush(ctx context.Context, eng *octo.Engine, versionDir string, remote st
 		return fmt.Errorf("no cue.mod/module.cue found above %s", versionDir)
 	}
 
+	// Git ops run at the git root with git-root-relative pathspecs; relDir
+	// stays module-root-relative and is prefixed for pathspecs.
+	gitRoot, err := gitShowToplevel(ctx, repoRoot)
+	if err != nil {
+		return fmt.Errorf("%s is not a Git repository: %w", repoRoot, err)
+	}
+	modPrefix, err := filepath.Rel(gitRoot, repoRoot)
+	if err != nil {
+		return err
+	}
+	modPrefix = filepath.ToSlash(modPrefix)
+	if modPrefix == "." {
+		modPrefix = ""
+	}
+
+	// A vendor module root must declare the module path matching the repo's
+	// host path (<host>/<owner>/<repo>/<modPrefix>); checked before any fetch
+	// so a mismatch fails fast, also in --dry-run.
+	if modPrefix != "" {
+		repoMod := readCueModulePath(repoRoot)
+		urlOut, urlErr := runGitCLI(ctx, gitRoot, "remote", "get-url", remote)
+		if urlErr == nil {
+			host, ownerRepo := parseRepoFromGitURL(strings.TrimSpace(string(urlOut)))
+			if host != "" && ownerRepo != "" {
+				wantMod := host + "/" + ownerRepo + "/" + modPrefix
+				if repoMod != wantMod {
+					return fmt.Errorf("module path %q must be %q for the %s/ vendor layout", repoMod, wantMod, modPrefix)
+				}
+			}
+		}
+	}
+
 	relDir, err := filepath.Rel(repoRoot, versionDir)
 	if err != nil {
 		return err
 	}
 	relDir = filepath.ToSlash(relDir)
+	gitPath := git.PrefixPath(modPrefix, relDir)
 
 	err = validateChartDir(versionDir)
 	if err != nil {
@@ -73,7 +106,7 @@ func runPush(ctx context.Context, eng *octo.Engine, versionDir string, remote st
 		return err
 	}
 
-	err = checkRemoteImmutability(ctx, repoRoot, remote, relDir)
+	err = checkRemoteImmutability(ctx, gitRoot, remote, gitPath)
 	if err != nil {
 		return err
 	}
@@ -84,28 +117,37 @@ func runPush(ctx context.Context, eng *octo.Engine, versionDir string, remote st
 	}
 
 	if dryRun {
-		_, err = fmt.Fprintf(eng.Out, "dry-run ok: %s is valid, immutable, and signed by a trusted key\n", relDir)
+		_, err = fmt.Fprintf(eng.Out, "dry-run ok: %s is valid, immutable, and signed by a trusted key\n", gitPath)
 		return err
 	}
 
-	_, err = runGitCLI(ctx, repoRoot, "add", "--", relDir)
+	_, err = runGitCLI(ctx, gitRoot, "add", "--", gitPath)
 	if err != nil {
-		return fmt.Errorf("staging %s: %w", relDir, err)
+		return fmt.Errorf("staging %s: %w", gitPath, err)
 	}
 
-	msg := fmt.Sprintf("chore(charts): publish %s", relDir)
-	_, err = runGitCLI(ctx, repoRoot, "commit", "-S", "-m", msg)
+	msg := fmt.Sprintf("chore(charts): publish %s", gitPath)
+	_, err = runGitCLI(ctx, gitRoot, "commit", "-S", "-m", msg)
 	if err != nil {
 		return fmt.Errorf("creating signed commit: %w", err)
 	}
 
-	_, err = runGitCLI(ctx, repoRoot, "push", remote, "HEAD")
+	_, err = runGitCLI(ctx, gitRoot, "push", remote, "HEAD")
 	if err != nil {
 		return fmt.Errorf("pushing to %s: %w", remote, err)
 	}
 
-	_, err = fmt.Fprintf(eng.Out, "published %s to %s\n", relDir, remote)
+	_, err = fmt.Fprintf(eng.Out, "published %s to %s\n", gitPath, remote)
 	return err
+}
+
+// gitShowToplevel returns the absolute git root of the repository containing dir.
+func gitShowToplevel(ctx context.Context, dir string) (string, error) {
+	out, err := runGitCLI(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func checkRemoteImmutability(ctx context.Context, repoRoot string, remote string, relDir string) error {

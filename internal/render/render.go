@@ -516,9 +516,14 @@ func loadCharts(
 
 			var paths []string
 			for j, rs := range group {
+				// A bare ref (empty subpath) resolves into the vendor namespace octo/.
+				subpath := rs.ref.Subpath
+				if subpath == "" {
+					subpath = git.ModuleRootPrefix
+				}
 				ver := rs.ref.Version
 				if ver.Semver == "" || ver.Revision < 1 {
-					ver, err = git.ReadTargetVersion(cwd, target, repo, rs.ref.Subpath)
+					ver, err = git.ReadTargetVersion(cwd, target, repo, subpath)
 					if err != nil {
 						if errors.Is(err, git.ErrNotFound) {
 							return nil, fmt.Errorf("%w: %s (no pinned version for target %s)", ErrRemoteChart, specs[rs.idx].Ref, target)
@@ -526,10 +531,7 @@ func loadCharts(
 						return nil, err
 					}
 				}
-				chartRel := ver.String()
-				if rs.ref.Subpath != "" {
-					chartRel = rs.ref.Subpath + "/" + ver.String()
-				}
+				chartRel := subpath + "/" + ver.String()
 				rs.ver = ver
 				rs.chartRel = chartRel
 				group[j] = rs
@@ -548,11 +550,16 @@ func loadCharts(
 				}
 			}
 
+			modPrefix, err := git.DetectModuleRoot(ctx, repoDir, pin.Revision)
+			if err != nil {
+				return nil, fmt.Errorf("detecting module root in %s: %w", repo, err)
+			}
+
 			signers, err := trust.LoadSigners(trust.SignersDir(cwd, repo))
 			if err != nil {
 				return nil, err
 			}
-			_, err = trust.VerifyCommit(ctx, repoDir, pin.Revision, signers)
+			_, err = trust.VerifyCommit(ctx, repoDir, pin.Revision, signers, modPrefix)
 			if err != nil {
 				return nil, fmt.Errorf("verifying pinned chart repo %s: %w", repo, err)
 			}

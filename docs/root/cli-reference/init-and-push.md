@@ -26,7 +26,9 @@ octoctl octo init                     # add a target to an existing deployment
 Initializes a deployment in `dir` (default: current working directory) from a
 local path (`./`, `../`, or absolute) or a Git chart reference such as
 `github.com/octocompose/charts/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the
-latest `r<N>` revision, or without `@` for the latest version).
+latest `r<N>` revision, or without `@` for the latest version). A reference
+without a subpath (e.g. `github.com/immich-app/immich@v3.4.2`) resolves into
+the repo's `octo/` vendor namespace, i.e. `octo/v3.4.2/r1`.
 
 Without `<chart-ref>`, `octo init` instead adds one target
 `octocompose/targets/<name>@<operator>/` to the deployment in the current
@@ -61,7 +63,8 @@ x-octocompose:
 For Git chart references, `octo init`:
 
 1. Syncs the repository into the local blobless sparse cache and verifies the
-   SSH signature on `HEAD` against the repo's root `signers/`.
+   SSH signature on `HEAD` against the repo's `signers/` next to `cue.mod/`
+   (git root for a monorepo, `octo/` for a vendor repo).
 2. Prompts to trust those signers and writes them under
    `octocompose/signers/<repo>/`.
 3. Pins the repo under `octocompose/sources/<repo>/{url,branch,revision}` and
@@ -117,13 +120,15 @@ directory (or `-P`). It never touches `compose.yaml`/`compose.cue`, `secrets/`,
 | Command                                           | Purpose                                                                                                                              |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `library/`, `apps/`)                                              |
+| `octoctl octo chart init --vendor <dir>`          | Scaffold a vendor `octo/` module root inside an existing repo (`octo/cue.mod`, `octo/signers/`, `octo/v1.0.0/r1/`)                   |
 | `octoctl octo chart init <dir>`                   | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default/values.yaml`)           |
 | `octoctl octo chart version <from-dir> <new-ver>` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE |
 
 Use `--module <path>` with `octo chart init` to set the CUE module path
-(default: `github.com/octocompose/charts`). Local Git config (`user.name`,
+(default: `github.com/octocompose/charts`; with `--vendor`, defaults to
+`<origin host>/<owner>/<repo>/octo`). Local Git config (`user.name`,
 `user.signingkey`) is used to populate maintainer metadata and the initial
-signer key under `signers/`.
+signer key under `signers/` (under `octo/signers/` with `--vendor`).
 
 ### `octoctl octo chart push`
 
@@ -131,8 +136,8 @@ signer key under `signers/`.
 octoctl octo chart push [--dry-run] [--remote <name>] <version-dir>
 ```
 
-Validates and publishes a new `<semver>/r<N>` directory (under `apps/` or a
-standalone chart repository):
+Validates and publishes a new `<semver>/r<N>` directory (under `apps/`, at the
+module root of a standalone chart repo, or under `octo/` in a vendor repo):
 
 | Flag              | Default  | Description                                                                                      |
 | ----------------- | -------- | ------------------------------------------------------------------------------------------------ |
@@ -152,10 +157,12 @@ Execution steps:
 4. Fetches `--remote` and aborts if `<version-dir>` already exists on the remote
    branch (hinting `octoctl octo chart version`).
 5. Verifies `git config gpg.format` is `ssh` and that `user.signingkey` matches
-   a public key in the repo's root `signers/`.
+   a public key in the repo's `signers/` next to `cue.mod/` (for vendor `octo/`
+   layouts, the module path must also equal `<host>/<owner>/<repo>/octo`).
 6. Unless `--dry-run` is set, stages _only_ `<version-dir>` (plus updated
    `library/` files), creates an SSH-signed commit (`git commit -S`), and pushes
-   `HEAD` to `--remote`.
+   `HEAD` to `--remote`. Git operations run at the git root with git-root
+   relative pathspecs (`octo/vX/rN` for vendor layouts).
 
 ### `octoctl octo chart merge`
 

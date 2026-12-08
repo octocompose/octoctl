@@ -118,7 +118,7 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 	require.NotEqual(t, headBefore, revHead)
 
 	// VerifyRepoAt passes on the resulting commit.
-	_, signers, err := trust.VerifyRepoAt(t.Context(), repoDir, revHead)
+	_, signers, err := trust.VerifyRepoAt(t.Context(), repoDir, revHead, "")
 	require.NoError(t, err)
 	require.Len(t, signers, 2)
 	require.True(t, signers[0].Revoked())

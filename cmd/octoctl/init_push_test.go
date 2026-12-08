@@ -91,7 +91,7 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	originHead := testutil.RunGit(t, bareOrigin, "rev-parse", "refs/heads/main")
 	repoSigners, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
 	require.NoError(t, err)
-	_, err = trust.VerifyCommit(context.Background(), bareOrigin, originHead, repoSigners)
+	_, err = trust.VerifyCommit(context.Background(), bareOrigin, originHead, repoSigners, "")
 	require.NoError(t, err)
 
 	// 4. Re-pushing the same immutable version dir fails with errAlreadyPublished.
@@ -1070,4 +1070,133 @@ func TestOctoInitValuesFile(t *testing.T) {
 	_, err = runInit("", "--values", "vals.yaml")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "require <chart-ref>")
+}
+
+func TestVendorOctoDirLifecycle(t *testing.T) {
+	keysDir := t.TempDir()
+	privPath, pubLine := testutil.GenSSHKeyPair(t, keysDir, "maint")
+
+	ageID, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+	t.Setenv("OCTOCOMPOSE_AGE_RECIPIENTS", ageID.Recipient().String())
+	t.Setenv("OCTOCOMPOSE_TARGET", "")
+	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+
+	base := t.TempDir()
+	bareOrigin := filepath.Join(base, "origin.git")
+	repoDir := filepath.Join(base, "app")
+	require.NoError(t, os.MkdirAll(bareOrigin, 0o750))
+	testutil.RunGit(t, bareOrigin, "init", "--bare", "-b", "main")
+	require.NoError(t, os.MkdirAll(repoDir, 0o750))
+	testutil.RunGit(t, repoDir, "init", "-b", "main")
+	testutil.RunGit(t, repoDir, "config", "user.name", "Maintainer")
+	testutil.RunGit(t, repoDir, "config", "user.email", "maint@example.com")
+	testutil.RunGit(t, repoDir, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
+	testutil.RunGit(t, repoDir, "remote", "add", "origin", bareOrigin)
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("# vendor app\n"), 0o600))
+
+	runOcto := func(cwd string, args ...string) (string, error) {
+		var out, errBuf bytes.Buffer
+		eng := octo.NewEngine(cwd, append([]string{"octo"}, args...))
+		eng.GlobalConfigPath = ""
+		eng.Out = &out
+		eng.Err = &errBuf
+		err := run(context.Background(), eng)
+		return out.String(), err
+	}
+
+	// 1. Scaffold the vendor module root under octo/; the git root stays untouched.
+	out, err := runOcto(repoDir, "chart", "init", "--vendor", "--module", "example.com/vendor/app/octo", repoDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "initialized chart app (v1.0.0/r1)")
+	octoDir := filepath.Join(repoDir, "octo")
+	modBytes, err := os.ReadFile(filepath.Join(octoDir, "cue.mod", "module.cue"))
+	require.NoError(t, err)
+	require.Contains(t, string(modBytes), "example.com/vendor/app/octo")
+	require.FileExists(t, filepath.Join(octoDir, "v1.0.0", "r1", "chart.cue"))
+	require.FileExists(t, filepath.Join(repoDir, "README.md"))
+
+	// 2. Commit module root + signers (not the chart version), push to origin.
+	require.NoError(t, trust.WriteSigner(filepath.Join(octoDir, "signers"), "maint/key1.pub", pubLine))
+	testutil.RunGit(t, repoDir, "add", "README.md", "octo/cue.mod", "octo/signers")
+	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap vendor repo")
+	testutil.RunGit(t, repoDir, "push", "-u", "origin", "main")
+
+	// 3. Push the first version: dry-run reports the git-root-relative path.
+	v1r1 := filepath.Join(octoDir, "v1.0.0", "r1")
+	out, err = runOcto(repoDir, "chart", "push", "--dry-run", v1r1)
+	require.NoError(t, err)
+	require.Contains(t, out, "dry-run ok: octo/v1.0.0/r1")
+
+	out, err = runOcto(repoDir, "chart", "push", v1r1)
+	require.NoError(t, err)
+	require.Contains(t, out, "published octo/v1.0.0/r1")
+
+	// 4. Re-pushing the same version dir is rejected as immutable.
+	_, err = runOcto(repoDir, "chart", "push", v1r1)
+	require.ErrorIs(t, err, errAlreadyPublished)
+
+	// 5. A new version validates and pushes under octo/v1.1.0/r1.
+	_, err = runOcto(repoDir, "chart", "version", v1r1, "v1.1.0/r1")
+	require.NoError(t, err)
+	v110r1 := filepath.Join(octoDir, "v1.1.0", "r1")
+	out, err = runOcto(repoDir, "chart", "push", "--dry-run", v110r1)
+	require.NoError(t, err)
+	require.Contains(t, out, "dry-run ok: octo/v1.1.0/r1")
+	out, err = runOcto(repoDir, "chart", "push", v110r1)
+	require.NoError(t, err)
+	require.Contains(t, out, "published octo/v1.1.0/r1")
+
+	// 6. Module path must match <host>/<owner>/<repo>/octo for vendor layouts;
+	//    a mismatch fails fast, before any fetch, even on --dry-run.
+	badDir := filepath.Join(base, "badapp")
+	require.NoError(t, os.MkdirAll(badDir, 0o750))
+	testutil.RunGit(t, badDir, "init", "-b", "main")
+	testutil.RunGit(t, badDir, "config", "user.name", "Maintainer")
+	testutil.RunGit(t, badDir, "config", "user.email", "maint@example.com")
+	testutil.RunGit(t, badDir, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, badDir, "config", "user.signingkey", privPath)
+	testutil.RunGit(t, badDir, "remote", "add", "origin", "git@github.com:vendor/app.git")
+	_, err = runOcto(badDir, "chart", "init", "--vendor", "--module", "example.com/wrong/octo", badDir)
+	require.NoError(t, err)
+	_, err = runOcto(badDir, "chart", "push", "--dry-run", filepath.Join(badDir, "octo", "v1.0.0", "r1"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "module path")
+
+	// 7. Consumer side: a bare ref resolves into the octo/ namespace.
+	globalCfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      example.com/vendor/app: "+bareOrigin+"\n"), 0o600))
+
+	cacheDir := t.TempDir()
+	deployDir := filepath.Join(t.TempDir(), "my-app")
+	answers := strings.Join([]string{"y", "yaml", "my-app", "incus", "prod-host"}, "\n") + "\n"
+
+	var outBuf, errBuf bytes.Buffer
+	eng := octo.NewEngine(t.TempDir(), []string{
+		"octo", "init", "--cache-dir", cacheDir,
+		"example.com/vendor/app@v1.1.0", deployDir,
+	})
+	eng.GlobalConfigPath = globalCfg
+	eng.In = strings.NewReader(answers)
+	eng.Out = &outBuf
+	eng.Err = &errBuf
+	require.NoError(t, run(context.Background(), eng), errBuf.String())
+
+	pin, err := git.ReadSourcePin(deployDir, "example.com/vendor/app")
+	require.NoError(t, err)
+	require.NotEmpty(t, pin.Revision)
+	require.Len(t, pin.SignersHash, 40)
+
+	pinnedVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/vendor/app", "octo")
+	require.NoError(t, err)
+	require.Equal(t, "v1.1.0/r1", pinnedVer.String())
+
+	composeBytes, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(composeBytes), "- chart: example.com/vendor/app/octo")
+
+	deploySigners, err := trust.LoadSigners(trust.SignersDir(deployDir, "example.com/vendor/app"))
+	require.NoError(t, err)
+	require.NotEmpty(t, deploySigners)
 }

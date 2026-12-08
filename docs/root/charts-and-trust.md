@@ -30,6 +30,10 @@ Chart references follow Go-style paths with an optional `@<version>` suffix:
 - `github.com/octocompose/charts/apps/penpot@v2.19.5-beta.1/r1` — prerelease
 - `git.example.com/org/charts.git/apps/penpot@v2.19.5/r1` — self-hosted Git
   server using `.git` to split repo from subpath
+- `github.com/immich-app/immich/octo@v3.4.2/r1` — vendor repo hosting its chart
+  under `octo/` (see below)
+- `github.com/immich-app/immich@v3.4.2` — bare ref: the subpath defaults to
+  `octo`, so this resolves to `octo/v3.4.2/r1` in the vendor repo
 
 ## Charts monorepo layout
 
@@ -72,6 +76,40 @@ charts/
 - **Native CUE imports:** Because the repo root is a standard CUE module, apps
   import `library/<name>/<track>/` directly, and `cue vet` / CUE LSP work out of
   the box.
+
+## Vendor repo layout (`octo/`)
+
+A vendor (e.g. `github.com/immich-app/immich`) hosts its chart without
+polluting its git root: everything octo lives in one directory, which is also
+the CUE module root:
+
+```text
+immich/
+  <vendor's own tree, untouched>
+  octo/                             # module root AND the octo namespace (canonical name; .octo/ is accepted too)
+    cue.mod/
+      module.cue                    # module: "github.com/immich-app/immich/octo"
+    signers/                        # trust anchor, sibling of cue.mod
+      <name>/<key>.pub
+    library/                        # optional own tracks (same-module imports)
+    apps/<app>/vX/rN/               # optional multi-app layout
+    v3.4.2/r1/                      # single-app layout
+      chart.cue
+      config.cue
+      services.cue
+      examples/
+        default/values.yaml
+```
+
+The invariant is simple: **`signers/` always lives next to `cue.mod/` (the
+module root), not necessarily at the git root.** For the monorepo the module
+root is the git root; for vendor repos it is `octo/`. Chart refs then read
+`github.com/immich-app/immich/octo@v3.4.2/r1` (chart path `octo/v3.4.2/r1`), and
+a bare `github.com/immich-app/immich@v3.4.2` resolves into the `octo/`
+namespace. The module path must equal the ref's host path
+(`.../immich/octo`); `octo chart push` enforces this for vendor layouts. The
+same immutability rules apply: `<module-root>/vX/rN` is never modified once
+published.
 
 ## Pinning and local cache
 
@@ -117,8 +155,10 @@ verification while downloading only the needed chart blobs.
 
 ## SSH chain of trust
 
-- Each chart repo is a single trust domain defined by its root `signers/`
-  directory (one OpenSSH `.pub` file per key, never deleted).
+- Each chart repo is a single trust domain defined by the `signers/`
+  directory next to `cue.mod/` (the module root; at the git root for the
+  monorepo, under `octo/` for vendor repos) - one OpenSSH `.pub` file per key,
+  never deleted.
 - Revoked keys keep their `.pub` file and gain a `<key>.pub.revoked` sidecar
   whose first line is an RFC 3339 UTC cutoff timestamp (`2006-01-02T15:04:05Z`)
   and optional second line is a reason. Historical commits signed at or before
