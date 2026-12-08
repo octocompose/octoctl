@@ -1,0 +1,6 @@
+name: second
+x-octocompose:
+  charts:
+    - chart: example.com/team/charts/apps/second
+      values:
+        prefix: second_

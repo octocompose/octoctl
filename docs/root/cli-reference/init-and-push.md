@@ -32,13 +32,27 @@ Without `<chart-ref>`, `octo init` instead adds one target
 `octocompose/targets/<name>@<operator>/` to the deployment in the current
 directory (or `-P`); see "Adding a target" below.
 
+With `<chart-ref>` but an existing deployment in `dir` (a compose file is
+already present, no `--force`), `octo init` instead appends one `- chart:`
+entry to the deployment's `x-octocompose.charts` list and writes that chart's
+pins; `compose.cue` deployments are refused (edit `compose.cue` and run
+`octo pull`). The new deployment is written in the `charts:` list form:
+
+```yaml
+x-octocompose:
+  charts:
+    - chart: github.com/octocompose/charts/apps/penpot@v2.19.5/r1
+      values:
+        public_uri: https://penpot.example.com
+```
+
 | Flag                           | Description                                                                                      |
 | ------------------------------ | ------------------------------------------------------------------------------------------------ |
 | `--format <yaml\|cue>`         | Config format (`yaml` writes `compose.yaml`, `cue` writes `compose.cue`)                         |
 | `-t`, `--target <name>[@<op>]` | Target name (default `default`) and optional operator; cannot be combined with `--operator`                |
 | `-o`, `--operator <op>`        | Compose operator (`incus`, `nerdctl`, `podman`, `docker`) for the default target name; cannot be combined with `--target` |
 | `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                              |
-| `--ext <name,...>`             | Chart extensions to enable (comma-separated or repeated; use `none` to disable defaults)         |
+| `--ext <name,...>`             | Chart extensions to enable for the first chart (comma-separated or repeated; use `none` to disable defaults) |
 | `-y`, `--yes`                  | Skip interactive confirmation and operator prompts (selects `default: true` extensions unless `--ext` is set) |
 | `-f`, `--force`                | Delete the existing destination directory (or, when adding a target, only `octocompose/targets/<name>@<op>/`) before initializing |
 | `--dry-run`                    | Preview initialization without deleting or writing files                                         |

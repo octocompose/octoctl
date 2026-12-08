@@ -74,12 +74,23 @@ octoctl [--target <name>[@<op>]] octo upgrade [--to <ver>] [--dry-run] [--cache-
 
 Steps a chart-backed deployment safely from its current version in
 `octocompose/targets/<target>/versions/` to a newer `<semver>/r<N>` version.
+With several `x-octocompose.charts` entries, every chart is upgraded in
+declaration order (one repo sync and one source pin per repo). Use
+`--chart <ref>` to upgrade a single chart instance, e.g.
+`octo upgrade --chart example.com/team/charts/apps/immich --to v3.5.0/r1`.
+
+Upgrade is **all-or-nothing**: if any step of any chart fails, every touched
+chart's version pin is rolled back to its pre-upgrade version and every
+written repo's source pin and signers go back to the old revision and hash.
+The failure output names the failing step and states that all pins and
+signers were restored, so the deployment is exactly where it was.
 
 | Flag                           | Description                                                                                |
 | ------------------------------ | ------------------------------------------------------------------------------------------ |
 | `-t`, `--target <name>[@<op>]` | Target to upgrade                                                                          |
 | `-o`, `--operator <op>`        | Compose operator                                                                           |
-| `--to <ver>`                   | Target version (`<semver>` or `<semver>/r<N>`); defaults to latest stable                  |
+| `--to <ver>`                   | Target version (`<semver>` or `<semver>/r<N>`); single chart only (use `--chart` to select one); defaults to latest stable |
+| `--chart <ref>`                | Upgrade only the chart instance with this `chart` ref; errors listing the configured charts on no match |
 | `--dry-run`                    | Preflight-render every step and print the upgrade plan without touching containers or pins |
 | `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                        |
 
@@ -101,5 +112,6 @@ Steps a chart-backed deployment safely from its current version in
      `on: upgrade` or `on: always` (filtered by `operators` if set; `exec` and
      `run` hooks execute through the selected Compose operator).
    - Runs `up -d --remove-orphans` via the selected operator.
-   - If a step fails, rolls back the target version pin to the last completed
-     step (and rolls back the source pin and signers if step 0 failed).
+   - If a step fails, rolls back everything written so far: every touched
+     chart's version pin to its pre-upgrade version, and every written repo's
+     source pin and signers to the old revision and hash (all-or-nothing).

@@ -212,7 +212,7 @@ services: web: {
 	composeBytes, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
 	require.NoError(t, err)
 	require.Contains(t, string(composeBytes), "name: my-demo")
-	require.Contains(t, string(composeBytes), "chart: github.com/octocompose/charts/apps/demo")
+	require.Contains(t, string(composeBytes), "- chart: github.com/octocompose/charts/apps/demo")
 	require.Contains(t, string(composeBytes), "public_uri: \"https://demo.example.com\"")
 	require.Contains(t, string(composeBytes), "# port: 8080")
 
@@ -322,7 +322,7 @@ services: web: {
 
 	composeBytes, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
 	require.NoError(t, err)
-	require.Contains(t, string(composeBytes), "chart: ../")
+	require.Contains(t, string(composeBytes), "- chart: ../")
 	require.NotContains(t, string(composeBytes), "chart: ./charts/demo/v1.0.0/r1")
 
 	rendered, err := render.Build(context.Background(), render.Options{
@@ -739,7 +739,7 @@ func TestOctoInitAddTarget(t *testing.T) {
 		t.Helper()
 		composeBytes, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
 		require.NoError(t, err)
-		require.Contains(t, string(composeBytes), "chart: example.com/team/charts/apps/demo")
+		require.Contains(t, string(composeBytes), "- chart: example.com/team/charts/apps/demo")
 		ver, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
 		require.NoError(t, err)
 		require.Equal(t, "v1.0.0/r2", ver.String())
@@ -855,6 +855,24 @@ func TestOctoInitAddTarget(t *testing.T) {
 		unchanged(t, deployDir)
 	})
 
+	t.Run("initTarget copies all version pins", func(t *testing.T) {
+		deployDir := newDeployment(t)
+		require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/second",
+			git.Version{Semver: "v1.1.0", Revision: 1}))
+
+		out, err := runOcto(deployDir, "", "-o", "podman", "octo", "init", "--yes")
+		require.NoError(t, err)
+		require.Contains(t, out, "initialized target default@podman in "+deployDir)
+
+		demoVer, err := git.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/demo")
+		require.NoError(t, err)
+		require.Equal(t, "v1.0.0/r2", demoVer.String())
+		secondVer, err := git.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/second")
+		require.NoError(t, err)
+		require.Equal(t, "v1.1.0/r1", secondVer.String())
+		unchanged(t, deployDir)
+	})
+
 	t.Run("combined target and operator flags", func(t *testing.T) {
 		deployDir := newDeployment(t)
 		for _, args := range [][]string{
@@ -915,4 +933,80 @@ func TestStandaloneInitChart(t *testing.T) {
 	require.FileExists(t, filepath.Join(verDir, "examples", "default.yaml"))
 	require.NoDirExists(t, filepath.Join(chartRoot, "library"))
 	require.NoDirExists(t, filepath.Join(chartRoot, "apps"))
+}
+
+func TestOctoInitAddChartToExistingDeployment(t *testing.T) {
+	t.Setenv("OCTOCOMPOSE_TARGET", "")
+	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+
+	repoDir, _, _ := testutil.SignedChartsRepo(t, "charts-repo")
+	globalCfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      example.com/team/charts: "+repoDir+"\n"), 0o600))
+	cacheDir := t.TempDir()
+
+	deployDir := filepath.Join(t.TempDir(), "stack")
+	runOcto := func(stdin string, args ...string) (string, error) {
+		var out bytes.Buffer
+		eng := octo.NewEngine(deployDir, args)
+		eng.GlobalConfigPath = globalCfg
+		eng.In = strings.NewReader(stdin)
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+		err := run(context.Background(), eng)
+		return out.String(), err
+	}
+
+	// Base deployment from apps/demo.
+	_, err := runOcto("stack\nhttps://demo.example.com\n",
+		"octo", "init", "--yes", "--format", "yaml", "--cache-dir", cacheDir,
+		"-o", "incus", "example.com/team/charts/apps/demo@v1.0.0/r2", deployDir)
+	require.NoError(t, err)
+
+	composeBefore, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
+	require.NoError(t, err)
+
+	// A second init with a chart ref appends one charts: entry and pins it.
+	out, err := runOcto("", "octo", "init", "--yes", "--cache-dir", cacheDir,
+		"-o", "incus", "example.com/team/charts/apps/second@v1.1.0/r1")
+	require.NoError(t, err)
+	require.Contains(t, out, "added chart example.com/team/charts/apps/second to "+deployDir+" (target: default@incus)")
+
+	composeAfter, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(composeAfter), "    - chart: example.com/team/charts/apps/demo")
+	require.Contains(t, string(composeAfter), "    - chart: example.com/team/charts/apps/second")
+	// The original entry and its values survive the text insertion.
+	require.Contains(t, string(composeAfter), "public_uri: \"https://demo.example.com\"")
+
+	ver, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/second")
+	require.NoError(t, err)
+	require.Equal(t, "v1.1.0/r1", ver.String())
+	demoVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+	require.NoError(t, err)
+	require.Equal(t, "v1.0.0/r2", demoVer.String())
+
+	// The extended deployment validates and renders both charts.
+	t.Setenv("XDG_CACHE_HOME", cacheDir)
+	out, err = runOcto("", "octo", "config", "validate", "-t", "default@incus")
+	require.NoError(t, err)
+	require.Contains(t, out, "valid (default@incus")
+	out, err = runOcto("", "octo", "config", "show", "-t", "default@incus")
+	require.NoError(t, err)
+	require.Contains(t, out, "second_web:")
+	require.Contains(t, out, "web:")
+	_ = composeBefore
+
+	// compose.cue deployments are refused.
+	cueDir := filepath.Join(t.TempDir(), "cuestack")
+	require.NoError(t, os.MkdirAll(cueDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(cueDir, "compose.cue"), []byte("package stack\nname: \"cuestack\"\n\"x-octocompose\": charts: [{chart: \"example.com/team/charts/apps/demo\"}]\n"), 0o600))
+	var cueOut bytes.Buffer
+	cueEng := octo.NewEngine(cueDir, []string{"octo", "init", "--yes", "--cache-dir", cacheDir, "example.com/team/charts/apps/second"})
+	cueEng.GlobalConfigPath = globalCfg
+	cueEng.In = strings.NewReader("")
+	cueEng.Out = &cueOut
+	cueEng.Err = &bytes.Buffer{}
+	err = run(context.Background(), cueEng)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "compose.cue")
 }

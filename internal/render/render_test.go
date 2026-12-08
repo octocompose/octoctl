@@ -6,9 +6,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"hash/fnv"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -287,11 +289,12 @@ func TestBuildLocalChartWithCUEImportsAndEngineTag(t *testing.T) {
 	writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
 name: my-penpot
 x-octocompose:
-  chart: `+appDir+`
-  values:
-    public_uri: https://penpot.example.com
-    smtp:
-      host: mail.example.com
+  charts:
+    - chart: `+appDir+`
+      values:
+        public_uri: https://penpot.example.com
+        smtp:
+          host: mail.example.com
 services:
   backend:
     image: ghcr.io/custom/penpot-backend:2.5.4
@@ -332,10 +335,11 @@ services:
 	writeFile(t, filepath.Join(badDeploy, "compose.yaml"), `
 name: bad-penpot
 x-octocompose:
-  chart: `+appDir+`
-  values:
-    smtp:
-      host: mail.example.com
+  charts:
+    - chart: `+appDir+`
+      values:
+        smtp:
+          host: mail.example.com
 `)
 	_, err = render.Build(context.Background(), render.Options{
 		Cwd:    badDeploy,
@@ -344,6 +348,239 @@ x-octocompose:
 	})
 	require.Error(t, err)
 	require.NoDirExists(t, filepath.Join(badDeploy, "builds"))
+}
+
+func TestBuildMultipleCharts(t *testing.T) {
+	base := t.TempDir()
+
+	makeChart := func(name string, port int) string {
+		dir := filepath.Join(base, "charts", name, "v1.0.0", "r1")
+		writeFile(t, filepath.Join(base, "charts", "cue.mod", "module.cue"), `
+module: "example.com/charts"
+language: {
+	version: "v0.18.0"
+}
+`)
+		writeFile(t, filepath.Join(dir, "chart.cue"), `
+package `+name+`
+
+meta: {
+	name:       "`+name+`"
+	appVersion: "1.0.0"
+}
+`)
+		writeFile(t, filepath.Join(dir, "config.cue"), `
+package `+name+`
+
+values: {
+	port: *`+strconv.Itoa(port)+` | int & >0 & <=65535
+}
+`)
+		writeFile(t, filepath.Join(dir, "services.cue"), `
+package `+name+`
+
+services: `+name+`: {
+	image: "docker.io/library/nginx:1.27"
+	environment: PORT: "\(values.port)"
+}
+`)
+		return dir
+	}
+	alphaDir := makeChart("alpha", 8001)
+	betaDir := makeChart("beta", 9001)
+
+	deployDir := filepath.Join(base, "multi")
+	writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
+name: multi
+x-octocompose:
+  charts:
+    - chart: `+alphaDir+`
+      values:
+        port: 8080
+    - chart: `+betaDir+`
+services:
+  proxy:
+    image: docker.io/library/nginx:1.27
+    ports:
+      - "80:80"
+`)
+
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:    deployDir,
+		Target: "default@incus",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+
+	// Both chart fragments and the user service unify at the top level.
+	require.Contains(t, string(res.YAML), "alpha:")
+	require.Contains(t, string(res.YAML), "beta:")
+	require.Contains(t, string(res.YAML), "proxy:")
+	// Per-instance values stay isolated: alpha is overridden, beta keeps its default.
+	require.Contains(t, string(res.YAML), "PORT: \"8080\"")
+	require.Contains(t, string(res.YAML), "PORT: \"9001\"")
+	require.NotContains(t, string(res.YAML), "meta:")
+	require.NotContains(t, string(res.YAML), "values:")
+
+	require.Len(t, res.Charts, 2)
+	require.Equal(t, alphaDir, res.Charts[0].Dir)
+	require.Equal(t, betaDir, res.Charts[1].Dir)
+	require.True(t, res.Charts[0].Local)
+	require.True(t, res.Charts[1].Local)
+
+	// Two instances of one prefixed chart coexist with different prefix/port.
+	prefixDir := filepath.Join(base, "charts", "pref", "v1.0.0", "r1")
+	writeFile(t, filepath.Join(prefixDir, "chart.cue"), `
+package pref
+
+meta: {
+	name:       "pref"
+	appVersion: "1.0.0"
+}
+`)
+	writeFile(t, filepath.Join(prefixDir, "config.cue"), `
+package pref
+
+values: {
+	prefix: *"pref_" | string
+	port:   *8000 | int & >0 & <=65535
+}
+`)
+	writeFile(t, filepath.Join(prefixDir, "services.cue"), `
+package pref
+
+services: "\(values.prefix)web": {
+	image: "docker.io/library/nginx:1.27"
+	environment: PORT: "\(values.port)"
+}
+`)
+
+	twinDir := filepath.Join(base, "twin")
+	writeFile(t, filepath.Join(twinDir, "compose.yaml"), `
+name: twin
+x-octocompose:
+  charts:
+    - chart: `+prefixDir+`
+      values:
+        prefix: "a_"
+        port: 8001
+    - chart: `+prefixDir+`
+      values:
+        prefix: "b_"
+        port: 8002
+`)
+	twinRes, err := render.Build(context.Background(), render.Options{
+		Cwd:    twinDir,
+		Target: "default@incus",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(twinRes.YAML), "a_web:")
+	require.Contains(t, string(twinRes.YAML), "b_web:")
+	require.Contains(t, string(twinRes.YAML), "PORT: \"8001\"")
+	require.Contains(t, string(twinRes.YAML), "PORT: \"8002\"")
+	require.Len(t, twinRes.Charts, 2)
+}
+
+func TestBuildMultiChartErrors(t *testing.T) {
+	base := t.TempDir()
+
+	writeChart := func(name string) string {
+		dir := filepath.Join(base, "charts", name, "v1.0.0", "r1")
+		writeFile(t, filepath.Join(base, "charts", "cue.mod", "module.cue"), `
+module: "example.com/charts"
+language: {
+	version: "v0.18.0"
+}
+`)
+		writeFile(t, filepath.Join(dir, "chart.cue"), `
+package `+name+`
+
+meta: {
+	name:       "`+name+`"
+	appVersion: "1.0.0"
+}
+`)
+		writeFile(t, filepath.Join(dir, "services.cue"), `
+package `+name+`
+
+services: `+name+`: image: "docker.io/library/nginx:1.27"
+`)
+		return dir
+	}
+	alphaDir := writeChart("alpha")
+
+	build := func(t *testing.T, compose string) error {
+		t.Helper()
+		deployDir := filepath.Join(base, "deploy-"+nameHash(compose))
+		writeFile(t, filepath.Join(deployDir, "compose.yaml"), compose)
+		_, err := render.Build(context.Background(), render.Options{
+			Cwd:    deployDir,
+			Target: "default@incus",
+			DryRun: true,
+		})
+		return err
+	}
+
+	t.Run("same chart twice collides on service name and names both refs", func(t *testing.T) {
+		err := build(t, `
+name: dup
+x-octocompose:
+  charts:
+    - chart: `+alphaDir+`
+    - chart: `+alphaDir+`
+`)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), `charts[0] (`+alphaDir+`) and charts[1] (`+alphaDir+`) both define service "alpha"`)
+	})
+
+	t.Run("legacy chart key gets the migration message", func(t *testing.T) {
+		err := build(t, `
+name: legacy
+x-octocompose:
+  chart: `+alphaDir+`
+`)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "x-octocompose.chart was replaced by x-octocompose.charts")
+	})
+
+	t.Run("legacy values key gets the migration message", func(t *testing.T) {
+		err := build(t, `
+name: legacy-values
+x-octocompose:
+  charts:
+    - chart: `+alphaDir+`
+  values:
+    port: 8080
+`)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "x-octocompose.values was replaced by per-chart values")
+	})
+
+	t.Run("chart defining x-octocompose.charts is rejected", func(t *testing.T) {
+		nestedDir := filepath.Join(base, "charts", "nested", "v1.0.0", "r1")
+		writeFile(t, filepath.Join(nestedDir, "chart.cue"), `
+package nested
+
+meta: name: "nested"
+"x-octocompose": charts: [{chart: "`+alphaDir+`"}]
+services: nested: image: "docker.io/library/nginx:1.27"
+`)
+		err := build(t, `
+name: nested
+x-octocompose:
+  charts:
+    - chart: `+nestedDir+`
+`)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "a chart is not a stack")
+	})
+}
+
+func nameHash(s string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(s))
+	return strconv.FormatUint(uint64(h.Sum32()), 16)
 }
 
 func TestBuildUserComposeCUEWithTags(t *testing.T) {
@@ -584,11 +821,13 @@ package deploy
 
 name: "rel-penpot"
 "x-octocompose": {
-	chart: "../charts/apps/penpot/v2.5.4/r1"
-	values: {
-		public_uri: "https://penpot.example.com"
-		smtp: host: "mail.example.com"
-	}
+	charts: [{
+		chart: "../charts/apps/penpot/v2.5.4/r1"
+		values: {
+			public_uri: "https://penpot.example.com"
+			smtp: host: "mail.example.com"
+		}
+	}]
 }
 `)
 
@@ -615,11 +854,12 @@ name: "rel-penpot"
 	writeFile(t, filepath.Join(conflictDir, "compose.yaml"), `
 name: conflict
 x-octocompose:
-  chart: ../charts/apps/penpot/v2.5.4/r1
-  values:
-    public_uri: https://penpot.example.com
-    smtp:
-      host: mail.example.com
+  charts:
+    - chart: ../charts/apps/penpot/v2.5.4/r1
+      values:
+        public_uri: https://penpot.example.com
+        smtp:
+          host: mail.example.com
 services:
   backend:
     stop_grace_period: 5s
@@ -770,7 +1010,8 @@ services:
 		cwd := t.TempDir()
 		writeFile(t, filepath.Join(cwd, "compose.yaml"), `
 x-octocompose:
-  chart: ./does-not-exist
+  charts:
+    - chart: ./does-not-exist
 `)
 		_, err := render.Build(context.Background(), render.Options{
 			Cwd:    cwd,
@@ -784,7 +1025,8 @@ x-octocompose:
 		cwd := t.TempDir()
 		writeFile(t, filepath.Join(cwd, "compose.yaml"), `
 x-octocompose:
-  chart: github.com/octocompose/charts/apps/penpot
+  charts:
+    - chart: github.com/octocompose/charts/apps/penpot
 `)
 		_, err := render.Build(context.Background(), render.Options{
 			Cwd:    cwd,
@@ -872,15 +1114,16 @@ func TestBuildPinnedSignedRemoteChartViaMirror(t *testing.T) {
 	writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
 name: pinned-penpot
 x-octocompose:
-  chart: github.com/octocompose/charts/apps/penpot
+  charts:
+    - chart: github.com/octocompose/charts/apps/penpot
+      values:
+        public_uri: https://penpot.example.com
+        smtp:
+          host: mail.example.com
   octoctl:
     repos:
       rewrite:
         github.com/octocompose/charts: `+mirrorDir+`
-  values:
-    public_uri: https://penpot.example.com
-    smtp:
-      host: mail.example.com
 `)
 	require.NoError(t, git.WriteSourcePin(deployDir, "github.com/octocompose/charts", git.SourcePin{
 		URL:      "https://github.com/octocompose/charts.git",
@@ -1083,9 +1326,10 @@ func TestBuildChartWithExtensions(t *testing.T) {
 	writeFile(t, filepath.Join(baseDeploy, "compose.yaml"), `
 name: my-cloud
 x-octocompose:
-  chart: `+appDir+`
-  values:
-    domain: cloud.example.com
+  charts:
+    - chart: `+appDir+`
+      values:
+        domain: cloud.example.com
 `)
 	res, err := render.Build(context.Background(), render.Options{
 		Cwd:    baseDeploy,
@@ -1103,15 +1347,16 @@ x-octocompose:
 	writeFile(t, filepath.Join(fullDeploy, "compose.yaml"), `
 name: full-cloud
 x-octocompose:
-  chart: `+appDir+`
-  extensions:
-    - collabora
-    - clamav
-    - web/drawio
-  values:
-    domain: cloud.example.com
-    collabora:
-      domain: office.example.com
+  charts:
+    - chart: `+appDir+`
+      extensions:
+        - collabora
+        - clamav
+        - web/drawio
+      values:
+        domain: cloud.example.com
+        collabora:
+          domain: office.example.com
 `)
 	incusRes, err := render.Build(context.Background(), render.Options{
 		Cwd:    fullDeploy,
@@ -1145,11 +1390,12 @@ x-octocompose:
 	writeFile(t, filepath.Join(clamavOnly, "compose.yaml"), `
 name: clamav-cloud
 x-octocompose:
-  chart: `+appDir+`
-  extensions:
-    - clamav
-  values:
-    domain: cloud.example.com
+  charts:
+    - chart: `+appDir+`
+      extensions:
+        - clamav
+      values:
+        domain: cloud.example.com
 `)
 	clamRes, err := render.Build(context.Background(), render.Options{
 		Cwd:    clamavOnly,
@@ -1175,9 +1421,10 @@ services: sidecar: image: "busybox:1.36"
 	writeFile(t, filepath.Join(standaloneDeploy, "compose.yaml"), `
 name: simple-app
 x-octocompose:
-  chart: `+standaloneChart+`
-  extensions:
-    - sidecar
+  charts:
+    - chart: `+standaloneChart+`
+      extensions:
+        - sidecar
 `)
 	sRes, err := render.Build(context.Background(), render.Options{
 		Cwd:    standaloneDeploy,
@@ -1197,10 +1444,11 @@ func TestBuildChartExtensionErrors(t *testing.T) {
 		writeFile(t, filepath.Join(cwd, "compose.yaml"), `
 name: bad-ext
 x-octocompose:
-  chart: `+appDir+`
-  extensions: [collaobra]
-  values:
-    domain: cloud.example.com
+  charts:
+    - chart: `+appDir+`
+      extensions: [collaobra]
+      values:
+        domain: cloud.example.com
 `)
 		_, err := render.Build(context.Background(), render.Options{
 			Cwd:    cwd,
@@ -1216,10 +1464,11 @@ x-octocompose:
 		writeFile(t, filepath.Join(cwd, "compose.yaml"), `
 name: dup-ext
 x-octocompose:
-  chart: `+appDir+`
-  extensions: [clamav, clamav]
-  values:
-    domain: cloud.example.com
+  charts:
+    - chart: `+appDir+`
+      extensions: [clamav, clamav]
+      values:
+        domain: cloud.example.com
 `)
 		_, err := render.Build(context.Background(), render.Options{
 			Cwd:    cwd,
@@ -1236,10 +1485,11 @@ x-octocompose:
 			writeFile(t, filepath.Join(cwd, "compose.yaml"), `
 name: bad-path
 x-octocompose:
-  chart: `+appDir+`
-  extensions: ["`+strings.ReplaceAll(bad, `\`, `\\`)+`"]
-  values:
-    domain: cloud.example.com
+  charts:
+    - chart: `+appDir+`
+      extensions: ["`+strings.ReplaceAll(bad, `\`, `\\`)+`"]
+      values:
+        domain: cloud.example.com
 `)
 			_, err := render.Build(context.Background(), render.Options{
 				Cwd:    cwd,
@@ -1265,7 +1515,8 @@ services: extra: image: "busybox:1.36"
 		writeFile(t, filepath.Join(cwd, "compose.yaml"), `
 name: wrong-pkg
 x-octocompose:
-  chart: `+badChart+`
+  charts:
+    - chart: `+badChart+`
   extensions: [wrongpkg]
 `)
 		_, err := render.Build(context.Background(), render.Options{
@@ -1276,7 +1527,7 @@ x-octocompose:
 		require.Error(t, err)
 	})
 
-	t.Run("extensions without chart is rejected", func(t *testing.T) {
+	t.Run("legacy top-level extensions is rejected with the migration message", func(t *testing.T) {
 		cwd := t.TempDir()
 		writeFile(t, filepath.Join(cwd, "compose.yaml"), `
 name: no-chart
@@ -1292,7 +1543,7 @@ services:
 			DryRun: true,
 		})
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "requires x-octocompose.chart")
+		require.Contains(t, err.Error(), "x-octocompose.extensions was replaced by per-chart extensions")
 	})
 }
 

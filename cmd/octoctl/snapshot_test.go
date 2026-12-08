@@ -142,3 +142,49 @@ func TestSnapshotConfigShowChartBacked(t *testing.T) {
 	})
 	cliSnapshotter.SnapshotT(t, snap)
 }
+
+func TestSnapshotConfigShowChartBackedMulti(t *testing.T) {
+	t.Setenv("OCTOCOMPOSE_TARGET", "")
+	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+
+	repoDir, _, _ := testutil.SignedChartsRepo(t, "charts-repo")
+	headRev := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
+
+	cacheDir := t.TempDir()
+	globalCfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      example.com/team/charts: "+repoDir+"\n"), 0o600))
+
+	cwd := t.TempDir()
+	data, err := os.ReadFile(testutil.Fixture(t, "deployments", "chart-backed-multi", "compose.yaml"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yaml"), data, 0o600))
+	require.NoError(t, git.WriteSourcePin(cwd, "example.com/team/charts", git.SourcePin{
+		URL:      "https://example.com/team/charts.git",
+		Branch:   "main",
+		Revision: headRev,
+	}))
+	signers, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
+	require.NoError(t, err)
+	require.NoError(t, trust.ReplaceSigners(trust.SignersDir(cwd, "example.com/team/charts"), signers))
+	require.NoError(t, git.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/demo",
+		git.Version{Semver: "v1.0.0", Revision: 1}))
+	require.NoError(t, git.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/second",
+		git.Version{Semver: "v1.0.0", Revision: 1}))
+
+	t.Setenv("XDG_CACHE_HOME", cacheDir)
+	var outBuf, errBuf bytes.Buffer
+	eng := octo.NewEngine(cwd, []string{"octo", "config", "show", "--target", "default@incus"})
+	eng.GlobalConfigPath = globalCfg
+	eng.Out = &outBuf
+	eng.Err = &errBuf
+	err = run(context.Background(), eng)
+	require.NoError(t, err)
+	out := outBuf.String()
+	snap := normalizeCLI(out, cwd, map[string]string{
+		repoDir:                               "$REPO",
+		cacheDir:                              "$CACHE",
+		headRev:                               "$REV",
+		"https://example.com/team/charts.git": "$REPO_URL",
+	})
+	cliSnapshotter.SnapshotT(t, snap)
+}

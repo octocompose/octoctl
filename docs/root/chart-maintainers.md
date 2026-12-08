@@ -263,8 +263,27 @@ _opencloudVolumes: clamav: "clamav-socket:/var/run/clamav"
 ### `examples/default.yaml`
 
 Every app version directory should include at least one sample user file under
-`examples/*.yaml`. `octoctl octo chart push` renders and validates every example
-against the chart before publishing.
+`examples/*.yaml`, written in the `charts:` list form:
+
+```yaml
+name: penpot-example
+x-octocompose:
+  charts:
+    - chart: github.com/octocompose/charts/apps/penpot
+      values:
+        public_uri: https://penpot.example.com
+```
+
+`octoctl octo chart push` renders and validates every example against the
+chart before publishing.
+
+### Prefix rule for multi-chart deployments
+
+A deployment can instantiate several charts side by side, and two instances of
+the same chart with different `values.prefix`. Every service, network, volume,
+and secret name a chart defines must derive from `values.prefix` (all `apps/`
+charts default one), because a name defined by two chart instances is a
+render error.
 
 ## Versioning and immutability
 

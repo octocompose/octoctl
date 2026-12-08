@@ -79,3 +79,40 @@ func TestSnapshotRenderChartBacked(t *testing.T) {
 	})
 	renderSnapshotter.SnapshotT(t, snap)
 }
+
+func TestSnapshotRenderChartBackedMulti(t *testing.T) {
+	repoDir, _, _ := testutil.SignedChartsRepo(t, "charts-repo")
+	headRev := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
+
+	cacheDir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cacheDir)
+
+	cwd := t.TempDir()
+	copyFixture(t, "chart-backed-multi", cwd)
+	require.NoError(t, git.WriteSourcePin(cwd, "example.com/team/charts", git.SourcePin{
+		URL:      "https://example.com/team/charts.git",
+		Branch:   "main",
+		Revision: headRev,
+	}))
+	signers, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
+	require.NoError(t, err)
+	require.NoError(t, trust.ReplaceSigners(trust.SignersDir(cwd, "example.com/team/charts"), signers))
+	require.NoError(t, git.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/demo",
+		git.Version{Semver: "v1.0.0", Revision: 1}))
+	require.NoError(t, git.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/second",
+		git.Version{Semver: "v1.0.0", Revision: 1}))
+
+	globalCfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      example.com/team/charts: "+repoDir+"\n"), 0o600))
+
+	res, err := Build(t.Context(), Options{Cwd: cwd, Target: "default@incus", GlobalConfigPath: globalCfg, DryRun: true})
+	require.NoError(t, err)
+	require.Len(t, res.Charts, 2)
+	snap := testutil.Normalize(string(res.YAML), map[string]string{
+		cwd:      "$CWD",
+		repoDir:  "$REPO",
+		cacheDir: "$CACHE",
+		headRev:  "$REV",
+	})
+	renderSnapshotter.SnapshotT(t, snap)
+}

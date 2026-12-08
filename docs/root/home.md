@@ -26,12 +26,13 @@ on top of the Compose runtimes you already use — `incus-compose`,
 name: my-penpot
 
 x-octocompose:
-  chart: github.com/octocompose/charts/apps/penpot
-  values:
-    public_uri: https://penpot.example.com
-    smtp:
-      host: mail.example.com
-      from: penpot@example.com
+  charts:
+    - chart: github.com/octocompose/charts/apps/penpot
+      values:
+        public_uri: https://penpot.example.com
+        smtp:
+          host: mail.example.com
+          from: penpot@example.com
 ```
 
 ```bash
@@ -75,7 +76,7 @@ Everything except `octoctl octo ...` and the leading `-t/--target` and
 
 ### Standalone or chart-backed
 
-`x-octocompose.chart` is optional. Point `octoctl` at a plain `compose.yaml` to
+`x-octocompose.charts` is optional. Point `octoctl` at a plain `compose.yaml` to
 get `.age` secrets, per-engine `<stem>.<operator>.yaml` overlays, and
 `registries.rewrite` immediately. Add a signed CUE chart when you want versioned
 vendor stacks with typed `values:` schemas. See [Configuration](/configuration).

@@ -45,7 +45,8 @@ octocompose/
       recipients/         # optional per-target age/SSH .pub keys
       versions/
         github.com/octocompose/charts/
-          apps/penpot     # v2.19.5/r1
+          apps/penpot     # v2.19.5/r1 (one version file per chart in the deployment)
+          apps/immich     # v3.4.2/r1
     staging@incus/
       remote              # staging-host
       versions/...

@@ -144,7 +144,7 @@ func TestOctoInitExtensions(t *testing.T) {
 	composeBytes, err := os.ReadFile(filepath.Join(interactiveDir, "compose.yaml"))
 	require.NoError(t, err)
 	composeYAML := string(composeBytes)
-	assert.Contains(t, composeYAML, "extensions:\n    - collabora\n    - web/drawio\n")
+	assert.Contains(t, composeYAML, "extensions:\n        - collabora\n        - web/drawio\n")
 	assert.Contains(t, composeYAML, "domain: cloud.example.com")
 	assert.Contains(t, composeYAML, "domain: office.example.com")
 	assert.NotContains(t, composeYAML, "mirror:")
@@ -163,7 +163,7 @@ func TestOctoInitExtensions(t *testing.T) {
 
 	cueBytes, err := os.ReadFile(filepath.Join(yesDir, "compose.cue"))
 	require.NoError(t, err)
-	assert.Contains(t, string(cueBytes), "extensions: [\n\t\t\"collabora\",\n\t]")
+	assert.Contains(t, string(cueBytes), "extensions: [\n\t\t\t\t\"collabora\",\n\t\t\t]")
 	require.FileExists(t, filepath.Join(yesDir, "secrets", "collabora_key.age"))
 	require.NoFileExists(t, filepath.Join(yesDir, "secrets", "clamav_key.age"))
 
@@ -192,7 +192,7 @@ func TestOctoInitExtensions(t *testing.T) {
 	require.NoError(t, err)
 	repBytes, err := os.ReadFile(filepath.Join(repDir, "compose.yaml"))
 	require.NoError(t, err)
-	assert.Contains(t, string(repBytes), "extensions:\n    - clamav\n    - web/drawio\n")
+	assert.Contains(t, string(repBytes), "extensions:\n        - clamav\n        - web/drawio\n")
 	require.FileExists(t, filepath.Join(repDir, "secrets", "clamav_key.age"))
 	require.NoFileExists(t, filepath.Join(repDir, "secrets", "collabora_key.age"))
 
@@ -224,14 +224,15 @@ func TestOctoChartPushAndMergeExtensions(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(appDir, "examples", "full.yaml"), []byte(`
 name: cloud-full
 x-octocompose:
-  chart: github.com/octocompose/charts/apps/cloud
-  extensions:
-    - collabora
-    - web/drawio
-  values:
-    domain: cloud.example.com
-    collabora:
-      domain: office.example.com
+  charts:
+    - chart: github.com/octocompose/charts/apps/cloud
+      extensions:
+        - collabora
+        - web/drawio
+      values:
+        domain: cloud.example.com
+        collabora:
+          domain: office.example.com
 `), 0o600))
 
 	// Valid chart with extensions passes `octo chart push --dry-run` (run from maintRepo with signer).
@@ -241,14 +242,15 @@ x-octocompose:
 	require.NoError(t, os.WriteFile(filepath.Join(maintAppDir, "examples", "full.yaml"), []byte(`
 name: cloud-full
 x-octocompose:
-  chart: github.com/octocompose/charts/apps/cloud
-  extensions:
-    - collabora
-    - web/drawio
-  values:
-    domain: cloud.example.com
-    collabora:
-      domain: office.example.com
+  charts:
+    - chart: github.com/octocompose/charts/apps/cloud
+      extensions:
+        - collabora
+        - web/drawio
+      values:
+        domain: cloud.example.com
+        collabora:
+          domain: office.example.com
 `), 0o600))
 
 	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "push", "--dry-run", maintAppDir)
@@ -371,15 +373,16 @@ func TestOctoUpgradeAbortsWhenExtensionDropped(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(`
 name: demo-stack
 x-octocompose:
-  chart: github.com/octocompose/charts/apps/demo
-  extensions:
-    - extra
+  charts:
+    - chart: github.com/octocompose/charts/apps/demo
+      extensions:
+        - extra
+      values:
+        host: demo.example.com
   octoctl:
     repos:
       rewrite:
         github.com/octocompose/charts: `+mirrorDir+`
-  values:
-    host: demo.example.com
 `), 0o600))
 	require.NoError(t, git.WriteSourcePin(deployDir, "github.com/octocompose/charts", git.SourcePin{
 		URL:      "https://github.com/octocompose/charts.git",

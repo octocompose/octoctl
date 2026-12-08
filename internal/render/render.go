@@ -43,9 +43,19 @@ type Options struct {
 	Target           string
 	GlobalConfigPath string
 	CacheDir         string
-	ChartDir         string
-	IdentityOptions  *secrets.IdentityOptions
-	DryRun           bool
+	// ChartDirs overrides the checkout directory per chart ref (preflight renders).
+	ChartDirs       map[string]string
+	IdentityOptions *secrets.IdentityOptions
+	DryRun          bool
+}
+
+// Chart describes one chart instance resolved during render.
+type Chart struct {
+	Ref     string
+	Local   bool
+	Repo    string
+	Subpath string
+	Dir     string
 }
 
 // InitHook describes a service x-octocompose.init hook extracted during render.
@@ -62,10 +72,21 @@ type Result struct {
 	Project     string
 	ComposeFile string
 	YAML        []byte
-	ChartRef    string
+	Charts      []Chart
 	Octoctl     config.Octoctl
 	InitHooks   []InitHook
 }
+
+// chartSpec is one parsed x-octocompose.charts entry.
+type chartSpec struct {
+	Ref        string
+	Extensions []string
+	Values     cue.Value
+	HasValues  bool
+}
+
+// composeKeys are the top-level Compose keys lifted out of each chart fragment.
+var composeKeys = []string{"services", "models", "networks", "volumes", "secrets", "configs", "jobs"}
 
 type secretArtifact struct {
 	name string
@@ -108,31 +129,41 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	chartRef, extensions, deployOctoctl, cleanUser, err := extractXTopLevel(cueCtx, v1Val, userVal)
+	specs, deployOctoctl, cleanUser, err := extractXTopLevel(cueCtx, v1Val, userVal)
 	if err != nil {
 		return Result{}, err
-	}
-
-	if len(extensions) > 0 && opts.ChartDir == "" && chartRef == "" {
-		return Result{}, fmt.Errorf("x-octocompose.extensions requires x-octocompose.chart")
 	}
 
 	effectiveOctoctl := config.MergeOctoctl(globalOctoctl, deployOctoctl)
 
 	chartDef := v1Val.LookupPath(cue.MakePath(cue.Def("Chart")))
 	unified := chartDef
-	if opts.ChartDir != "" {
-		chartVal, err := LoadChartDir(cueCtx, opts.ChartDir, operator, extensions)
+	var chartInfos []Chart
+	if len(specs) > 0 {
+		loaded, loadErr := loadCharts(ctx, cueCtx, cwd, opts.Target, specs, operator, opts.CacheDir, opts.ChartDirs, effectiveOctoctl.Repos.Rewrite)
+		if loadErr != nil {
+			return Result{}, loadErr
+		}
+		fragments := make([]cue.Value, len(loaded))
+		for i, lc := range loaded {
+			inst := chartDef.Unify(lc.val)
+			if lc.spec.HasValues {
+				inst = inst.FillPath(cue.ParsePath("values"), lc.spec.Values)
+			}
+			err = inst.Validate(cue.Concrete(true))
+			if err != nil {
+				return Result{}, fmt.Errorf("validating chart instance %s: %w", lc.spec.Ref, err)
+			}
+			fragments[i] = liftCompose(cueCtx, inst)
+			chartInfos = append(chartInfos, lc.info)
+		}
+		err = checkDuplicateNames(specs, fragments)
 		if err != nil {
 			return Result{}, err
 		}
-		unified = unified.Unify(chartVal)
-	} else if chartRef != "" {
-		chartVal, err := loadChart(ctx, cueCtx, cwd, opts.Target, chartRef, extensions, operator, opts.CacheDir, effectiveOctoctl.Repos.Rewrite)
-		if err != nil {
-			return Result{}, err
+		for _, fragment := range fragments {
+			unified = unified.Unify(fragment)
 		}
-		unified = unified.Unify(chartVal)
 	}
 	unified = unified.Unify(cleanUser)
 
@@ -186,7 +217,7 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		return Result{
 			Project:   project,
 			YAML:      outYAML,
-			ChartRef:  chartRef,
+			Charts:    chartInfos,
 			Octoctl:   effectiveOctoctl,
 			InitHooks: initHooks,
 		}, nil
@@ -201,7 +232,7 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		Project:     project,
 		ComposeFile: composePath,
 		YAML:        outYAML,
-		ChartRef:    chartRef,
+		Charts:      chartInfos,
 		Octoctl:     effectiveOctoctl,
 		InitHooks:   initHooks,
 	}, nil
@@ -258,40 +289,61 @@ func loadUserCompose(cueCtx *cue.Context, cwd string, targetName string, operato
 	return val, nil
 }
 
-func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (string, []string, config.Octoctl, cue.Value, error) {
-	var chartRef string
-	var extensions []string
+// extractXTopLevel pulls the x-octocompose block out of the user compose value:
+// the charts list, the deployment octoctl config, and the user value without it.
+// Legacy chart/values/extensions keys are rejected with a migration message.
+func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) ([]chartSpec, config.Octoctl, cue.Value, error) {
+	var specs []chartSpec
 	var deployOctoctl config.Octoctl
-	var valuesVal cue.Value
 
 	xOcto := userVal.LookupPath(cue.MakePath(cue.Str("x-octocompose")))
 	if xOcto.Exists() {
+		for _, field := range []string{"chart", "values", "extensions"} {
+			if xOcto.LookupPath(cue.MakePath(cue.Str(field))).Exists() {
+				return nil, config.Octoctl{}, cue.Value{}, legacyXOctoFieldErr(field)
+			}
+		}
+
 		xTopDef := v1Val.LookupPath(cue.MakePath(cue.Def("XTopLevel")))
 		err := xTopDef.Unify(xOcto).Validate(cue.Concrete(true))
 		if err != nil {
-			return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("validating x-octocompose: %w", err)
+			return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("validating x-octocompose: %w", err)
 		}
 
-		chartVal := xOcto.LookupPath(cue.MakePath(cue.Str("chart")))
-		if chartVal.Exists() {
-			chartRef, err = chartVal.String()
+		chartsVal := xOcto.LookupPath(cue.MakePath(cue.Str("charts")))
+		if chartsVal.Exists() {
+			iter, err := chartsVal.List()
 			if err != nil {
-				return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.chart: %w", err)
-			}
-		}
-
-		extVal := xOcto.LookupPath(cue.MakePath(cue.Str("extensions")))
-		if extVal.Exists() {
-			iter, err := extVal.List()
-			if err != nil {
-				return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.extensions: %w", err)
+				return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.charts: %w", err)
 			}
 			for iter.Next() {
-				s, err := iter.Value().String()
+				el := iter.Value()
+				ref, err := el.LookupPath(cue.ParsePath("chart")).String()
 				if err != nil {
-					return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.extensions entry: %w", err)
+					return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.charts entry chart: %w", err)
 				}
-				extensions = append(extensions, s)
+				spec := chartSpec{Ref: ref}
+
+				if extVal := el.LookupPath(cue.ParsePath("extensions")); extVal.Exists() {
+					extIter, err := extVal.List()
+					if err != nil {
+						return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.charts entry extensions: %w", err)
+					}
+					for extIter.Next() {
+						s, err := extIter.Value().String()
+						if err != nil {
+							return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.charts entry extension: %w", err)
+						}
+						spec.Extensions = append(spec.Extensions, s)
+					}
+				}
+
+				if v := el.LookupPath(cue.ParsePath("values")); v.Exists() {
+					spec.Values = v
+					spec.HasValues = true
+				}
+
+				specs = append(specs, spec)
 			}
 		}
 
@@ -299,24 +351,19 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 		if octoctlVal.Exists() {
 			encoded, err := cueyaml.Encode(octoctlVal)
 			if err != nil {
-				return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("encoding x-octocompose.octoctl: %w", err)
+				return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("encoding x-octocompose.octoctl: %w", err)
 			}
 			err = yaml.Unmarshal(encoded, &deployOctoctl)
 			if err != nil {
-				return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("parsing x-octocompose.octoctl: %w", err)
+				return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("parsing x-octocompose.octoctl: %w", err)
 			}
-		}
-
-		v := xOcto.LookupPath(cue.MakePath(cue.Str("values")))
-		if v.Exists() {
-			valuesVal = v
 		}
 	}
 
 	clean := cueCtx.CompileString("{}")
 	iter, err := userVal.Fields(cue.Optional(true))
 	if err != nil {
-		return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("inspecting compose fields: %w", err)
+		return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("inspecting compose fields: %w", err)
 	}
 
 	for iter.Next() {
@@ -327,98 +374,224 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 		clean = clean.FillPath(cue.MakePath(sel), iter.Value())
 	}
 
-	if chartRef != "" && valuesVal.Exists() {
-		clean = clean.FillPath(cue.MakePath(cue.Str("values")), valuesVal)
-	}
-
-	return chartRef, extensions, deployOctoctl, clean, nil
+	return specs, deployOctoctl, clean, nil
 }
 
-func loadChart(
+// legacyXOctoFieldErr explains how to move a removed x-octocompose.<field> key
+// into the charts list form.
+func legacyXOctoFieldErr(field string) error {
+	if field == "chart" {
+		return fmt.Errorf("x-octocompose.chart was replaced by x-octocompose.charts; wrap the entry:\n  x-octocompose:\n    charts:\n      - chart: <chart-ref>\n        values: {...}")
+	}
+	return fmt.Errorf("x-octocompose.%s was replaced by per-chart %s under x-octocompose.charts; move it:\n  x-octocompose:\n    charts:\n      - chart: <chart-ref>\n        %s: {...}", field, field, field)
+}
+
+// liftCompose copies the Compose top-level keys out of an evaluated chart
+// instance, dropping meta, values, name, version, include, and x-octocompose.
+func liftCompose(cueCtx *cue.Context, val cue.Value) cue.Value {
+	lifted := cueCtx.CompileString("{}")
+	for _, key := range composeKeys {
+		if v := val.LookupPath(cue.ParsePath(key)); v.Exists() {
+			lifted = lifted.FillPath(cue.ParsePath(key), v)
+		}
+	}
+
+	return lifted
+}
+
+// checkDuplicateNames rejects a Compose key defined by two chart instances,
+// even when both definitions are identical: CUE's conflict messages name
+// field paths but not charts, so the error names both refs.
+func checkDuplicateNames(specs []chartSpec, fragments []cue.Value) error {
+	for _, key := range composeKeys {
+		seen := make(map[string]int)
+		for i, fragment := range fragments {
+			v := fragment.LookupPath(cue.ParsePath(key))
+			if !v.Exists() {
+				continue
+			}
+			iter, err := v.Fields(cue.Optional(true))
+			if err != nil {
+				return fmt.Errorf("inspecting chart %s %s: %w", specs[i].Ref, key, err)
+			}
+			for iter.Next() {
+				name := iter.Selector().Unquoted()
+				if j, ok := seen[name]; ok {
+					return fmt.Errorf("charts[%d] (%s) and charts[%d] (%s) both define %s %q",
+						j, specs[j].Ref, i, specs[i].Ref, strings.TrimSuffix(key, "s"), name)
+				}
+				seen[name] = i
+			}
+		}
+	}
+
+	return nil
+}
+
+// loadedChart pairs a parsed chart spec with its evaluated CUE value and resolved identity.
+type loadedChart struct {
+	spec chartSpec
+	info Chart
+	val  cue.Value
+}
+
+// loadCharts evaluates every chart instance in declaration order. Local refs
+// and ChartDirs overrides load directly; remote refs are grouped by repo so
+// git.Sync, trust.VerifyCommit, and git.Checkout each run once per repo.
+func loadCharts(
 	ctx context.Context,
 	cueCtx *cue.Context,
 	cwd string,
 	target string,
-	chartRef string,
-	extensions []string,
+	specs []chartSpec,
 	operator string,
 	cacheDir string,
+	chartDirs map[string]string,
 	repoRewrites map[string]string,
-) (cue.Value, error) {
-	isLocal := chartRef == "." || chartRef == ".." ||
+) ([]loadedChart, error) {
+	out := make([]loadedChart, len(specs))
+
+	type remoteSpec struct {
+		idx      int
+		ref      git.Ref
+		ver      git.Version
+		chartRel string
+	}
+	byRepo := make(map[string][]remoteSpec)
+	var repoOrder []string
+
+	for i, spec := range specs {
+		if dir, ok := chartDirs[spec.Ref]; ok {
+			val, err := LoadChartDir(cueCtx, dir, operator, spec.Extensions)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = loadedChart{spec: spec, info: Chart{Ref: spec.Ref, Local: true, Dir: dir}, val: val}
+			continue
+		}
+
+		if isLocalRef(spec.Ref) {
+			chartDir := spec.Ref
+			if !filepath.IsAbs(chartDir) {
+				chartDir = filepath.Join(cwd, spec.Ref)
+			}
+			chartDir = filepath.Clean(chartDir)
+			val, err := LoadChartDir(cueCtx, chartDir, operator, spec.Extensions)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = loadedChart{spec: spec, info: Chart{Ref: spec.Ref, Local: true, Dir: chartDir}, val: val}
+			continue
+		}
+
+		ref, err := git.ParseRef(spec.Ref)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrRemoteChart, err)
+		}
+		if _, ok := byRepo[ref.Repo]; !ok {
+			repoOrder = append(repoOrder, ref.Repo)
+		}
+		byRepo[ref.Repo] = append(byRepo[ref.Repo], remoteSpec{idx: i, ref: ref})
+	}
+
+	if len(repoOrder) > 0 {
+		var err error
+		if cacheDir == "" {
+			cacheDir, err = git.DefaultCacheDir()
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		for _, repo := range repoOrder {
+			group := byRepo[repo]
+
+			pin, err := git.ReadSourcePin(cwd, repo)
+			if err != nil {
+				if errors.Is(err, git.ErrNotFound) {
+					return nil, fmt.Errorf("%w: %s (not pinned under octocompose/sources/)", ErrRemoteChart, group[0].ref.Repo)
+				}
+				return nil, err
+			}
+
+			var paths []string
+			for j, rs := range group {
+				ver := rs.ref.Version
+				if ver.Semver == "" || ver.Revision < 1 {
+					ver, err = git.ReadTargetVersion(cwd, target, repo, rs.ref.Subpath)
+					if err != nil {
+						if errors.Is(err, git.ErrNotFound) {
+							return nil, fmt.Errorf("%w: %s (no pinned version for target %s)", ErrRemoteChart, specs[rs.idx].Ref, target)
+						}
+						return nil, err
+					}
+				}
+				chartRel := ver.String()
+				if rs.ref.Subpath != "" {
+					chartRel = rs.ref.Subpath + "/" + ver.String()
+				}
+				rs.ver = ver
+				rs.chartRel = chartRel
+				group[j] = rs
+				paths = append(paths, chartRel)
+			}
+
+			repoDir := git.RepoCacheDir(cacheDir, repo)
+			if !git.HasCommit(ctx, repoDir, pin.Revision) {
+				cloneURL := pin.URL
+				if rewritten := config.RewriteRepo(repo, repoRewrites); rewritten != repo {
+					cloneURL = git.ResolveCloneURL(repo, repoRewrites)
+				}
+				repoDir, _, _, err = git.Sync(ctx, cacheDir, repo, cloneURL, pin.Branch)
+				if err != nil {
+					return nil, err
+				}
+			}
+
+			signers, err := trust.LoadSigners(trust.SignersDir(cwd, repo))
+			if err != nil {
+				return nil, err
+			}
+			_, err = trust.VerifyCommit(ctx, repoDir, pin.Revision, signers)
+			if err != nil {
+				return nil, fmt.Errorf("verifying pinned chart repo %s: %w", repo, err)
+			}
+
+			err = git.Checkout(ctx, repoDir, pin.Revision, paths...)
+			if err != nil {
+				return nil, err
+			}
+
+			for _, rs := range group {
+				dir := filepath.Join(repoDir, filepath.FromSlash(rs.chartRel))
+				val, err := LoadChartDir(cueCtx, dir, operator, specs[rs.idx].Extensions)
+				if err != nil {
+					return nil, err
+				}
+				out[rs.idx] = loadedChart{
+					spec: specs[rs.idx],
+					info: Chart{Ref: specs[rs.idx].Ref, Repo: repo, Subpath: rs.ref.Subpath, Dir: dir},
+					val:  val,
+				}
+			}
+		}
+	}
+
+	for _, lc := range out {
+		nested := lc.val.LookupPath(cue.MakePath(cue.Str("x-octocompose"), cue.Str("charts")))
+		if nested.Exists() {
+			return nil, fmt.Errorf("chart %s must not define x-octocompose.charts: a chart is not a stack", lc.spec.Ref)
+		}
+	}
+
+	return out, nil
+}
+
+// isLocalRef reports whether a chart reference is a local path rather than a Git ref.
+func isLocalRef(chartRef string) bool {
+	return chartRef == "." || chartRef == ".." ||
 		strings.HasPrefix(chartRef, "./") || strings.HasPrefix(chartRef, "../") ||
 		filepath.IsAbs(chartRef)
-	if isLocal {
-		chartDir := chartRef
-		if !filepath.IsAbs(chartDir) {
-			chartDir = filepath.Join(cwd, chartRef)
-		}
-		return LoadChartDir(cueCtx, filepath.Clean(chartDir), operator, extensions)
-	}
-
-	ref, err := git.ParseRef(chartRef)
-	if err != nil {
-		return cue.Value{}, fmt.Errorf("%w: %w", ErrRemoteChart, err)
-	}
-
-	pin, err := git.ReadSourcePin(cwd, ref.Repo)
-	if err != nil {
-		if errors.Is(err, git.ErrNotFound) {
-			return cue.Value{}, fmt.Errorf("%w: %s (not pinned under octocompose/sources/)", ErrRemoteChart, chartRef)
-		}
-		return cue.Value{}, err
-	}
-
-	ver := ref.Version
-	if ver.Semver == "" || ver.Revision < 1 {
-		ver, err = git.ReadTargetVersion(cwd, target, ref.Repo, ref.Subpath)
-		if err != nil {
-			if errors.Is(err, git.ErrNotFound) {
-				return cue.Value{}, fmt.Errorf("%w: %s (no pinned version for target %s)", ErrRemoteChart, chartRef, target)
-			}
-			return cue.Value{}, err
-		}
-	}
-
-	if cacheDir == "" {
-		cacheDir, err = git.DefaultCacheDir()
-		if err != nil {
-			return cue.Value{}, err
-		}
-	}
-
-	repoDir := git.RepoCacheDir(cacheDir, ref.Repo)
-	if !git.HasCommit(ctx, repoDir, pin.Revision) {
-		cloneURL := pin.URL
-		if rewritten := config.RewriteRepo(ref.Repo, repoRewrites); rewritten != ref.Repo {
-			cloneURL = git.ResolveCloneURL(ref.Repo, repoRewrites)
-		}
-		repoDir, _, _, err = git.Sync(ctx, cacheDir, ref.Repo, cloneURL, pin.Branch)
-		if err != nil {
-			return cue.Value{}, err
-		}
-	}
-
-	signers, err := trust.LoadSigners(trust.SignersDir(cwd, ref.Repo))
-	if err != nil {
-		return cue.Value{}, err
-	}
-	_, err = trust.VerifyCommit(ctx, repoDir, pin.Revision, signers)
-	if err != nil {
-		return cue.Value{}, fmt.Errorf("verifying pinned chart repo %s: %w", ref.Repo, err)
-	}
-
-	chartRel := ver.String()
-	if ref.Subpath != "" {
-		chartRel = ref.Subpath + "/" + ver.String()
-	}
-
-	err = git.Checkout(ctx, repoDir, pin.Revision, chartRel)
-	if err != nil {
-		return cue.Value{}, err
-	}
-
-	return LoadChartDir(cueCtx, filepath.Join(repoDir, filepath.FromSlash(chartRel)), operator, extensions)
 }
 
 // DiscoverExtensions returns sorted slash-separated extension names found under <chartDir>/extensions/.

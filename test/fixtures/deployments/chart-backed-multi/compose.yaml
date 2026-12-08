@@ -1,0 +1,9 @@
+name: multi-app
+x-octocompose:
+  charts:
+    - chart: example.com/team/charts/apps/demo@v1.0.0/r1
+      values:
+        public_uri: https://demo.example.com
+    - chart: example.com/team/charts/apps/second@v1.0.0/r1
+      values:
+        prefix: second_

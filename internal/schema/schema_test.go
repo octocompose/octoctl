@@ -218,9 +218,11 @@ values: {
 	standalone := `
 name: "standalone"
 "x-octocompose": {
-	chart: "github.com/octocompose/charts/apps/penpot"
-	extensions: ["collabora", "web/drawio"]
-	values: public_uri: "https://penpot.example.com"
+	charts: [{
+		chart: "github.com/octocompose/charts/apps/penpot"
+		extensions: ["collabora", "web/drawio"]
+		values: public_uri: "https://penpot.example.com"
+	}]
 	octoctl: {
 		operator: "incus"
 		registries: rewrite: "docker.io": "harbor.example.com/dockerhub"
@@ -260,12 +262,20 @@ services: app: image: "nginx:1.27"
 			src:  `meta: { name: "penpot", extensions: collabora: default: "yes" }`,
 		},
 		{
-			name: "rejects non-string chart in top-level x-octocompose",
-			src:  `"x-octocompose": chart: 123`,
+			name: "rejects non-string chart in a charts entry",
+			src:  `"x-octocompose": charts: [{chart: 123}]`,
 		},
 		{
-			name: "rejects non-string extension in top-level x-octocompose",
-			src:  `"x-octocompose": extensions: ["collabora", 42]`,
+			name: "rejects empty charts list",
+			src:  `"x-octocompose": charts: []`,
+		},
+		{
+			name: "rejects charts entry without chart",
+			src:  `"x-octocompose": charts: [{values: {port: 8080}}]`,
+		},
+		{
+			name: "rejects non-string extension in a charts entry",
+			src:  `"x-octocompose": charts: [{chart: "x", extensions: ["collabora", 42]}]`,
 		},
 		{
 			name: "rejects unsupported operator in top-level x-octocompose.octoctl",

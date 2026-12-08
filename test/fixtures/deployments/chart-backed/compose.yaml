@@ -1,5 +1,6 @@
 name: demo-app
 x-octocompose:
-  chart: example.com/team/charts/apps/demo@v1.0.0/r1
-  values:
-    public_uri: https://demo.example.com
+  charts:
+    - chart: example.com/team/charts/apps/demo@v1.0.0/r1
+      values:
+        public_uri: https://demo.example.com

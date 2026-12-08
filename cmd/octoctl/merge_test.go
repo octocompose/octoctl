@@ -279,7 +279,7 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	badEx := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r2", "examples", "default.yaml")
-	require.NoError(t, os.WriteFile(badEx, []byte("name: bad\nx-octocompose:\n  chart: github.com/octocompose/charts/apps/myapp\n  values:\n    port: 999999\n"), 0o600))
+	require.NoError(t, os.WriteFile(badEx, []byte("name: bad\nx-octocompose:\n  charts:\n    - chart: github.com/octocompose/charts/apps/myapp\n      values:\n        port: 999999\n"), 0o600))
 	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "bad example")
 	pushPRBranch(t, f.contribRepo, 13, "pr-bad-example")

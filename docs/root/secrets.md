@@ -204,3 +204,7 @@ secrets: {
 Supported `generate` formats: `urlsafe:<len>`, `password:<len>`, and
 `hex:<len>`. During `octoctl octo init`, generated and prompted secrets are
 encrypted directly into `secrets/<name>.age`.
+
+In multi-chart deployments, secret names come from each chart's own `secrets:`
+block and must be prefixed (via `values.prefix`) like every other top-level
+name, because a secret defined by two chart instances is a render error.

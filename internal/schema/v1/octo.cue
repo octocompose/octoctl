@@ -15,12 +15,17 @@ package v1
 	extensions?: [string]: #ExtensionMeta
 }
 
-// #XTopLevel defines the top-level x-octocompose block in compose.yaml / docker-compose.yaml / compose.cue.
-#XTopLevel: {
-	chart?:      string
+// #ChartInstance names one chart and its parameter values.
+#ChartInstance: {
+	chart:       string
 	extensions?: [...string]
 	values?:     {...}
-	octoctl?:    #Octoctl
+}
+
+// #XTopLevel defines the top-level x-octocompose block in compose.yaml / docker-compose.yaml / compose.cue.
+#XTopLevel: {
+	charts?: [#ChartInstance, ...#ChartInstance]
+	octoctl?: #Octoctl
 }
 
 // #Octoctl holds octoctl runtime configuration (global ~/.config/octocompose/config.yaml and per-deployment x-octocompose.octoctl).

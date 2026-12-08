@@ -91,7 +91,12 @@ octocompose/
       versions/
         github.com/octocompose/charts/
           apps/penpot               # v2.19.5/r1
+          apps/immich               # v3.4.2/r1 (one version file per chart)
 ```
+
+A deployment with several `x-octocompose.charts` entries has one version pin
+per chart (`<repo>/<subpath>`), while all charts of one repo share a single
+source pin and signer set.
 
 Chart repos are cached locally as **blobless sparse clones**
 (`--filter=blob:none --no-checkout --sparse`) under your OS user cache directory

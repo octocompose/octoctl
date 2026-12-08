@@ -71,13 +71,14 @@ func TestOctoUpgradeSteppedWithHooksTrustRotationAndPreflightAbort(t *testing.T)
 	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(`
 name: demo-stack
 x-octocompose:
-  chart: github.com/octocompose/charts/apps/demo
+  charts:
+    - chart: github.com/octocompose/charts/apps/demo
+      values:
+        host: demo.example.com
   octoctl:
     repos:
       rewrite:
         github.com/octocompose/charts: `+mirrorDir+`
-  values:
-    host: demo.example.com
 `), 0o600))
 	require.NoError(t, git.WriteSourcePin(deployDir, "github.com/octocompose/charts", git.SourcePin{
 		URL:      "https://github.com/octocompose/charts.git",
@@ -255,13 +256,14 @@ func TestOctoUpgradeFirstStepFailureRollsBackSourceAndSigners(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(`
 name: demo-stack
 x-octocompose:
-  chart: github.com/octocompose/charts/apps/demo
+  charts:
+    - chart: github.com/octocompose/charts/apps/demo
+      values:
+        host: demo.example.com
   octoctl:
     repos:
       rewrite:
         github.com/octocompose/charts: `+mirrorDir+`
-  values:
-    host: demo.example.com
 `), 0o600))
 	require.NoError(t, git.WriteSourcePin(deployDir, "github.com/octocompose/charts", git.SourcePin{
 		URL:      "https://github.com/octocompose/charts.git",
@@ -312,4 +314,266 @@ exit 1
 	require.NoError(t, err)
 	require.Len(t, gotSigners, 1)
 	require.Equal(t, "alice/key1.pub", gotSigners[0].Name)
+}
+
+func setupMultiChartDeployment(t *testing.T, repoDir string) (deployDir string, cacheDir string, callLog string) {
+	t.Helper()
+	t.Setenv("OCTOCOMPOSE_TARGET", "")
+	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+	t.Setenv("INCUS_REMOTE", "")
+
+	headRev := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
+
+	deployDir = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(`
+name: multi-stack
+x-octocompose:
+  charts:
+    - chart: example.com/team/charts/apps/demo
+      values:
+        public_uri: https://demo.example.com
+    - chart: example.com/team/charts/apps/second
+      values:
+        prefix: second_
+  octoctl:
+    repos:
+      rewrite:
+        example.com/team/charts: `+repoDir+`
+`), 0o600))
+	require.NoError(t, git.WriteSourcePin(deployDir, "example.com/team/charts", git.SourcePin{
+		URL:      "https://example.com/team/charts.git",
+		Branch:   "main",
+		Revision: headRev,
+	}))
+	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo",
+		git.Version{Semver: "v1.0.0", Revision: 1}))
+	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/second",
+		git.Version{Semver: "v1.0.0", Revision: 1}))
+
+	signers, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
+	require.NoError(t, err)
+	require.NoError(t, trust.ReplaceSigners(trust.SignersDir(deployDir, "example.com/team/charts"), signers))
+
+	cacheDir = t.TempDir()
+	callLog = filepath.Join(deployDir, "engine.log")
+
+	binDir := t.TempDir()
+	writeFakeBin(t, binDir, "incus-compose", `
+if [ "$1" = "ls" ] && [ "$2" = "-q" ]; then exit 0; fi
+if [ "$1" = "ls" ] && [ "$2" = "--all" ]; then echo '[]'; exit 0; fi
+img=""
+if [ "$1" = "-f" ] && [ -f "$2" ]; then
+  img=$(grep -o 'nginx:[^ "]*' "$2" | tr '\n' ',')
+fi
+if [ -n "$FAIL_ON" ] && grep -q "$FAIL_ON" "$2" 2>/dev/null; then exit 1; fi
+printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
+`)
+	origPath, _ := os.LookupEnv("PATH")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+origPath)
+	t.Setenv("FAIL_ON", "")
+
+	return deployDir, cacheDir, callLog
+}
+
+func runMultiUpgrade(t *testing.T, deployDir string, cacheDir string, args ...string) (string, error) {
+	t.Helper()
+	var out, errBuf bytes.Buffer
+	eng := octo.NewEngine(deployDir, append([]string{"octo", "upgrade", "--cache-dir", cacheDir}, args...))
+	eng.GlobalConfigPath = ""
+	eng.Out = &out
+	eng.Err = &errBuf
+	err := run(context.Background(), eng)
+	return out.String(), err
+}
+
+func TestOctoUpgradeMultipleChartsOneRepo(t *testing.T) {
+	repoDir, _, _ := testutil.SignedChartsRepo(t, "charts-repo")
+	deployDir, cacheDir, callLog := setupMultiChartDeployment(t, repoDir)
+	headRev := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
+
+	// Dry-run plans both charts; the two apps share one repo sync and one source pin.
+	out, err := runMultiUpgrade(t, deployDir, cacheDir, "--dry-run")
+	require.NoError(t, err)
+	require.Contains(t, out, "upgrade plan (default@incus):")
+	require.Contains(t, out, "example.com/team/charts/apps/demo: v1.0.0/r1 -> v1.1.0/r10 -> v2.0.0/r3")
+	require.Contains(t, out, "example.com/team/charts/apps/second: v1.0.0/r1 -> v1.1.0/r1")
+
+	// Real upgrade steps both charts in declaration order.
+	out, err = runMultiUpgrade(t, deployDir, cacheDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "upgraded default@incus (example.com/team/charts/apps/demo) to v2.0.0/r3")
+	require.Contains(t, out, "upgraded default@incus (example.com/team/charts/apps/second) to v1.1.0/r1")
+
+	demoVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+	require.NoError(t, err)
+	require.Equal(t, "v2.0.0/r3", demoVer.String())
+	secondVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/second")
+	require.NoError(t, err)
+	require.Equal(t, "v1.1.0/r1", secondVer.String())
+
+	pin, err := git.ReadSourcePin(deployDir, "example.com/team/charts")
+	require.NoError(t, err)
+	require.Equal(t, headRev, pin.Revision)
+
+	// The engine rendered each chart's exact images across all steps:
+	// demo steps v1.1.0/r10 (1.27.10) and v2.0.0/r3 (2.0.0-r3), then second v1.1.0/r1 (1.27.2).
+	logBytes, err := os.ReadFile(callLog)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
+	require.Len(t, lines, 3)
+	require.Contains(t, string(logBytes), "nginx:1.27.10")
+	require.Contains(t, string(logBytes), "nginx:2.0.0-r3")
+	require.Contains(t, string(logBytes), "nginx:1.27.2")
+
+	// --to is rejected when more than one chart is configured.
+	_, err = runMultiUpgrade(t, deployDir, cacheDir, "--to", "v2.0.0/r3")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--to applies to a single chart")
+}
+
+func TestOctoUpgradeMultiChartFailureRollsBackEverything(t *testing.T) {
+	repoDir, _, _ := testutil.SignedChartsRepo(t, "charts-repo")
+	deployDir, cacheDir, _ := setupMultiChartDeployment(t, repoDir)
+	headRev := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
+
+	// The engine fails only on the second chart's upgraded image.
+	t.Setenv("FAIL_ON", "nginx:1.27.2")
+
+	out, err := runMultiUpgrade(t, deployDir, cacheDir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "apps/second")
+	require.Contains(t, err.Error(), "restored to their pre-upgrade state")
+	require.Contains(t, out, "restored to their pre-upgrade state")
+
+	// All-or-nothing: every chart pin, the source pin, and the signers are
+	// back to their pre-upgrade state.
+	demoVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+	require.NoError(t, err)
+	require.Equal(t, "v1.0.0/r1", demoVer.String())
+	secondVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/second")
+	require.NoError(t, err)
+	require.Equal(t, "v1.0.0/r1", secondVer.String())
+	pin, err := git.ReadSourcePin(deployDir, "example.com/team/charts")
+	require.NoError(t, err)
+	require.Equal(t, headRev, pin.Revision)
+	signers, err := trust.LoadSigners(trust.SignersDir(deployDir, "example.com/team/charts"))
+	require.NoError(t, err)
+	require.Len(t, signers, 1)
+}
+
+func TestOctoUpgradeChartSelector(t *testing.T) {
+	repoDir, _, _ := testutil.SignedChartsRepo(t, "charts-repo")
+	deployDir, cacheDir, _ := setupMultiChartDeployment(t, repoDir)
+
+	// --chart + --to upgrades only the selected chart.
+	out, err := runMultiUpgrade(t, deployDir, cacheDir, "--chart", "example.com/team/charts/apps/second", "--to", "v1.1.0/r1")
+	require.NoError(t, err)
+	require.Contains(t, out, "upgraded default@incus to v1.1.0/r1")
+	require.NotContains(t, out, "apps/demo) to")
+
+	secondVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/second")
+	require.NoError(t, err)
+	require.Equal(t, "v1.1.0/r1", secondVer.String())
+	demoVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+	require.NoError(t, err)
+	require.Equal(t, "v1.0.0/r1", demoVer.String())
+
+	// --chart with an unknown ref errors and lists the configured charts.
+	_, err = runMultiUpgrade(t, deployDir, cacheDir, "--chart", "example.com/team/charts/apps/nope")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--chart")
+	require.Contains(t, err.Error(), "apps/demo")
+}
+
+func TestOctoUpgradeMultiChartPreflightAbortTouchesNothing(t *testing.T) {
+	repoDir, privPath, _ := testutil.SignedChartsRepo(t, "charts-repo")
+	deployDir, cacheDir, callLog := setupMultiChartDeployment(t, repoDir)
+
+	// Add a signed but broken v3.0.0/r1 of apps/second (required value missing).
+	broken := filepath.Join(repoDir, "apps", "second", "v3.0.0", "r1")
+	require.NoError(t, os.MkdirAll(broken, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(broken, "chart.cue"), []byte("package second\nmeta: {\n\tname: \"second\"\n\tappVersion: \"3.0.0\"\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(broken, "config.cue"), []byte("package second\nvalues: {\n\tprefix: *\"second_\" | string\n\trequired_v3: string\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(broken, "services.cue"), []byte("package second\nservices: \"\\(values.prefix)web\": image: \"docker.io/library/nginx:1.27.3\"\n"), 0o600))
+	testutil.RunGit(t, repoDir, "add", "-A")
+	testutil.RunGit(t, repoDir, "-c", "user.signingkey="+privPath, "-c", "user.name=Maintainer", "-c", "user.email=maint@example.com", "commit", "-S", "-m", "second v3.0.0/r1 broken")
+
+	_, err := runMultiUpgrade(t, deployDir, cacheDir, "--dry-run")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "preflight render failed")
+
+	// Nothing moved: pins unchanged, no engine calls.
+	secondVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/second")
+	require.NoError(t, err)
+	require.Equal(t, "v1.0.0/r1", secondVer.String())
+	demoVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+	require.NoError(t, err)
+	require.Equal(t, "v1.0.0/r1", demoVer.String())
+	require.NoFileExists(t, callLog)
+}
+
+func TestOctoUpgradeMultipleChartsTwoRepos(t *testing.T) {
+	repoA, _, _ := testutil.SignedChartsRepo(t, "charts-repo")
+	repoB, _, _ := testutil.SignedChartsRepo(t, "charts-repo")
+	headA := testutil.RunGit(t, repoA, "rev-parse", "HEAD")
+	headB := testutil.RunGit(t, repoB, "rev-parse", "HEAD")
+
+	t.Setenv("OCTOCOMPOSE_TARGET", "")
+	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+	t.Setenv("INCUS_REMOTE", "")
+
+	deployDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(`
+name: two-repo-stack
+x-octocompose:
+  charts:
+    - chart: example.com/team/charts/apps/demo
+      values:
+        public_uri: https://demo.example.com
+    - chart: other.example.com/team/charts/apps/second
+      values:
+        prefix: second_
+  octoctl:
+    repos:
+      rewrite:
+        example.com/team/charts: `+repoA+`
+        other.example.com/team/charts: `+repoB+`
+`), 0o600))
+	require.NoError(t, git.WriteSourcePin(deployDir, "example.com/team/charts", git.SourcePin{
+		URL: "https://example.com/team/charts.git", Branch: "main", Revision: headA,
+	}))
+	require.NoError(t, git.WriteSourcePin(deployDir, "other.example.com/team/charts", git.SourcePin{
+		URL: "https://other.example.com/team/charts.git", Branch: "main", Revision: headB,
+	}))
+	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo",
+		git.Version{Semver: "v1.0.0", Revision: 1}))
+	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "other.example.com/team/charts", "apps/second",
+		git.Version{Semver: "v1.0.0", Revision: 1}))
+	for repo, dir := range map[string]string{"example.com/team/charts": repoA, "other.example.com/team/charts": repoB} {
+		signers, err := trust.LoadSigners(filepath.Join(dir, "signers"))
+		require.NoError(t, err)
+		require.NoError(t, trust.ReplaceSigners(trust.SignersDir(deployDir, repo), signers))
+	}
+
+	cacheDir := t.TempDir()
+	binDir := t.TempDir()
+	writeFakeBin(t, binDir, "incus-compose", `
+if [ "$1" = "ls" ] && [ "$2" = "-q" ]; then exit 0; fi
+if [ "$1" = "ls" ] && [ "$2" = "--all" ]; then echo '[]'; exit 0; fi
+exit 0
+`)
+	origPath, _ := os.LookupEnv("PATH")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+origPath)
+
+	out, err := runMultiUpgrade(t, deployDir, cacheDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "upgraded default@incus (example.com/team/charts/apps/demo) to v2.0.0/r3")
+	require.Contains(t, out, "upgraded default@incus (other.example.com/team/charts/apps/second) to v1.1.0/r1")
+
+	pinA, err := git.ReadSourcePin(deployDir, "example.com/team/charts")
+	require.NoError(t, err)
+	require.Equal(t, headA, pinA.Revision)
+	pinB, err := git.ReadSourcePin(deployDir, "other.example.com/team/charts")
+	require.NoError(t, err)
+	require.Equal(t, headB, pinB.Revision)
 }

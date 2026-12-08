@@ -43,6 +43,10 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				Usage: "Target chart version (<semver> or <semver>/r<N>); defaults to latest stable",
 			},
 			&cli.StringFlag{
+				Name:  "chart",
+				Usage: "Upgrade only the chart instance with this ref (all charts when omitted)",
+			},
+			&cli.StringFlag{
 				Name:  "cache-dir",
 				Usage: "Override local Git chart cache directory",
 			},
@@ -78,9 +82,26 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				}
 			}
 
-			return runUpgrade(ctx, eng, target, op.Name(), cacheDir, goal, cmd.Bool("dry-run"))
+			return runUpgrade(ctx, eng, target, op.Name(), cacheDir, goal, strings.TrimSpace(cmd.String("chart")), cmd.Bool("dry-run"))
 		},
 	}
+}
+
+// plannedStep is one preflight-rendered upgrade step of one chart.
+type plannedStep struct {
+	version   git.Version
+	initHooks []render.InitHook
+}
+
+// chartPlan is one chart instance's upgrade: pins, planned steps, and
+// last completed version for rollback.
+type chartPlan struct {
+	chart         render.Chart
+	ref           git.Ref
+	curVer        git.Version
+	steps         []git.Version
+	preflight     []plannedStep
+	lastCompleted git.Version
 }
 
 func runUpgrade(
@@ -90,6 +111,7 @@ func runUpgrade(
 	opName string,
 	cacheDir string,
 	goal git.Version,
+	chartSel string,
 	dryRun bool,
 ) error {
 	curRes, err := render.Build(ctx, render.Options{
@@ -102,171 +124,339 @@ func runUpgrade(
 	if err != nil {
 		return fmt.Errorf("evaluating current deployment: %w", err)
 	}
-	if curRes.ChartRef == "" {
-		return fmt.Errorf("deployment has no x-octocompose.chart configured")
+	if len(curRes.Charts) == 0 {
+		return fmt.Errorf("deployment has no x-octocompose.charts configured")
 	}
 
-	ref, err := git.ParseRef(curRes.ChartRef)
-	if err != nil {
-		return fmt.Errorf("upgrade requires a Git chart reference: %w", err)
-	}
-
-	oldPin, err := git.ReadSourcePin(eng.Cwd, ref.Repo)
-	if err != nil {
-		return err
-	}
-	curVer, err := git.ReadTargetVersion(eng.Cwd, target, ref.Repo, ref.Subpath)
-	if err != nil {
-		return err
-	}
-
-	trustedSigners, err := trust.LoadSigners(trust.SignersDir(eng.Cwd, ref.Repo))
-	if err != nil {
-		return err
-	}
-
-	cloneURL := oldPin.URL
-	if rewritten := config.RewriteRepo(ref.Repo, curRes.Octoctl.Repos.Rewrite); rewritten != ref.Repo {
-		cloneURL = git.ResolveCloneURL(ref.Repo, curRes.Octoctl.Repos.Rewrite)
-	}
-
-	repoDir, branch, newRev, err := git.Sync(ctx, cacheDir, ref.Repo, cloneURL, oldPin.Branch)
-	if err != nil {
-		return err
-	}
-
-	_, _, err = trust.VerifyChain(ctx, repoDir, oldPin.Revision, newRev, trustedSigners)
-	if err != nil {
-		return fmt.Errorf("verifying upgrade trust chain for %s: %w", ref.Repo, err)
-	}
-
-	available, err := git.DiscoverVersionsAt(ctx, repoDir, newRev, ref.Subpath)
-	if err != nil {
-		return err
-	}
-
-	steps, err := git.PlanUpgrade(curVer, available, goal)
-	if err != nil {
-		return err
-	}
-	if len(steps) == 0 {
-		_, err = fmt.Fprintf(eng.Out, "already up to date (%s: %s)\n", target, curVer.String())
-		return err
-	}
-
-	// Preflight-render EVERY step before touching any container or pin.
-	type plannedStep struct {
-		version   git.Version
-		initHooks []render.InitHook
-	}
-	planned := make([]plannedStep, 0, len(steps))
-	for _, step := range steps {
-		chartRel := step.String()
-		if ref.Subpath != "" {
-			chartRel = ref.Subpath + "/" + step.String()
-		}
-
-		err = git.Checkout(ctx, repoDir, newRev, chartRel)
+	// Dedupe instances by (repo, subpath): two instances of one chart share
+	// one pin and one upgrade.
+	var plans []*chartPlan
+	seen := make(map[string]bool)
+	for _, ch := range curRes.Charts {
+		ref, err := git.ParseRef(ch.Ref)
 		if err != nil {
-			return fmt.Errorf("preflight checkout %s: %w", step.String(), err)
+			return fmt.Errorf("upgrade requires a Git chart reference: %w", err)
 		}
-
-		stepRes, preflightErr := render.Build(ctx, render.Options{
-			Cwd:              eng.Cwd,
-			Target:           target,
-			GlobalConfigPath: eng.GlobalConfigPath,
-			CacheDir:         cacheDir,
-			ChartDir:         filepath.Join(repoDir, filepath.FromSlash(chartRel)),
-			DryRun:           true,
-		})
-		if preflightErr != nil {
-			return fmt.Errorf("preflight render failed at step %s: %w", step.String(), preflightErr)
+		key := ref.Repo + "\x00" + ref.Subpath
+		if seen[key] {
+			continue
 		}
-
-		planned = append(planned, plannedStep{
-			version:   step,
-			initHooks: stepRes.InitHooks,
-		})
+		seen[key] = true
+		plans = append(plans, &chartPlan{chart: ch, ref: ref})
 	}
 
-	stepNames := make([]string, 0, len(steps)+1)
-	stepNames = append(stepNames, curVer.String())
-	for _, s := range steps {
-		stepNames = append(stepNames, s.String())
+	// --chart selects one chart instance by ref (or repo[/subpath]); without
+	// it, every chart upgrades.
+	if chartSel != "" {
+		var selected []*chartPlan
+		for _, p := range plans {
+			if chartSel == p.chart.Ref || chartSel == p.ref.Repo+"/"+p.ref.Subpath || (p.ref.Subpath == "" && chartSel == p.ref.Repo) {
+				selected = append(selected, p)
+			}
+		}
+		if len(selected) == 0 {
+			refs := make([]string, 0, len(plans))
+			for _, p := range plans {
+				refs = append(refs, p.chart.Ref)
+			}
+			return fmt.Errorf("--chart %q matches no chart in this deployment (configured: %s)", chartSel, strings.Join(refs, ", "))
+		}
+		plans = selected
+	}
+
+	if goal.Semver != "" && len(plans) > 1 {
+		refs := make([]string, 0, len(plans))
+		for _, p := range plans {
+			refs = append(refs, p.chart.Ref)
+		}
+		return fmt.Errorf("--to applies to a single chart; use --chart to select one of: %s", strings.Join(refs, ", "))
+	}
+
+	// Per repo: one source pin, one sync, one trust-chain verification.
+	type repoPlan struct {
+		repo           string
+		pin            git.SourcePin
+		repoDir        string
+		branch         string
+		newRev         string
+		signersDir     string
+		trustedSigners []trust.Signer
+		signersSynced  bool
+		charts         []*chartPlan
+	}
+	repos := make(map[string]*repoPlan)
+	var repoOrder []string
+	for _, p := range plans {
+		rp, ok := repos[p.ref.Repo]
+		if !ok {
+			oldPin, err := git.ReadSourcePin(eng.Cwd, p.ref.Repo)
+			if err != nil {
+				return err
+			}
+			cloneURL := oldPin.URL
+			if rewritten := config.RewriteRepo(p.ref.Repo, curRes.Octoctl.Repos.Rewrite); rewritten != p.ref.Repo {
+				cloneURL = git.ResolveCloneURL(p.ref.Repo, curRes.Octoctl.Repos.Rewrite)
+			}
+			repoDir, branch, newRev, err := git.Sync(ctx, cacheDir, p.ref.Repo, cloneURL, oldPin.Branch)
+			if err != nil {
+				return err
+			}
+			trustedSigners, err := trust.LoadSigners(trust.SignersDir(eng.Cwd, p.ref.Repo))
+			if err != nil {
+				return err
+			}
+			_, _, err = trust.VerifyChain(ctx, repoDir, oldPin.Revision, newRev, trustedSigners)
+			if err != nil {
+				return fmt.Errorf("verifying upgrade trust chain for %s: %w", p.ref.Repo, err)
+			}
+			rp = &repoPlan{
+				repo:           p.ref.Repo,
+				pin:            oldPin,
+				repoDir:        repoDir,
+				branch:         branch,
+				newRev:         newRev,
+				signersDir:     trust.SignersDir(eng.Cwd, p.ref.Repo),
+				trustedSigners: trustedSigners,
+			}
+			repos[p.ref.Repo] = rp
+			repoOrder = append(repoOrder, p.ref.Repo)
+		}
+		rp.charts = append(rp.charts, p)
+
+		curVer, err := git.ReadTargetVersion(eng.Cwd, target, p.ref.Repo, p.ref.Subpath)
+		if err != nil {
+			return err
+		}
+		available, err := git.DiscoverVersionsAt(ctx, rp.repoDir, rp.newRev, p.ref.Subpath)
+		if err != nil {
+			return err
+		}
+		steps, err := git.PlanUpgrade(curVer, available, goal)
+		if err != nil {
+			return err
+		}
+		p.curVer = curVer
+		p.steps = steps
+		p.lastCompleted = curVer
+	}
+
+	allUpToDate := true
+	for _, p := range plans {
+		if len(p.steps) > 0 {
+			allUpToDate = false
+			break
+		}
+	}
+	if allUpToDate {
+		if len(plans) == 1 {
+			_, err = fmt.Fprintf(eng.Out, "already up to date (%s: %s)\n", target, plans[0].curVer.String())
+			return err
+		}
+		parts := make([]string, 0, len(plans))
+		for _, p := range plans {
+			parts = append(parts, fmt.Sprintf("%s: %s", p.chart.Ref, p.curVer.String()))
+		}
+		_, err = fmt.Fprintf(eng.Out, "already up to date (%s: %s)\n", target, strings.Join(parts, ", "))
+		return err
+	}
+
+	// chartDirAt returns the repo working-tree dir for a chart at a version.
+	chartDirAt := func(rp *repoPlan, p *chartPlan, ver git.Version) string {
+		chartRel := ver.String()
+		if p.ref.Subpath != "" {
+			chartRel = p.ref.Subpath + "/" + ver.String()
+		}
+		return filepath.Join(rp.repoDir, filepath.FromSlash(chartRel))
+	}
+
+	// checkoutFor checks out every chart path of every repo at the versions
+	// used by one preflight render (batched: one sparse-checkout set per repo).
+	checkoutFor := func(versions map[*chartPlan]git.Version) error {
+		for _, repo := range repoOrder {
+			rp := repos[repo]
+			var paths []string
+			for _, p := range rp.charts {
+				ver := versions[p]
+				chartRel := ver.String()
+				if p.ref.Subpath != "" {
+					chartRel = p.ref.Subpath + "/" + ver.String()
+				}
+				paths = append(paths, chartRel)
+			}
+			if err := git.Checkout(ctx, rp.repoDir, rp.newRev, paths...); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	// Preflight-render EVERY step of EVERY chart before touching any pin, plus
+	// one final render of the fully upgraded combination.
+	for _, p := range plans {
+		rp := repos[p.ref.Repo]
+		for _, step := range p.steps {
+			versions := make(map[*chartPlan]git.Version, len(plans))
+			for _, q := range plans {
+				versions[q] = q.curVer
+			}
+			versions[p] = step
+			if err := checkoutFor(versions); err != nil {
+				return fmt.Errorf("preflight checkout %s: %w", step.String(), err)
+			}
+
+			stepRes, preflightErr := render.Build(ctx, render.Options{
+				Cwd:              eng.Cwd,
+				Target:           target,
+				GlobalConfigPath: eng.GlobalConfigPath,
+				CacheDir:         cacheDir,
+				ChartDirs:        map[string]string{p.chart.Ref: chartDirAt(rp, p, step)},
+				DryRun:           true,
+			})
+			if preflightErr != nil {
+				if len(plans) == 1 {
+					return fmt.Errorf("preflight render failed at step %s: %w", step.String(), preflightErr)
+				}
+				return fmt.Errorf("preflight render failed at %s step %s: %w", p.chart.Ref, step.String(), preflightErr)
+			}
+			p.preflight = append(p.preflight, plannedStep{version: step, initHooks: stepRes.InitHooks})
+		}
+	}
+	finalVersions := make(map[*chartPlan]git.Version, len(plans))
+	for _, p := range plans {
+		if len(p.steps) > 0 {
+			finalVersions[p] = p.steps[len(p.steps)-1]
+		} else {
+			finalVersions[p] = p.curVer
+		}
+	}
+	if err := checkoutFor(finalVersions); err != nil {
+		return err
+	}
+	finalDirs := make(map[string]string, len(plans))
+	for _, p := range plans {
+		finalDirs[p.chart.Ref] = chartDirAt(repos[p.ref.Repo], p, finalVersions[p])
+	}
+	if _, err := render.Build(ctx, render.Options{
+		Cwd:              eng.Cwd,
+		Target:           target,
+		GlobalConfigPath: eng.GlobalConfigPath,
+		CacheDir:         cacheDir,
+		ChartDirs:        finalDirs,
+		DryRun:           true,
+	}); err != nil {
+		return fmt.Errorf("preflight render failed for the fully upgraded combination: %w", err)
 	}
 
 	if dryRun {
-		_, err = fmt.Fprintf(eng.Out, "upgrade plan (%s): %s\n", target, strings.Join(stepNames, " -> "))
-		return err
-	}
-
-	signersDir := trust.SignersDir(eng.Cwd, ref.Repo)
-	newSignersHash, signersSynced, err := syncSignersOnHashChange(ctx, repoDir, newRev, signersDir, oldPin.SignersHash)
-	if err != nil {
-		return fmt.Errorf("syncing signers for %s@%s: %w", ref.Repo, shortRev(newRev), err)
-	}
-
-	rollback := func(completed int, lastVer git.Version) {
-		_ = git.WriteTargetVersion(eng.Cwd, target, ref.Repo, ref.Subpath, lastVer)
-		if completed == 0 {
-			_ = git.WriteSourcePin(eng.Cwd, ref.Repo, oldPin)
-			if signersSynced {
-				_ = trust.ReplaceSigners(signersDir, trustedSigners)
+		if len(plans) == 1 {
+			stepNames := make([]string, 0, len(plans[0].steps)+1)
+			stepNames = append(stepNames, plans[0].curVer.String())
+			for _, s := range plans[0].steps {
+				stepNames = append(stepNames, s.String())
 			}
-		}
-	}
-
-	err = git.WriteSourcePin(eng.Cwd, ref.Repo, git.SourcePin{
-		URL:         oldPin.URL,
-		Branch:      branch,
-		Revision:    newRev,
-		SignersHash: newSignersHash,
-	})
-	if err != nil {
-		if signersSynced {
-			_ = trust.ReplaceSigners(signersDir, trustedSigners)
-		}
-		return err
-	}
-
-	lastCompleted := curVer
-	completed := 0
-	for _, ps := range planned {
-		err = git.WriteTargetVersion(eng.Cwd, target, ref.Repo, ref.Subpath, ps.version)
-		if err != nil {
-			rollback(completed, lastCompleted)
+			_, err = fmt.Fprintf(eng.Out, "upgrade plan (%s): %s\n", target, strings.Join(stepNames, " -> "))
 			return err
 		}
+		_, err = fmt.Fprintf(eng.Out, "upgrade plan (%s):\n", target)
+		if err != nil {
+			return err
+		}
+		for _, p := range plans {
+			stepNames := make([]string, 0, len(p.steps)+1)
+			stepNames = append(stepNames, p.curVer.String())
+			for _, s := range p.steps {
+				stepNames = append(stepNames, s.String())
+			}
+			_, err = fmt.Fprintf(eng.Out, "  %s: %s\n", p.chart.Ref, strings.Join(stepNames, " -> "))
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 
-		stepEng := octo.NewEngine(eng.Cwd, []string{"up", "-d", "--remove-orphans"})
-		stepEng.In = eng.In
-		stepEng.Out = eng.Out
-		stepEng.Err = eng.Err
-		stepEng.GlobalConfigPath = eng.GlobalConfigPath
-		stepEng.CacheDir = cacheDir
+	// Apply chart by chart in declaration order. All-or-nothing: any failure
+	// rolls every chart's version pin back to its pre-upgrade version and
+	// every written repo's source pin and signers back to the old state.
+	var writtenRepos []*repoPlan
+	rollbackAll := func() {
+		for _, p := range plans {
+			_ = git.WriteTargetVersion(eng.Cwd, target, p.ref.Repo, p.ref.Subpath, p.curVer)
+		}
+		for _, rp := range writtenRepos {
+			_ = git.WriteSourcePin(eng.Cwd, rp.repo, rp.pin)
+			if rp.signersSynced {
+				_ = trust.ReplaceSigners(rp.signersDir, rp.trustedSigners)
+			}
+		}
+		_, _ = fmt.Fprintf(eng.Out, "all version pins, source pins, and signers restored to their pre-upgrade state\n")
+	}
 
-		hooks := filterUpgradeHooks(ps.initHooks, opName)
-		if len(hooks) > 0 {
-			stepEng.AddBefore(octo.ClassDeploy, func(hookCtx context.Context, _ octo.Class, hookTarget string, _ string, _ error) error {
-				return executeUpgradeHooks(hookCtx, stepEng, opName, hookTarget, hooks)
+	for _, p := range plans {
+		rp := repos[p.ref.Repo]
+		if !slices.Contains(writtenRepos, rp) {
+			newSignersHash, signersSynced, err := syncSignersOnHashChange(ctx, rp.repoDir, rp.newRev, rp.signersDir, rp.pin.SignersHash)
+			if err != nil {
+				return fmt.Errorf("syncing signers for %s@%s: %w", rp.repo, shortRev(rp.newRev), err)
+			}
+			rp.signersSynced = signersSynced
+
+			err = git.WriteSourcePin(eng.Cwd, rp.repo, git.SourcePin{
+				URL:         rp.pin.URL,
+				Branch:      rp.branch,
+				Revision:    rp.newRev,
+				SignersHash: newSignersHash,
 			})
+			if err != nil {
+				rollbackAll()
+				return err
+			}
+			writtenRepos = append(writtenRepos, rp)
 		}
 
-		stepOp, opErr := operator.NewOperator(opName, stepEng)
-		if opErr != nil {
-			rollback(completed, lastCompleted)
-			return opErr
-		}
+		for _, ps := range p.preflight {
+			err = git.WriteTargetVersion(eng.Cwd, target, p.ref.Repo, p.ref.Subpath, ps.version)
+			if err != nil {
+				rollbackAll()
+				return err
+			}
 
-		runErr := stepOp.Run(ctx, target)
-		if runErr != nil {
-			rollback(completed, lastCompleted)
-			return fmt.Errorf("upgrade step %s failed (target remains at %s): %w", ps.version.String(), lastCompleted.String(), runErr)
-		}
+			stepEng := octo.NewEngine(eng.Cwd, []string{"up", "-d", "--remove-orphans"})
+			stepEng.In = eng.In
+			stepEng.Out = eng.Out
+			stepEng.Err = eng.Err
+			stepEng.GlobalConfigPath = eng.GlobalConfigPath
+			stepEng.CacheDir = cacheDir
 
-		completed++
-		lastCompleted = ps.version
-		_, _ = fmt.Fprintf(eng.Out, "upgraded %s to %s\n", target, ps.version.String())
+			hooks := filterUpgradeHooks(ps.initHooks, opName)
+			if len(hooks) > 0 {
+				stepEng.AddBefore(octo.ClassDeploy, func(hookCtx context.Context, _ octo.Class, hookTarget string, _ string, _ error) error {
+					return executeUpgradeHooks(hookCtx, stepEng, opName, hookTarget, hooks)
+				})
+			}
+
+			stepOp, opErr := operator.NewOperator(opName, stepEng)
+			if opErr != nil {
+				rollbackAll()
+				return opErr
+			}
+
+			runErr := stepOp.Run(ctx, target)
+			if runErr != nil {
+				rollbackAll()
+				if len(plans) == 1 {
+					return fmt.Errorf("upgrade step %s failed (target remains at %s): %w; all pins and signers restored to their pre-upgrade state", ps.version.String(), p.curVer.String(), runErr)
+				}
+				return fmt.Errorf("upgrade step %s of %s failed: %w; all pins and signers restored to their pre-upgrade state", ps.version.String(), p.chart.Ref, runErr)
+			}
+
+			p.lastCompleted = ps.version
+			if len(plans) == 1 {
+				_, _ = fmt.Fprintf(eng.Out, "upgraded %s to %s\n", target, ps.version.String())
+			} else {
+				_, _ = fmt.Fprintf(eng.Out, "upgraded %s (%s) to %s\n", target, p.chart.Ref, ps.version.String())
+			}
+		}
 	}
 
 	return nil

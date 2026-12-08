@@ -124,13 +124,14 @@ func TestOctoUpgradeSemverSubReleaseResolution(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(`
 name: demo-stack
 x-octocompose:
-  chart: example.com/team/charts/apps/demo
+  charts:
+    - chart: example.com/team/charts/apps/demo
+      values:
+        public_uri: https://demo.example.com
   octoctl:
     repos:
       rewrite:
         example.com/team/charts: `+repoDir+`
-  values:
-    public_uri: https://demo.example.com
 `), 0o600))
 	require.NoError(t, git.WriteSourcePin(deployDir, "example.com/team/charts", git.SourcePin{
 		URL:      "https://example.com/team/charts.git",
