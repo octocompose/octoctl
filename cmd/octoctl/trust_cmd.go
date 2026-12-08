@@ -149,55 +149,49 @@ func chartCommand(eng *octo.Engine) *cli.Command {
 			pushCommand(eng),
 			mergeCommand(eng),
 			{
-				Name:  "signers",
-				Usage: "Manage a chart repository's root signers/ directory",
-				Commands: []*cli.Command{
-					{
-						Name:      "revoke",
-						Usage:     "Revoke an SSH signer key with a time-bounded cutoff (.pub.revoked)",
-						ArgsUsage: "<signer-or-fingerprint>",
-						Flags: []cli.Flag{
-							&cli.StringFlag{
-								Name:  "until",
-								Usage: "RFC 3339 cutoff datetime; key remains valid for historical commits <= until (default: UTC now)",
-							},
-							&cli.StringFlag{
-								Name:  "reason",
-								Usage: "Optional single-line revocation reason written to line 2 of .pub.revoked",
-							},
-							&cli.StringFlag{
-								Name:  "dir",
-								Usage: "Chart repository root directory (default: current directory)",
-							},
-							&cli.BoolFlag{
-								Name:  "dry-run",
-								Usage: "Run all checks and print impact summary without writing or committing",
-							},
-							&cli.BoolFlag{
-								Name:  "no-commit",
-								Usage: "Write .pub.revoked file(s) without staging or running git commit -S",
-							},
-						},
-						Action: func(ctx context.Context, cmd *cli.Command) error {
-							if cmd.NArg() != 1 {
-								return fmt.Errorf("usage: octoctl octo chart signers revoke [options] <signer-or-fingerprint>")
-							}
-
-							repoRoot := eng.Cwd
-							if dirFlag := strings.TrimSpace(cmd.String("dir")); dirFlag != "" {
-								repoRoot = resolvePath(eng.Cwd, dirFlag)
-							}
-
-							return runChartSignersRevoke(ctx, eng.Out, revokeArgs{
-								repoRoot: repoRoot,
-								target:   strings.TrimSpace(cmd.Args().Get(0)),
-								untilRaw: strings.TrimSpace(cmd.String("until")),
-								reason:   strings.TrimSpace(cmd.String("reason")),
-								dryRun:   cmd.Bool("dry-run"),
-								noCommit: cmd.Bool("no-commit"),
-							})
-						},
+				Name:      "revoke",
+				Usage:     "Revoke an SSH signer key with a time-bounded cutoff (.pub.revoked)",
+				ArgsUsage: "<signer-or-fingerprint>",
+				Flags: []cli.Flag{
+					&cli.StringFlag{
+						Name:  "until",
+						Usage: "RFC 3339 cutoff datetime; key remains valid for historical commits <= until (default: UTC now)",
 					},
+					&cli.StringFlag{
+						Name:  "reason",
+						Usage: "Optional single-line revocation reason written to line 2 of .pub.revoked",
+					},
+					&cli.StringFlag{
+						Name:  "dir",
+						Usage: "Chart repository root directory (default: current directory)",
+					},
+					&cli.BoolFlag{
+						Name:  "dry-run",
+						Usage: "Run all checks and print impact summary without writing or committing",
+					},
+					&cli.BoolFlag{
+						Name:  "no-commit",
+						Usage: "Write .pub.revoked file(s) without staging or running git commit -S",
+					},
+				},
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if cmd.NArg() != 1 {
+						return fmt.Errorf("usage: octoctl octo chart revoke [options] <signer-or-fingerprint>")
+					}
+
+					repoRoot := eng.Cwd
+					if dirFlag := strings.TrimSpace(cmd.String("dir")); dirFlag != "" {
+						repoRoot = resolvePath(eng.Cwd, dirFlag)
+					}
+
+					return runChartSignersRevoke(ctx, eng.Out, revokeArgs{
+						repoRoot: repoRoot,
+						target:   strings.TrimSpace(cmd.Args().Get(0)),
+						untilRaw: strings.TrimSpace(cmd.String("until")),
+						reason:   strings.TrimSpace(cmd.String("reason")),
+						dryRun:   cmd.Bool("dry-run"),
+						noCommit: cmd.Bool("no-commit"),
+					})
 				},
 			},
 		},

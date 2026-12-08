@@ -221,7 +221,7 @@ OctoCompose commands:
   octoctl octo chart version <from> <new-ver>  Copy an existing chart version to a new revision/version
   octoctl octo chart push <version-dir>        Validate, SSH-sign, push a branch, and open a PR for a chart version
   octoctl octo chart merge <pr-id>             Validate, SSH-sign, and merge a chart pull request
-  octoctl octo chart signers revoke <signer>   Revoke a chart repository SSH signer key
+  octoctl octo chart revoke <signer>           Revoke a chart repository SSH signer key
 
 `, version)
 	return err

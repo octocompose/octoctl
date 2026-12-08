@@ -383,8 +383,7 @@ func TestOctoUnknownSubcommandReturnsError(t *testing.T) {
 		{[]string{"octo", "trust", "bogus"}, `unknown command "bogus" for "octoctl octo trust"`},
 		{[]string{"octo", "chart", "bogus"}, `unknown command "bogus" for "octoctl octo chart"`},
 		{[]string{"octo", "chart", "sync-signers"}, `unknown command "sync-signers" for "octoctl octo chart"`},
-		{[]string{"octo", "chart", "signers", "sync"}, `unknown command "sync" for "octoctl octo chart signers"`},
-		{[]string{"octo", "chart", "signers", "bogus"}, `unknown command "bogus" for "octoctl octo chart signers"`},
+		{[]string{"octo", "chart", "signers"}, `unknown command "signers" for "octoctl octo chart"`},
 	}
 
 	for _, tc := range cases {

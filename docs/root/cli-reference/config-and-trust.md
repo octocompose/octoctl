@@ -85,10 +85,10 @@ Lists trusted signers, their SHA-256 fingerprints, and status (`active` or
 
 ---
 
-## `octoctl octo chart signers revoke`
+## `octoctl octo chart revoke`
 
 ```bash
-octoctl octo chart signers revoke [options] <signer-or-fingerprint>
+octoctl octo chart revoke [options] <signer-or-fingerprint>
 ```
 
 Maintainer helper for chart repositories: validates `--until` against the

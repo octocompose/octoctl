@@ -403,13 +403,13 @@ historical commits remain verifiable:
   deployments walking `<old-revision>..HEAD` on `octo pull` or `octo upgrade`
   accept the new key and sync `octocompose/signers/` automatically when the
   `signers/` tree hash changes.
-- **Revoking a key:** Use `octoctl octo chart signers revoke` on a branch and
+- **Revoking a key:** Use `octoctl octo chart revoke` on a branch and
   open a PR for 4-eye review. A key cannot sign its own revocation commit; sign
   with a different active key from `signers/`:
 
 ```bash
 git checkout -b revoke/yubikey-1
-octoctl octo chart signers revoke jochumdev/yubikey-1.pub \
+octoctl octo chart revoke jochumdev/yubikey-1.pub \
   --until 2026-12-08T02:00:00Z \
   --reason "rotated yubikey"
 git push -u origin revoke/yubikey-1

@@ -53,7 +53,7 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 	runGitAt(t, repoDir, t0, "commit", "-S", "-m", "init alice")
 
 	// Reject revoking last active signer.
-	_, err = runOctoCmd(t, repoDir, "", "chart", "signers", "revoke", "--no-commit", "alice/yubikey.pub")
+	_, err = runOctoCmd(t, repoDir, "", "chart", "revoke", "--no-commit", "alice/yubikey.pub")
 	require.ErrorIs(t, err, trust.ErrNoSigners)
 
 	// Alice adds Bob at t1.
@@ -71,7 +71,7 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 	badCommitSHA := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
 
 	// Reject revoking own active signing key (local signingkey is still alice).
-	_, err = runOctoCmd(t, repoDir, "", "chart", "signers", "revoke", "--until", t1.Format(time.RFC3339), "alice/yubikey.pub")
+	_, err = runOctoCmd(t, repoDir, "", "chart", "revoke", "--until", t1.Format(time.RFC3339), "alice/yubikey.pub")
 	require.ErrorIs(t, err, trust.ErrRevokedSigner)
 
 	// Switch local signing key to Bob.
@@ -79,18 +79,18 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 
 	// Reject future --until.
 	future := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
-	_, err = runOctoCmd(t, repoDir, "", "chart", "signers", "revoke", "--until", future, "alice/yubikey.pub")
+	_, err = runOctoCmd(t, repoDir, "", "chart", "revoke", "--until", future, "alice/yubikey.pub")
 	require.ErrorIs(t, err, trust.ErrInvalidRevocation)
 
 	// Reject --until earlier than alice's signers/ handoff commit (reporting exact SHA and min timestamp).
 	tooEarly := t1.Add(-time.Minute).Format(time.RFC3339)
-	_, err = runOctoCmd(t, repoDir, "", "chart", "signers", "revoke", "--until", tooEarly, "alice/yubikey.pub")
+	_, err = runOctoCmd(t, repoDir, "", "chart", "revoke", "--until", tooEarly, "alice/yubikey.pub")
 	require.ErrorIs(t, err, trust.ErrInvalidRevocation)
 	require.Contains(t, err.Error(), handoffSHA)
 	require.Contains(t, err.Error(), t1.Format(time.RFC3339))
 
 	// --dry-run prints impact summary (valid/invalidated counts + release path) and writes nothing.
-	out, err := runOctoCmd(t, repoDir, "", "chart", "signers", "revoke",
+	out, err := runOctoCmd(t, repoDir, "", "chart", "revoke",
 		"--dry-run", "--until", t1.Format(time.RFC3339), "--reason", "compromised", "alice/yubikey")
 	require.NoError(t, err)
 	require.Contains(t, out, "historical commits valid (<= until): 2")
@@ -101,7 +101,7 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 
 	// --no-commit writes .pub.revoked without creating a commit.
 	headBefore := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
-	_, err = runOctoCmd(t, repoDir, "", "chart", "signers", "revoke",
+	_, err = runOctoCmd(t, repoDir, "", "chart", "revoke",
 		"--no-commit", "--until", t1.Format(time.RFC3339), "--reason", "compromised", aliceSigner.Fingerprint)
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(repoDir, "signers", "alice", "yubikey.pub.revoked"))
@@ -109,7 +109,7 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(repoDir, "signers", "alice", "yubikey.pub.revoked")))
 
 	// Full revoke by fingerprint writes .pub.revoked and creates an SSH-signed commit.
-	out, err = runOctoCmd(t, repoDir, "", "chart", "signers", "revoke",
+	out, err = runOctoCmd(t, repoDir, "", "chart", "revoke",
 		"--until", t1.Format(time.RFC3339), "--reason", "rotated", aliceSigner.Fingerprint)
 	require.NoError(t, err)
 	require.Contains(t, out, "committed chore(signers): revoke alice/yubikey.pub until "+t1.Format(time.RFC3339))

@@ -1328,7 +1328,7 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 		for _, doc := range fv.Doc() {
 			for _, line := range strings.Split(strings.TrimSpace(doc.Text()), "\n") {
 				if t := strings.TrimSpace(line); t != "" {
-					fmt.Fprintf(eng.Out, "# %s\n", t)
+					_, _ = fmt.Fprintf(eng.Out, "# %s\n", t)
 				}
 			}
 		}
