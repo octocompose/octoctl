@@ -168,11 +168,11 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	require.Len(t, lines, 4)
 	require.Contains(t, lines[0], "exec web migrate-v1")
 	require.Contains(t, lines[0], "image:docker.io/example/demo:1.2.0")
-	require.Contains(t, lines[1], "up -d")
+	require.Contains(t, lines[1], "up -d --remove-orphans")
 	require.Contains(t, lines[1], "image:docker.io/example/demo:1.2.0")
 	require.Contains(t, lines[2], "exec web migrate-v2")
 	require.Contains(t, lines[2], "image:docker.io/example/demo:2.0.0")
-	require.Contains(t, lines[3], "up -d")
+	require.Contains(t, lines[3], "up -d --remove-orphans")
 	require.Contains(t, lines[3], "image:docker.io/example/demo:2.0.0")
 
 	// Verify pins and rotated signers persisted on disk.

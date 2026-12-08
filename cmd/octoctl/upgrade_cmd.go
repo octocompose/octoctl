@@ -238,7 +238,7 @@ func runUpgrade(
 			return err
 		}
 
-		stepEng := octo.NewEngine(eng.Cwd, []string{"up", "-d"})
+		stepEng := octo.NewEngine(eng.Cwd, []string{"up", "-d", "--remove-orphans"})
 		stepEng.In = eng.In
 		stepEng.Out = eng.Out
 		stepEng.Err = eng.Err

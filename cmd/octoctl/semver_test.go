@@ -217,8 +217,12 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
 	require.Len(t, lines, 4)
+	require.Contains(t, lines[0], "up -d --remove-orphans")
 	require.Contains(t, lines[0], "image:docker.io/library/nginx:1.27.1")
+	require.Contains(t, lines[1], "up -d --remove-orphans")
 	require.Contains(t, lines[1], "image:docker.io/library/nginx:1.27.2")
+	require.Contains(t, lines[2], "up -d --remove-orphans")
 	require.Contains(t, lines[2], "image:docker.io/library/nginx:1.27.10")
+	require.Contains(t, lines[3], "up -d --remove-orphans")
 	require.Contains(t, lines[3], "image:docker.io/library/nginx:2.0.0-r3")
 }

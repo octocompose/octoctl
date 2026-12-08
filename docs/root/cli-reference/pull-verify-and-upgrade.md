@@ -100,6 +100,6 @@ Steps a chart-backed deployment safely from its current version in
    - Runs any matching `services.<svc>.x-octocompose.init` hooks with
      `on: upgrade` or `on: always` (filtered by `operators` if set; `exec` and
      `run` hooks execute through the selected Compose operator).
-   - Runs `up -d` via the selected operator.
+   - Runs `up -d --remove-orphans` via the selected operator.
    - If a step fails, rolls back the target version pin to the last completed
      step (and rolls back the source pin and signers if step 0 failed).
