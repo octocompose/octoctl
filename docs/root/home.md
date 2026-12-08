@@ -131,6 +131,7 @@ cd my-penpot && octoctl up -d
 | [Charts and Trust](/charts-and-trust)           | Monorepo layout, `<semver>/r<N>` immutability, SSH signers, and cache        |
 | [Chart Maintainers](/chart-maintainers)         | Authoring, `@init(...)` defaults, versioning, signing, and publishing charts |
 | [Environment Variables](/environment-variables) | Complete reference of `OCTOCOMPOSE_*` and engine env vars                    |
+| [FAQ](/faq)                                     | Engine differences: healthchecks, `service_healthy`, init prompts           |
 
 ## Contributing
 
