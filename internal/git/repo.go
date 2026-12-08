@@ -96,9 +96,9 @@ func Sync(ctx context.Context, cacheDir string, repo string, cloneURL string, br
 	return repoDir, branch, strings.TrimSpace(string(shaBytes)), nil
 }
 
-// Checkout detaches repoDir at revision with sparse-checkout paths enabled (cue.mod, signers, library, packages + extra).
+// Checkout detaches repoDir at revision with sparse-checkout paths enabled (cue.mod, signers, library + extra).
 func Checkout(ctx context.Context, repoDir string, revision string, extraPaths ...string) error {
-	paths := []string{"cue.mod", "signers", "library", "packages"}
+	paths := []string{"cue.mod", "signers", "library"}
 	for _, p := range extraPaths {
 		cleaned := strings.Trim(filepath.ToSlash(p), "/")
 		if cleaned != "" && !slices.Contains(paths, cleaned) {

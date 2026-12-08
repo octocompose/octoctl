@@ -208,7 +208,7 @@ language: {
 	version: "v0.18.0"
 }
 `)
-	writeFile(t, filepath.Join(root, "packages", "postgres", "v15.8.0", "r1", "postgres.cue"), `
+	writeFile(t, filepath.Join(root, "library", "postgres", "v15", "postgres.cue"), `
 package postgres
 
 #Service: {
@@ -216,13 +216,6 @@ package postgres
 	restart: *"always" | string
 	...
 }
-`)
-	writeFile(t, filepath.Join(root, "library", "postgres", "v15", "postgres.cue"), `
-package postgres
-
-import pkg "github.com/octocompose/charts/packages/postgres/v15.8.0/r1:postgres"
-
-#Service: pkg.#Service
 `)
 
 	appDir := filepath.Join(root, "apps", "penpot", "v2.5.4", "r1")

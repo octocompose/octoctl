@@ -14,8 +14,6 @@ import (
 	"strconv"
 	"strings"
 
-	"cuelang.org/go/cue/cuecontext"
-	"cuelang.org/go/cue/load"
 	"github.com/urfave/cli/v3"
 
 	"github.com/octocompose/octoctl/internal/config"
@@ -47,11 +45,6 @@ type signerChange struct {
 	status      string
 	path        string
 	fingerprint string
-}
-
-type addedVersion struct {
-	relDir string
-	ver    git.Version
 }
 
 func mergeCommand(eng *octo.Engine) *cli.Command {
@@ -360,45 +353,16 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 		}
 	}
 
-	newApps, newPkgs, err := checkMergeImmutability(ctx, workDir, baseSHA, strategy == "ff")
+	newApps, err := checkMergeImmutability(ctx, workDir, baseSHA, strategy == "ff")
 	if err != nil {
 		return err
 	}
 
-	for _, pkg := range newPkgs {
-		pkgDir := filepath.Join(workDir, filepath.FromSlash(pkg.relDir))
-		insts := load.Instances([]string{"."}, &load.Config{Dir: pkgDir})
-		if len(insts) == 0 {
-			return fmt.Errorf("validating CUE in %s: no instances found", pkg.relDir)
-		}
-		if insts[0].Err != nil {
-			return fmt.Errorf("validating CUE in %s: %w", pkg.relDir, insts[0].Err)
-		}
-		err = cuecontext.New().BuildInstance(insts[0]).Err()
-		if err != nil {
-			return fmt.Errorf("validating CUE in %s: %w", pkg.relDir, err)
-		}
-
-		if strategy != "ff" {
-			updatedLibPaths, libErr := updateLibraryPointers(workDir, pkg.relDir, insts[0].PkgName, pkg.ver, false)
-			if libErr != nil {
-				return libErr
-			}
-			if len(updatedLibPaths) > 0 {
-				addArgs := append([]string{"add", "--"}, updatedLibPaths...)
-				_, err = runGitCLI(ctx, workDir, addArgs...)
-				if err != nil {
-					return fmt.Errorf("staging updated library pointers: %w", err)
-				}
-			}
-		}
-	}
-
-	for _, app := range newApps {
-		appDir := filepath.Join(workDir, filepath.FromSlash(app.relDir))
+	for _, relDir := range newApps {
+		appDir := filepath.Join(workDir, filepath.FromSlash(relDir))
 		err = validateCUEPackage(appDir)
 		if err != nil {
-			return fmt.Errorf("validating CUE in %s: %w", app.relDir, err)
+			return fmt.Errorf("validating CUE in %s: %w", relDir, err)
 		}
 		examples, globErr := filepath.Glob(filepath.Join(appDir, "examples", "*.yaml"))
 		if globErr != nil {
@@ -407,15 +371,38 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 		for _, ex := range examples {
 			err = validateExampleWithChart(ctx, appDir, ex)
 			if err != nil {
-				return fmt.Errorf("%s example %s failed validation: %w", app.relDir, filepath.Base(ex), err)
+				return fmt.Errorf("%s example %s failed validation: %w", relDir, filepath.Base(ex), err)
 			}
 		}
 	}
 
-	if len(newPkgs) > 0 {
+	libChanges, err := diffMergeEntries(ctx, workDir, baseSHA, strategy == "ff", "library")
+	if err != nil {
+		return err
+	}
+	if len(libChanges) > 0 {
+		libTrackSet := make(map[string]struct{})
+		for _, e := range libChanges {
+			parts := strings.Split(e.path, "/")
+			if len(parts) >= 4 {
+				libTrackSet[strings.Join(parts[:3], "/")] = struct{}{}
+			}
+		}
+		for _, relTrack := range slices.Sorted(maps.Keys(libTrackSet)) {
+			trackDir := filepath.Join(workDir, filepath.FromSlash(relTrack))
+			info, statErr := os.Stat(trackDir)
+			if statErr != nil || !info.IsDir() {
+				continue
+			}
+			err = validateCUEPackage(trackDir)
+			if err != nil {
+				return fmt.Errorf("validating CUE in %s: %w", relTrack, err)
+			}
+		}
+
 		err = validateAllApps(workDir)
 		if err != nil {
-			return fmt.Errorf("validating apps/ after package update: %w", err)
+			return fmt.Errorf("validating apps/ after library update: %w", err)
 		}
 	}
 
@@ -443,7 +430,7 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 		targetLabel = repo
 	}
 
-	err = printMergeSummary(eng.Out, prID, prMeta.Title, targetLabel, baseBranch, strategy, newApps, newPkgs, allChanges, signerChanges)
+	err = printMergeSummary(eng.Out, prID, prMeta.Title, targetLabel, baseBranch, strategy, newApps, allChanges, signerChanges)
 	if err != nil {
 		return err
 	}
@@ -627,18 +614,17 @@ func diffMergeEntries(ctx context.Context, workDir string, baseSHA string, isFF 
 	return entries, nil
 }
 
-func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string, isFF bool) ([]addedVersion, []addedVersion, error) {
-	entries, err := diffMergeEntries(ctx, workDir, baseSHA, isFF, "packages", "apps")
+func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string, isFF bool) ([]string, error) {
+	entries, err := diffMergeEntries(ctx, workDir, baseSHA, isFF, "apps")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
-	appMap := make(map[string]git.Version)
-	pkgMap := make(map[string]git.Version)
+	appSet := make(map[string]struct{})
 
 	for _, e := range entries {
 		if e.status != "A" {
-			return nil, nil, fmt.Errorf("%w: %s has status %s (existing files under packages/ and apps/ are immutable)",
+			return nil, fmt.Errorf("%w: %s has status %s (existing files under apps/ are immutable)",
 				errImmutabilityViolation, e.path, e.status)
 		}
 
@@ -651,36 +637,53 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 			continue
 		}
 
-		verDir := strings.Join(parts[:4], "/")
-		switch parts[0] {
-		case "apps":
-			appMap[verDir] = ver
-		case "packages":
-			pkgMap[verDir] = ver
-		}
+		appSet[strings.Join(parts[:4], "/")] = struct{}{}
 	}
 
-	newApps := make([]addedVersion, 0, len(appMap))
-	for _, relDir := range slices.Sorted(maps.Keys(appMap)) {
-		newApps = append(newApps, addedVersion{relDir: relDir, ver: appMap[relDir]})
-	}
-	newPkgs := make([]addedVersion, 0, len(pkgMap))
-	for _, relDir := range slices.Sorted(maps.Keys(pkgMap)) {
-		newPkgs = append(newPkgs, addedVersion{relDir: relDir, ver: pkgMap[relDir]})
-	}
-
-	for _, item := range slices.Concat(newApps, newPkgs) {
-		exists, checkErr := git.PathExistsAt(ctx, workDir, baseSHA, item.relDir)
+	newApps := slices.Sorted(maps.Keys(appSet))
+	for _, relDir := range newApps {
+		exists, checkErr := git.PathExistsAt(ctx, workDir, baseSHA, relDir)
 		if checkErr != nil {
-			return nil, nil, checkErr
+			return nil, checkErr
 		}
 		if exists {
-			return nil, nil, fmt.Errorf("%w: %s already exists on base (cannot add files to a released version)",
-				errAlreadyPublished, item.relDir)
+			return nil, fmt.Errorf("%w: %s already exists on base (cannot add files to a released version)",
+				errAlreadyPublished, relDir)
 		}
 	}
 
-	return newApps, newPkgs, nil
+	return newApps, nil
+}
+
+func validateAllApps(repoRoot string) error {
+	appsDir := filepath.Join(repoRoot, "apps")
+	entries, err := os.ReadDir(appsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+
+	for _, app := range entries {
+		if !app.IsDir() {
+			continue
+		}
+		appPath := filepath.Join(appsDir, app.Name())
+		versions, discErr := git.DiscoverVersions(appPath)
+		if discErr != nil {
+			return discErr
+		}
+		for _, v := range versions {
+			verDir := filepath.Join(appPath, v.Semver, fmt.Sprintf("r%d", v.Revision))
+			err = validateCUEPackage(verDir)
+			if err != nil {
+				return fmt.Errorf("apps/%s/%s: %w", app.Name(), v.String(), err)
+			}
+		}
+	}
+
+	return nil
 }
 
 func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, isFF bool) ([]signerChange, error) {
@@ -724,8 +727,7 @@ func printMergeSummary(
 	targetLabel string,
 	baseBranch string,
 	strategy string,
-	newApps []addedVersion,
-	newPkgs []addedVersion,
+	newApps []string,
 	allChanges []diffEntry,
 	signerChanges []signerChange,
 ) error {
@@ -739,21 +741,7 @@ func printMergeSummary(
 	}
 
 	if len(newApps) > 0 {
-		dirs := make([]string, len(newApps))
-		for i, a := range newApps {
-			dirs[i] = a.relDir
-		}
-		_, err = fmt.Fprintf(w, "  apps:     %s\n", strings.Join(dirs, ", "))
-		if err != nil {
-			return err
-		}
-	}
-	if len(newPkgs) > 0 {
-		dirs := make([]string, len(newPkgs))
-		for i, p := range newPkgs {
-			dirs[i] = p.relDir
-		}
-		_, err = fmt.Fprintf(w, "  packages: %s\n", strings.Join(dirs, ", "))
+		_, err = fmt.Fprintf(w, "  apps:     %s\n", strings.Join(newApps, ", "))
 		if err != nil {
 			return err
 		}

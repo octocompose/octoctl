@@ -59,7 +59,7 @@ For Git chart references, `octo init`:
 
 | Command | Purpose |
 | --- | --- |
-| `octoctl octo chart init --repo <dir>` | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `packages/`, `library/`, `apps/`) |
+| `octoctl octo chart init --repo <dir>` | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `library/`, `apps/`) |
 | `octoctl octo chart init <dir>` | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default.yaml`) |
 | `octoctl octo chart version <from-dir> <new-ver>` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE |
 
@@ -74,8 +74,8 @@ signer key under `signers/`.
 octoctl octo chart push [--dry-run] [--remote <name>] <version-dir>
 ```
 
-Validates and publishes a new `<semver>/r<N>` directory under `apps/` or
-`packages/`:
+Validates and publishes a new `<semver>/r<N>` directory (under `apps/` or a
+standalone chart repository):
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -86,18 +86,14 @@ Execution steps:
 
 1. Verifies `<version-dir>` ends in a valid `<semver>/r<N>` path inside a CUE
    module (`cue.mod/module.cue`).
-2. Loads and validates the CUE package; for `apps/`, renders and validates
-   every `examples/*.yaml` against the chart.
-3. For `packages/`, updates the matching `library/<pkg>/v<major>/` (and
-   `library/<pkg>/latest/` when it is the highest overall version) re-export
-   files and validates every app under `apps/` against the updated library.
-4. Fetches `--remote` and aborts if `<version-dir>` already exists on the
+2. Loads and validates the CUE package, and renders and validates every
+   `examples/*.yaml` against the chart.
+3. Fetches `--remote` and aborts if `<version-dir>` already exists on the
    remote branch (hinting `octoctl octo chart version`).
-5. Verifies `git config gpg.format` is `ssh` and that `user.signingkey`
+4. Verifies `git config gpg.format` is `ssh` and that `user.signingkey`
    matches a public key in the repo's root `signers/`.
-6. Unless `--dry-run` is set, stages *only* `<version-dir>` (plus updated
-   `library/` files), creates an SSH-signed commit (`git commit -S`), and
-   pushes `HEAD` to `--remote`.
+5. Unless `--dry-run` is set, stages *only* `<version-dir>`, creates an
+   SSH-signed commit (`git commit -S`), and pushes `HEAD` to `--remote`.
 
 ### `octoctl octo chart merge`
 
@@ -122,7 +118,8 @@ to the target base branch.
 | `--dry-run` | `false` | Run fetch, merge, immutability, CUE, and signer checks without pushing |
 | `-y`, `--yes` | `false` | Skip interactive summary confirmation prompt |
 
-When a PR adds a new `packages/<pkg>/<semver>/r<N>/` directory (for `squash` or
-`merge`), `octo chart merge` automatically updates `library/<pkg>/` pointers
-and validates all `apps/`. If the PR touches `signers/`, affected paths and
-SSH key SHA-256 fingerprints are highlighted in the confirmation summary.
+When a PR modifies files under `library/`, `octo chart merge` validates each
+touched `library/<name>/<track>/` CUE package and validates all `apps/` charts
+so a breaking library change is rejected before signing and pushing. If the PR
+touches `signers/`, affected paths and SSH key SHA-256 fingerprints are
+highlighted in the confirmation summary.

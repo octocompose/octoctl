@@ -91,7 +91,7 @@ func chartInitCommand(eng *octo.Engine) *cli.Command {
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:  "repo",
-				Usage: "Scaffold a charts monorepo root (cue.mod/, signers/, packages/, library/, apps/)",
+				Usage: "Scaffold a charts monorepo root (cue.mod/, signers/, library/, apps/)",
 			},
 			&cli.StringFlag{
 				Name:  "module",
@@ -222,7 +222,7 @@ func initChartsRepo(ctx context.Context, eng *octo.Engine, dir string, module st
 	if err != nil {
 		return err
 	}
-	for _, sub := range []string{"packages", "library", "apps"} {
+	for _, sub := range []string{"library", "apps"} {
 		err = os.MkdirAll(filepath.Join(dir, sub), 0o750)
 		if err != nil {
 			return fmt.Errorf("creating %s: %w", sub, err)

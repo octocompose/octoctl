@@ -94,7 +94,7 @@ octoctl octo chart signers revoke [options] <signer-or-fingerprint>
 
 Maintainer helper for chart repositories: validates `--until` against the
 repository's `signers/` chain of trust, prints an impact summary (valid vs
-invalidated commits and affected `apps/`/`packages/` releases), writes
+invalidated commits and affected `apps/` releases), writes
 `<key>.pub.revoked`, and creates an SSH-signed commit ready for 4-eye PR review.
 
 | Flag | Description |

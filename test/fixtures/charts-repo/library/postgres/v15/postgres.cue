@@ -1,5 +1,12 @@
 package postgres
 
-import pkg "example.com/team/charts/packages/postgres/v15.8.0/r1:postgres"
-
-#Service: pkg.#Service
+#Service: {
+	image:   *"docker.io/library/postgres:15.8" | string
+	restart: *"always" | string
+	healthcheck: {
+		test:     *["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres}"] | [...string]
+		interval: *"5s" | string
+		timeout:  *"5s" | string
+		retries:  *5 | int
+	}
+}

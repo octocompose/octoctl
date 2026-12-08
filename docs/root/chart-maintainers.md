@@ -1,6 +1,6 @@
 ---
 title: Chart Maintainers
-description: Authoring, versioning, validating, signing, and publishing CUE charts and packages with octoctl.
+description: Authoring, versioning, validating, signing, and publishing CUE charts with octoctl.
 editor: markdown
 published: true
 tags: []
@@ -74,11 +74,10 @@ This creates:
 - `cue.mod/module.cue` - CUE module root so `cue vet`, `cue fmt`, and CUE LSP
   work natively
 - `signers/` - populated with your local Git `user.signingkey` if configured
-- `packages/` - immutable reusable CUE building blocks (`<name>/<semver>/r<N>/`)
-- `library/` - mutable floating tracks (`<name>/{v<major>,latest}/`)
+- `library/` - mutable reusable service tracks (`<name>/<track>/<name>.cue`)
 - `apps/` - immutable deployable app charts (`<name>/<semver>/r<N>/`)
 
-### New app or package chart
+### New app chart
 
 ```bash
 octoctl octo chart init charts/apps/myapp/v1.0.0/r1
@@ -138,9 +137,9 @@ values: {
 
 ### `services.cue` and engine-specific files
 
-App charts import shared building blocks from `library/` (or pin a specific
-`packages/` revision directly). Because the trailing directory segment (`v15`,
-`r1`) differs from the package name, include the `:pkg` qualifier:
+App charts import shared building blocks from `library/<name>/<track>/`.
+Because the trailing directory segment (`v15`, `v8`, `v18-alpine`) differs from
+the package name, include the `:pkg` qualifier:
 
 ```cue
 package myapp
@@ -207,9 +206,9 @@ against the chart before publishing.
 
 ## Versioning and immutability
 
-Released directories under `packages/` and `apps/` are **strictly immutable**
-(enforced by `octo chart push` and the repository's CI immutability workflow). Never
-edit an already-published `<semver>/r<N>/` directory.
+Released directories under `apps/` are **strictly immutable** (enforced by
+`octo chart push`, `octo chart merge`, and the repository's CI immutability
+workflow). Never edit an already-published `<semver>/r<N>/` directory.
 
 To create a new packaging revision (`r2`) or a new upstream version
 (`v1.1.0/r1`):
@@ -232,20 +231,16 @@ Run a dry run first (also usable in CI):
 octoctl octo chart push --dry-run charts/apps/penpot/v2.19.5/r2
 ```
 
-`octo chart push` performs five checks in order:
+`octo chart push` performs four checks in order:
 
 1. Validates the `<semver>/r<N>` path and CUE package, plus every
-   `examples/*.yaml` for `apps/`.
-2. For `packages/`, updates `library/<pkg>/v<major>/` (and `library/<pkg>/latest/`
-   when it is the highest overall version) and validates all `apps/` against
-   the updated library.
-3. Fetches `--remote` (default `origin`) and aborts if the version directory
+   `examples/*.yaml`.
+2. Fetches `--remote` (default `origin`) and aborts if the version directory
    already exists remotely.
-4. Verifies `git config gpg.format` is `ssh` and that your `user.signingkey`
+3. Verifies `git config gpg.format` is `ssh` and that your `user.signingkey`
    is present in root `signers/`.
-5. Without `--dry-run`, stages *only* the new version directory (plus updated
-   `library/` files for packages), creates an SSH-signed commit
-   (`git commit -S`), and pushes `HEAD`.
+4. Without `--dry-run`, stages *only* the new version directory, creates an
+   SSH-signed commit (`git commit -S`), and pushes `HEAD`.
 
 Publish when ready:
 
@@ -280,4 +275,4 @@ git push -u origin revoke/yubikey-1
 Once revoked, a key fingerprint can never be un-revoked or deleted, and
 `--until` can never be moved past the original revocation commit's timestamp.
 Use `--dry-run` first to inspect valid vs invalidated commits and any affected
-`apps/` or `packages/` releases after `--until`.
+`apps/` releases after `--until`.

@@ -101,45 +101,6 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	_, err = runOcto(repoDir, "chart", "push", "--dry-run", filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r2"))
 	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
-
-	// 6. Publishing a package auto-updates library/<pkg>/v<major>/ and library/<pkg>/latest/.
-	pkgV1 := filepath.Join(repoDir, "packages", "redis", "v7.4.0", "r1")
-	require.NoError(t, os.MkdirAll(pkgV1, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(pkgV1, "redis.cue"), []byte(`package redis
-
-#Service: {
-	image: *"docker.io/library/redis:7.4.0" | string
-	...
-}
-`), 0o600))
-
-	out, err = runOcto(repoDir, "chart", "push", pkgV1)
-	require.NoError(t, err)
-	require.Contains(t, out, "published packages/redis/v7.4.0/r1")
-
-	libV7, err := os.ReadFile(filepath.Join(repoDir, "library", "redis", "v7", "redis.cue"))
-	require.NoError(t, err)
-	require.Contains(t, string(libV7), "github.com/octocompose/charts/packages/redis/v7.4.0/r1:redis")
-	libLatest, err := os.ReadFile(filepath.Join(repoDir, "library", "redis", "latest", "redis.cue"))
-	require.NoError(t, err)
-	require.Contains(t, string(libLatest), "github.com/octocompose/charts/packages/redis/v7.4.0/r1:redis")
-
-	// Publishing v7.4.1/r1 updates both library pointers.
-	pkgV2 := filepath.Join(repoDir, "packages", "redis", "v7.4.1", "r1")
-	require.NoError(t, os.MkdirAll(pkgV2, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(pkgV2, "redis.cue"), []byte(`package redis
-
-#Service: {
-	image: *"docker.io/library/redis:7.4.1" | string
-	...
-}
-`), 0o600))
-
-	_, err = runOcto(repoDir, "chart", "push", pkgV2)
-	require.NoError(t, err)
-	libV7, err = os.ReadFile(filepath.Join(repoDir, "library", "redis", "v7", "redis.cue"))
-	require.NoError(t, err)
-	require.Contains(t, string(libV7), "packages/redis/v7.4.1/r1:redis")
 }
 
 func TestUserInitRemoteSignedChartYAMLAndCUE(t *testing.T) {
@@ -613,7 +574,6 @@ func TestStandaloneInitChart(t *testing.T) {
 	require.DirExists(t, filepath.Join(chartRoot, "signers"))
 	require.FileExists(t, filepath.Join(verDir, "chart.cue"))
 	require.FileExists(t, filepath.Join(verDir, "examples", "default.yaml"))
-	require.NoDirExists(t, filepath.Join(chartRoot, "packages"))
 	require.NoDirExists(t, filepath.Join(chartRoot, "library"))
 	require.NoDirExists(t, filepath.Join(chartRoot, "apps"))
 }

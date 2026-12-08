@@ -125,22 +125,11 @@ func TestChartsRepoFixtureDiscoveryAndResolution(t *testing.T) {
 		{Semver: "v2.0.0", Revision: 2},
 		{Semver: "v2.0.0", Revision: 3},
 	}
-	wantPostgres := []git.Version{
-		{Semver: "v15.8.0", Revision: 1},
-		{Semver: "v15.8.0", Revision: 2},
-		{Semver: "v15.8.0", Revision: 3},
-	}
-
 	// Filesystem discovery directly on test/fixtures/charts-repo.
 	demoDir := testutil.Fixture(t, "charts-repo", "apps", "demo")
 	gotDemo, err := git.DiscoverVersions(demoDir)
 	require.NoError(t, err)
 	require.Equal(t, wantDemo, gotDemo)
-
-	pgDir := testutil.Fixture(t, "charts-repo", "packages", "postgres")
-	gotPG, err := git.DiscoverVersions(pgDir)
-	require.NoError(t, err)
-	require.Equal(t, wantPostgres, gotPG)
 
 	// LatestRevision picks highest numeric r<N> for each semver track.
 	latestCases := []struct {
@@ -160,10 +149,6 @@ func TestChartsRepoFixtureDiscoveryAndResolution(t *testing.T) {
 	_, ok := git.LatestRevision(gotDemo, "v3.0.0")
 	require.False(t, ok)
 
-	gotPGLatest, ok := git.LatestRevision(gotPG, "v15.8.0")
-	require.True(t, ok)
-	require.Equal(t, git.Version{Semver: "v15.8.0", Revision: 3}, gotPGLatest)
-
 	// Git tree discovery via blobless sparse clone matches filesystem discovery.
 	originDir, _, _ := testutil.SignedChartsRepo(t, "charts-repo")
 	cacheDir := t.TempDir()
@@ -173,10 +158,6 @@ func TestChartsRepoFixtureDiscoveryAndResolution(t *testing.T) {
 	gotDemoAt, err := git.DiscoverVersionsAt(context.Background(), repoDir, sha, "apps/demo")
 	require.NoError(t, err)
 	require.Equal(t, wantDemo, gotDemoAt)
-
-	gotPGAt, err := git.DiscoverVersionsAt(context.Background(), repoDir, sha, "packages/postgres")
-	require.NoError(t, err)
-	require.Equal(t, wantPostgres, gotPGAt)
 }
 
 func TestPlanUpgradeSubReleases(t *testing.T) {

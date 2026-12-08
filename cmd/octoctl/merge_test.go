@@ -289,31 +289,80 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 	assert.Contains(t, err.Error(), "example default.yaml failed validation")
 }
 
-func TestOctoChartMergePackageUpdatesLibrary(t *testing.T) {
+func TestOctoChartMergeLibraryValidation(t *testing.T) {
 	f := setupMergeFixture(t)
 
-	// Contributor adds packages/redis/v7.4.0/r1 without updating library/redis/.
-	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-pkg", "origin/main")
-	pkgDir := filepath.Join(f.contribRepo, "packages", "redis", "v7.4.0", "r1")
-	require.NoError(t, os.MkdirAll(pkgDir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "redis.cue"), []byte(`package redis
+	// 1. Valid library/ track update succeeds.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-lib-ok", "origin/main")
+	libDir := filepath.Join(f.contribRepo, "library", "redis", "v7")
+	require.NoError(t, os.MkdirAll(libDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(libDir, "redis.cue"), []byte(`package redis
 
 #Service: {
 	image: *"docker.io/library/redis:7.4.0" | string
 	...
 }
 `), 0o600))
-	testutil.RunGit(t, f.contribRepo, "add", "packages/redis/v7.4.0/r1")
-	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(packages): add redis v7.4.0/r1")
-	pushPRBranch(t, f.contribRepo, 20, "pr-pkg")
+	testutil.RunGit(t, f.contribRepo, "add", "library/redis/v7/redis.cue")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(library): add redis v7 track")
+	pushPRBranch(t, f.contribRepo, 20, "pr-lib-ok")
 
 	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "20")
 	require.NoError(t, err)
 	assert.Contains(t, out, "library/redis/v7/redis.cue")
-	assert.Contains(t, out, "library/redis/latest/redis.cue")
 
 	libBlob := testutil.RunGit(t, f.bareOrigin, "show", "refs/heads/main:library/redis/v7/redis.cue")
-	assert.Contains(t, libBlob, "packages/redis/v7.4.0/r1:redis")
+	assert.Contains(t, libBlob, "docker.io/library/redis:7.4.0")
+
+	// Add an app depending on library/redis/v7 so we can verify cross-app validation.
+	testutil.RunGit(t, f.contribRepo, "fetch", "origin")
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-app-using-lib", "origin/main")
+	appDir := filepath.Join(f.contribRepo, "apps", "cacheapp", "v1.0.0", "r1")
+	require.NoError(t, os.MkdirAll(appDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(appDir, "chart.cue"), []byte("package cacheapp\n\nmeta: name: \"cacheapp\"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(appDir, "services.cue"), []byte(`package cacheapp
+
+import redis "github.com/octocompose/charts/library/redis/v7:redis"
+
+services: cache: redis.#Service & {
+	restart: "always"
+}
+`), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "apps/cacheapp/v1.0.0/r1")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(apps): add cacheapp using library/redis/v7")
+	pushPRBranch(t, f.contribRepo, 21, "pr-app-using-lib")
+
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "21")
+	require.NoError(t, err)
+
+	// 2. Invalid CUE in library/ is rejected.
+	testutil.RunGit(t, f.contribRepo, "fetch", "origin")
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-lib-bad-cue", "origin/main")
+	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "library", "redis", "v7", "redis.cue"), []byte("package redis\n\n#Service: {\n\timage: \n"), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "library/redis/v7/redis.cue")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "fix(library): broken cue")
+	pushPRBranch(t, f.contribRepo, 22, "pr-lib-bad-cue")
+
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "22")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "validating CUE in library/redis/v7")
+
+	// 3. Valid library/ CUE that breaks an existing app in apps/ is rejected.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-lib-breaks-app", "origin/main")
+	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "library", "redis", "v7", "redis.cue"), []byte(`package redis
+
+#Service: {
+	image:   *"docker.io/library/redis:7.4.1" | string
+	restart: "no"
+}
+`), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "library/redis/v7/redis.cue")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "fix(library): tighten restart")
+	pushPRBranch(t, f.contribRepo, 23, "pr-lib-breaks-app")
+
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "23")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "validating apps/ after library update")
 }
 
 func TestOctoChartMergeWithRepoFlag(t *testing.T) {

@@ -4,13 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"cuelang.org/go/cue/cuecontext"
-	"cuelang.org/go/cue/load"
 	"github.com/urfave/cli/v3"
 
 	"github.com/octocompose/octoctl/internal/git"
@@ -46,7 +43,7 @@ func pushCommand(eng *octo.Engine) *cli.Command {
 }
 
 func runPush(ctx context.Context, eng *octo.Engine, versionDir string, remote string, dryRun bool) error {
-	ver, ok := parseTrailingVersion(versionDir)
+	_, ok := parseTrailingVersion(versionDir)
 	if !ok {
 		return fmt.Errorf("%w: %s must end in <semver>/r<N>", git.ErrInvalidVersion, versionDir)
 	}
@@ -62,57 +59,27 @@ func runPush(ctx context.Context, eng *octo.Engine, versionDir string, remote st
 	}
 	relDir = filepath.ToSlash(relDir)
 
-	// Step 1: validate CUE package and (for apps/) every examples/*.yaml.
-	insts := load.Instances([]string{"."}, &load.Config{Dir: versionDir})
-	if len(insts) == 0 {
-		return fmt.Errorf("loading CUE in %s: no instances found", versionDir)
-	}
-	if insts[0].Err != nil {
-		return fmt.Errorf("loading CUE in %s: %w", versionDir, insts[0].Err)
-	}
-	val := cuecontext.New().BuildInstance(insts[0])
-	err = val.Err()
+	err = validateCUEPackage(versionDir)
 	if err != nil {
 		return fmt.Errorf("validating CUE in %s: %w", versionDir, err)
 	}
 
-	if strings.HasPrefix(relDir, "apps/") {
-		examples, globErr := filepath.Glob(filepath.Join(versionDir, "examples", "*.yaml"))
-		if globErr != nil {
-			return globErr
-		}
-		for _, ex := range examples {
-			err = validateExampleWithChart(ctx, versionDir, ex)
-			if err != nil {
-				return fmt.Errorf("example %s failed validation: %w", filepath.Base(ex), err)
-			}
-		}
+	examples, globErr := filepath.Glob(filepath.Join(versionDir, "examples", "*.yaml"))
+	if globErr != nil {
+		return globErr
 	}
-
-	// Step 2: for packages/, update library/<pkg>/<major>/ (and latest/) and validate all apps/.
-	var stagePaths []string
-	stagePaths = append(stagePaths, relDir)
-
-	if strings.HasPrefix(relDir, "packages/") {
-		updatedLibPaths, libErr := updateLibraryPointers(repoRoot, relDir, insts[0].PkgName, ver, dryRun)
-		if libErr != nil {
-			return libErr
-		}
-		stagePaths = append(stagePaths, updatedLibPaths...)
-
-		err = validateAllApps(repoRoot)
+	for _, ex := range examples {
+		err = validateExampleWithChart(ctx, versionDir, ex)
 		if err != nil {
-			return fmt.Errorf("validating apps/ after package update: %w", err)
+			return fmt.Errorf("example %s failed validation: %w", filepath.Base(ex), err)
 		}
 	}
 
-	// Step 3: enforce immutability against remote branch.
 	err = checkRemoteImmutability(ctx, repoRoot, remote, relDir)
 	if err != nil {
 		return err
 	}
 
-	// Step 4: verify Git SSH signing is configured and key is in root signers/.
 	_, err = verifyLocalSigningKeyTrusted(ctx, repoRoot)
 	if err != nil {
 		return err
@@ -123,9 +90,7 @@ func runPush(ctx context.Context, eng *octo.Engine, versionDir string, remote st
 		return err
 	}
 
-	// Step 5: stage only the new version dir (+ updated library/), SSH-sign commit, and push.
-	addArgs := append([]string{"add", "--"}, stagePaths...)
-	_, err = runGitCLI(ctx, repoRoot, addArgs...)
+	_, err = runGitCLI(ctx, repoRoot, "add", "--", relDir)
 	if err != nil {
 		return fmt.Errorf("staging %s: %w", relDir, err)
 	}
@@ -143,105 +108,6 @@ func runPush(ctx context.Context, eng *octo.Engine, versionDir string, remote st
 
 	_, err = fmt.Fprintf(eng.Out, "published %s to %s\n", relDir, remote)
 	return err
-}
-
-func updateLibraryPointers(repoRoot string, relDir string, pkgName string, ver git.Version, dryRun bool) ([]string, error) {
-	parts := strings.Split(relDir, "/")
-	if len(parts) != 4 || parts[0] != "packages" {
-		return nil, fmt.Errorf("expected packages/<name>/<semver>/r<N>, got %s", relDir)
-	}
-	pkgDirName := parts[1]
-	if pkgName == "" {
-		pkgName = pkgDirName
-	}
-
-	module := readCueModulePath(repoRoot)
-	if module == "" {
-		return nil, fmt.Errorf("missing module in cue.mod/module.cue")
-	}
-
-	allVers, err := git.DiscoverVersions(filepath.Join(repoRoot, "packages", pkgDirName))
-	if err != nil {
-		return nil, err
-	}
-
-	isHighestOverall := true
-	isHighestMajor := true
-	for _, existing := range allVers {
-		if git.CompareVersion(existing, ver) > 0 {
-			isHighestOverall = false
-			if existing.Major() == ver.Major() {
-				isHighestMajor = false
-			}
-		}
-	}
-
-	content := fmt.Sprintf("package %s\n\nimport pkg \"%s/%s:%s\"\n\n#Service: pkg.#Service\n",
-		pkgName, strings.TrimRight(module, "/"), relDir, pkgName)
-
-	var updated []string
-	writeTrack := func(track string) error {
-		rel := filepath.ToSlash(filepath.Join("library", pkgDirName, track, pkgName+".cue"))
-		if !dryRun {
-			dest := filepath.Join(repoRoot, filepath.FromSlash(rel))
-			mkErr := os.MkdirAll(filepath.Dir(dest), 0o750)
-			if mkErr != nil {
-				return mkErr
-			}
-			wErr := os.WriteFile(dest, []byte(content), 0o600)
-			if wErr != nil {
-				return wErr
-			}
-		}
-		updated = append(updated, rel)
-		return nil
-	}
-
-	if isHighestMajor {
-		err = writeTrack(ver.Major())
-		if err != nil {
-			return nil, err
-		}
-	}
-	if isHighestOverall {
-		err = writeTrack("latest")
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return updated, nil
-}
-
-func validateAllApps(repoRoot string) error {
-	appsDir := filepath.Join(repoRoot, "apps")
-	entries, err := os.ReadDir(appsDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-
-	for _, app := range entries {
-		if !app.IsDir() {
-			continue
-		}
-		appPath := filepath.Join(appsDir, app.Name())
-		versions, discErr := git.DiscoverVersions(appPath)
-		if discErr != nil {
-			return discErr
-		}
-		for _, v := range versions {
-			verDir := filepath.Join(appPath, v.Semver, fmt.Sprintf("r%d", v.Revision))
-			err = validateCUEPackage(verDir)
-			if err != nil {
-				return fmt.Errorf("apps/%s/%s: %w", app.Name(), v.String(), err)
-			}
-		}
-	}
-
-	return nil
 }
 
 func checkRemoteImmutability(ctx context.Context, repoRoot string, remote string, relDir string) error {

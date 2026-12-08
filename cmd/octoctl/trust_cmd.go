@@ -510,7 +510,7 @@ func extractReleaseDir(path string) string {
 	if len(parts) < 4 {
 		return ""
 	}
-	if parts[0] != "apps" && parts[0] != "packages" {
+	if parts[0] != "apps" {
 		return ""
 	}
 	_, err := git.ParseVersion(parts[2] + "/" + parts[3])
