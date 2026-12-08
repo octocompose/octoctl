@@ -32,6 +32,7 @@ func TestV1DefinitionsExist(t *testing.T) {
 		"ComposeSpec",
 		"Chart",
 		"Meta",
+		"ExtensionMeta",
 		"XTopLevel",
 		"Octoctl",
 		"XSecret",
@@ -135,6 +136,15 @@ meta: {
 	appVersion:  "2.5.4"
 	description: "Design and prototyping platform"
 	maintainers: ["jochumdev"]
+	extensions: {
+		collabora: {
+			description: "Collabora Online"
+			default:     true
+		}
+		"web/drawio": {
+			description: "Draw.io web extension"
+		}
+	}
 }
 values: {
 	public_uri: string & =~"^https?://"
@@ -209,6 +219,7 @@ values: {
 name: "standalone"
 "x-octocompose": {
 	chart: "github.com/octocompose/charts/apps/penpot"
+	extensions: ["collabora", "web/drawio"]
 	values: public_uri: "https://penpot.example.com"
 	octoctl: {
 		operator: "incus"
@@ -241,8 +252,20 @@ services: app: image: "nginx:1.27"
 			src:  `meta: name: "Bad_Name"`,
 		},
 		{
+			name: "rejects unknown field in meta extension",
+			src:  `meta: { name: "penpot", extensions: collabora: bogus: true }`,
+		},
+		{
+			name: "rejects non-bool default in meta extension",
+			src:  `meta: { name: "penpot", extensions: collabora: default: "yes" }`,
+		},
+		{
 			name: "rejects non-string chart in top-level x-octocompose",
 			src:  `"x-octocompose": chart: 123`,
+		},
+		{
+			name: "rejects non-string extension in top-level x-octocompose",
+			src:  `"x-octocompose": extensions: ["collabora", 42]`,
 		},
 		{
 			name: "rejects unsupported operator in top-level x-octocompose.octoctl",
@@ -364,6 +387,11 @@ func TestSchemaDefaults(t *testing.T) {
 	rw, err := xSvc.LookupPath(cue.MakePath(cue.Str("registry-rewrite").Optional())).Bool()
 	require.NoError(t, err)
 	require.True(t, rw)
+
+	extMeta := val.LookupPath(cue.MakePath(cue.Def("ExtensionMeta"))).Unify(ctx.CompileString(`{}`))
+	extDefault, err := extMeta.LookupPath(cue.MakePath(cue.Str("default").Optional())).Bool()
+	require.NoError(t, err)
+	require.False(t, extDefault)
 }
 
 func TestV1Concurrent(t *testing.T) {

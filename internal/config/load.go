@@ -195,19 +195,9 @@ func LoadDeploymentOctoctl(dir string, operator string) (Octoctl, error) {
 		return loadDeploymentOctoctlCUE(in.BaseFile)
 	}
 
-	data, err := os.ReadFile(in.BaseFile)
+	data, err := LoadYAML(in.BaseFile, in.OverlayFile)
 	if err != nil {
-		return Octoctl{}, fmt.Errorf("reading %s: %w", in.BaseFile, err)
-	}
-	if in.OverlayFile != "" {
-		overlayData, readErr := os.ReadFile(in.OverlayFile)
-		if readErr != nil {
-			return Octoctl{}, fmt.Errorf("reading %s: %w", in.OverlayFile, readErr)
-		}
-		data, err = MergeYAML(data, overlayData)
-		if err != nil {
-			return Octoctl{}, fmt.Errorf("merging %s over %s: %w", in.OverlayFile, in.BaseFile, err)
-		}
+		return Octoctl{}, err
 	}
 
 	var doc struct {

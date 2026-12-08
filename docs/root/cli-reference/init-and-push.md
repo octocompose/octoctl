@@ -27,13 +27,14 @@ local path (`./`, `../`, or absolute) or a Git chart reference such as
 `github.com/octocompose/charts/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the
 latest `r<N>` revision, or without `@` for the latest version).
 
-| Flag                           | Description                                                              |
-| ------------------------------ | ------------------------------------------------------------------------ |
-| `--format <yaml\|cue>`         | Config format (`yaml` writes `compose.yaml`, `cue` writes `compose.cue`) |
-| `-t`, `--target <name>[@<op>]` | Target name (default `default`) and optional operator                    |
-| `-o`, `--operator <op>`        | Compose operator (`incus`, `nerdctl`, `podman`, `docker`)                |
-| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)      |
-| `-y`, `--yes`                  | Skip interactive TOFU signer confirmation prompt                         |
+| Flag                           | Description                                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `--format <yaml\|cue>`         | Config format (`yaml` writes `compose.yaml`, `cue` writes `compose.cue`)                         |
+| `-t`, `--target <name>[@<op>]` | Target name (default `default`) and optional operator                                            |
+| `-o`, `--operator <op>`        | Compose operator (`incus`, `nerdctl`, `podman`, `docker`)                                        |
+| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                              |
+| `--ext <name,...>`             | Chart extensions to enable (comma-separated or repeated; use `none` to disable defaults)         |
+| `-y`, `--yes`                  | Skip interactive confirmation prompts (selects `default: true` extensions unless `--ext` is set) |
 
 For Git chart references, `octo init`:
 
@@ -47,11 +48,16 @@ For Git chart references, `octo init`:
 4. Runs the selected operator's `Init` hook (e.g. Incus remote, Podman
    connection, `nerdctl` namespace, Docker context) and saves target vars under
    `octocompose/targets/<target>/`.
-5. Walks the chart's `values` CUE schema, prompting for required fields and
-   emitting defaults as comments.
-6. Runs chart secret generators/prompts (`x-octocompose.generate` / `prompt`)
-   and writes encrypted `secrets/<name>.age` files.
-7. Writes `.gitignore` ignoring `builds/` and `octocompose/`.
+5. When the chart provides `extensions/`, lists available extensions with
+   descriptions/defaults and prompts which to enable (or applies `--ext` /
+   `--yes` defaults), writing `x-octocompose.extensions` when non-empty.
+6. Walks the effective chart's `values` CUE schema, prompting only for required
+   fields of the base chart and enabled extensions, and emitting defaults as
+   comments.
+7. Runs chart secret generators/prompts (`x-octocompose.generate` / `prompt`)
+   for the base chart and enabled extensions, writing encrypted
+   `secrets/<name>.age` files.
+8. Writes `.gitignore` ignoring `builds/` and `octocompose/`.
 
 ---
 
@@ -86,14 +92,19 @@ Execution steps:
 
 1. Verifies `<version-dir>` ends in a valid `<semver>/r<N>` path inside a CUE
    module (`cue.mod/module.cue`).
-2. Loads and validates the CUE package, and renders and validates every
+2. Loads and validates the CUE package, every extension under `extensions/`, and
+   `meta.extensions` keys; for `apps/`, renders and validates every
    `examples/*.yaml` against the chart.
-3. Fetches `--remote` and aborts if `<version-dir>` already exists on the remote
+3. For `packages/`, updates the matching `library/<pkg>/v<major>/` (and
+   `library/<pkg>/latest/` when it is the highest overall version) re-export
+   files and validates every app under `apps/` against the updated library.
+4. Fetches `--remote` and aborts if `<version-dir>` already exists on the remote
    branch (hinting `octoctl octo chart version`).
-4. Verifies `git config gpg.format` is `ssh` and that `user.signingkey` matches
+5. Verifies `git config gpg.format` is `ssh` and that `user.signingkey` matches
    a public key in the repo's root `signers/`.
-5. Unless `--dry-run` is set, stages _only_ `<version-dir>`, creates an
-   SSH-signed commit (`git commit -S`), and pushes `HEAD` to `--remote`.
+6. Unless `--dry-run` is set, stages _only_ `<version-dir>` (plus updated
+   `library/` files), creates an SSH-signed commit (`git commit -S`), and pushes
+   `HEAD` to `--remote`.
 
 ### `octoctl octo chart merge`
 

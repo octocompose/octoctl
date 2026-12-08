@@ -360,7 +360,7 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 
 	for _, relDir := range newApps {
 		appDir := filepath.Join(workDir, filepath.FromSlash(relDir))
-		err = validateCUEPackage(appDir)
+		err = validateChartDir(appDir)
 		if err != nil {
 			return fmt.Errorf("validating CUE in %s: %w", relDir, err)
 		}
@@ -394,7 +394,7 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 			if statErr != nil || !info.IsDir() {
 				continue
 			}
-			err = validateCUEPackage(trackDir)
+			err = validateChartDir(trackDir)
 			if err != nil {
 				return fmt.Errorf("validating CUE in %s: %w", relTrack, err)
 			}
@@ -676,7 +676,7 @@ func validateAllApps(repoRoot string) error {
 		}
 		for _, v := range versions {
 			verDir := filepath.Join(appPath, v.Semver, fmt.Sprintf("r%d", v.Revision))
-			err = validateCUEPackage(verDir)
+			err = validateChartDir(verDir)
 			if err != nil {
 				return fmt.Errorf("apps/%s/%s: %w", app.Name(), v.String(), err)
 			}

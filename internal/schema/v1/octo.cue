@@ -1,18 +1,26 @@
 package v1
 
+// #ExtensionMeta describes an optional chart extension in chart.cue.
+#ExtensionMeta: {
+	description?: string
+	default?:     *false | bool
+}
+
 // #Meta describes a chart package inside chart.cue.
 #Meta: {
 	name:         string & =~"^[a-z0-9][a-z0-9-]*$"
 	description?: string
 	appVersion?:  string
 	maintainers?: [...string]
+	extensions?: [string]: #ExtensionMeta
 }
 
 // #XTopLevel defines the top-level x-octocompose block in compose.yaml / docker-compose.yaml / compose.cue.
 #XTopLevel: {
-	chart?:   string
-	values?:  {...}
-	octoctl?: #Octoctl
+	chart?:      string
+	extensions?: [...string]
+	values?:     {...}
+	octoctl?:    #Octoctl
 }
 
 // #Octoctl holds octoctl runtime configuration (global ~/.config/octocompose/config.yaml and per-deployment x-octocompose.octoctl).

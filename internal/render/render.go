@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"cuelang.org/go/cue"
@@ -30,6 +33,9 @@ var ErrInvalidTarget = errors.New("invalid target format")
 
 // ErrRemoteChart reports a non-local chart reference that is not pinned locally.
 var ErrRemoteChart = errors.New("remote chart reference requires local checkout")
+
+// ErrUnknownExtension reports a chart extension name not found under extensions/.
+var ErrUnknownExtension = errors.New("unknown chart extension")
 
 // Options configures a render.Build invocation.
 type Options struct {
@@ -102,9 +108,13 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	chartRef, deployOctoctl, cleanUser, err := extractXTopLevel(cueCtx, v1Val, userVal)
+	chartRef, extensions, deployOctoctl, cleanUser, err := extractXTopLevel(cueCtx, v1Val, userVal)
 	if err != nil {
 		return Result{}, err
+	}
+
+	if len(extensions) > 0 && opts.ChartDir == "" && chartRef == "" {
+		return Result{}, fmt.Errorf("x-octocompose.extensions requires x-octocompose.chart")
 	}
 
 	effectiveOctoctl := config.MergeOctoctl(globalOctoctl, deployOctoctl)
@@ -112,13 +122,13 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 	chartDef := v1Val.LookupPath(cue.MakePath(cue.Def("Chart")))
 	unified := chartDef
 	if opts.ChartDir != "" {
-		chartVal, err := loadChartDir(cueCtx, opts.ChartDir, operator)
+		chartVal, err := LoadChartDir(cueCtx, opts.ChartDir, operator, extensions)
 		if err != nil {
 			return Result{}, err
 		}
 		unified = unified.Unify(chartVal)
 	} else if chartRef != "" {
-		chartVal, err := loadChart(ctx, cueCtx, cwd, opts.Target, chartRef, operator, opts.CacheDir, effectiveOctoctl.Repos.Rewrite)
+		chartVal, err := loadChart(ctx, cueCtx, cwd, opts.Target, chartRef, extensions, operator, opts.CacheDir, effectiveOctoctl.Repos.Rewrite)
 		if err != nil {
 			return Result{}, err
 		}
@@ -204,20 +214,9 @@ func loadUserCompose(cueCtx *cue.Context, cwd string, targetName string, operato
 	}
 
 	if in.Format == config.FormatYAML {
-		data, err := os.ReadFile(in.BaseFile)
+		data, err := config.LoadYAML(in.BaseFile, in.OverlayFile)
 		if err != nil {
-			return cue.Value{}, fmt.Errorf("reading %s: %w", in.BaseFile, err)
-		}
-
-		if in.OverlayFile != "" {
-			overlay, err := os.ReadFile(in.OverlayFile)
-			if err != nil {
-				return cue.Value{}, fmt.Errorf("reading %s: %w", in.OverlayFile, err)
-			}
-			data, err = config.MergeYAML(data, overlay)
-			if err != nil {
-				return cue.Value{}, fmt.Errorf("merging %s over %s: %w", in.OverlayFile, in.BaseFile, err)
-			}
+			return cue.Value{}, err
 		}
 
 		file, err := cueyaml.Extract(in.BaseFile, data)
@@ -234,9 +233,13 @@ func loadUserCompose(cueCtx *cue.Context, cwd string, targetName string, operato
 		return val, nil
 	}
 
+	userFiles, err := dirCUEFiles(cwd)
+	if err != nil {
+		return cue.Value{}, fmt.Errorf("listing compose.cue files in %s: %w", cwd, err)
+	}
 	insts := load.Instances([]string{"."}, &load.Config{
 		Dir:  cwd,
-		Tags: activeTags(cwd, targetName, operator),
+		Tags: activeTags(userFiles, targetName, operator),
 	})
 	if len(insts) == 0 {
 		return cue.Value{}, fmt.Errorf("loading compose.cue in %s: no instances found", cwd)
@@ -255,8 +258,9 @@ func loadUserCompose(cueCtx *cue.Context, cwd string, targetName string, operato
 	return val, nil
 }
 
-func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (string, config.Octoctl, cue.Value, error) {
+func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (string, []string, config.Octoctl, cue.Value, error) {
 	var chartRef string
+	var extensions []string
 	var deployOctoctl config.Octoctl
 	var valuesVal cue.Value
 
@@ -265,14 +269,29 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 		xTopDef := v1Val.LookupPath(cue.MakePath(cue.Def("XTopLevel")))
 		err := xTopDef.Unify(xOcto).Validate(cue.Concrete(true))
 		if err != nil {
-			return "", config.Octoctl{}, cue.Value{}, fmt.Errorf("validating x-octocompose: %w", err)
+			return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("validating x-octocompose: %w", err)
 		}
 
 		chartVal := xOcto.LookupPath(cue.MakePath(cue.Str("chart")))
 		if chartVal.Exists() {
 			chartRef, err = chartVal.String()
 			if err != nil {
-				return "", config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.chart: %w", err)
+				return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.chart: %w", err)
+			}
+		}
+
+		extVal := xOcto.LookupPath(cue.MakePath(cue.Str("extensions")))
+		if extVal.Exists() {
+			iter, err := extVal.List()
+			if err != nil {
+				return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.extensions: %w", err)
+			}
+			for iter.Next() {
+				s, err := iter.Value().String()
+				if err != nil {
+					return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.extensions entry: %w", err)
+				}
+				extensions = append(extensions, s)
 			}
 		}
 
@@ -280,11 +299,11 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 		if octoctlVal.Exists() {
 			encoded, err := cueyaml.Encode(octoctlVal)
 			if err != nil {
-				return "", config.Octoctl{}, cue.Value{}, fmt.Errorf("encoding x-octocompose.octoctl: %w", err)
+				return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("encoding x-octocompose.octoctl: %w", err)
 			}
 			err = yaml.Unmarshal(encoded, &deployOctoctl)
 			if err != nil {
-				return "", config.Octoctl{}, cue.Value{}, fmt.Errorf("parsing x-octocompose.octoctl: %w", err)
+				return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("parsing x-octocompose.octoctl: %w", err)
 			}
 		}
 
@@ -297,7 +316,7 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 	clean := cueCtx.CompileString("{}")
 	iter, err := userVal.Fields(cue.Optional(true))
 	if err != nil {
-		return "", config.Octoctl{}, cue.Value{}, fmt.Errorf("inspecting compose fields: %w", err)
+		return "", nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("inspecting compose fields: %w", err)
 	}
 
 	for iter.Next() {
@@ -312,7 +331,7 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 		clean = clean.FillPath(cue.MakePath(cue.Str("values")), valuesVal)
 	}
 
-	return chartRef, deployOctoctl, clean, nil
+	return chartRef, extensions, deployOctoctl, clean, nil
 }
 
 func loadChart(
@@ -321,6 +340,7 @@ func loadChart(
 	cwd string,
 	target string,
 	chartRef string,
+	extensions []string,
 	operator string,
 	cacheDir string,
 	repoRewrites map[string]string,
@@ -333,7 +353,7 @@ func loadChart(
 		if !filepath.IsAbs(chartDir) {
 			chartDir = filepath.Join(cwd, chartRef)
 		}
-		return loadChartDir(cueCtx, filepath.Clean(chartDir), operator)
+		return LoadChartDir(cueCtx, filepath.Clean(chartDir), operator, extensions)
 	}
 
 	ref, err := git.ParseRef(chartRef)
@@ -398,13 +418,146 @@ func loadChart(
 		return cue.Value{}, err
 	}
 
-	return loadChartDir(cueCtx, filepath.Join(repoDir, filepath.FromSlash(chartRel)), operator)
+	return LoadChartDir(cueCtx, filepath.Join(repoDir, filepath.FromSlash(chartRel)), operator, extensions)
 }
 
-func loadChartDir(cueCtx *cue.Context, chartDir string, operator string) (cue.Value, error) {
-	insts := load.Instances([]string{"."}, &load.Config{
+// DiscoverExtensions returns sorted slash-separated extension names found under <chartDir>/extensions/.
+func DiscoverExtensions(chartDir string) ([]string, error) {
+	extRoot := filepath.Join(chartDir, "extensions")
+	info, err := os.Stat(extRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("checking extensions dir %s: %w", extRoot, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("extensions path %s is not a directory", extRoot)
+	}
+
+	var discovered []string
+	err = filepath.WalkDir(extRoot, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		if p == extRoot {
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+			return filepath.SkipDir
+		}
+
+		files, err := dirCUEFiles(p)
+		if err != nil {
+			return err
+		}
+		if len(files) > 0 {
+			rel, err := filepath.Rel(extRoot, p)
+			if err != nil {
+				return err
+			}
+			discovered = append(discovered, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("discovering extensions in %s: %w", extRoot, err)
+	}
+
+	slices.Sort(discovered)
+	return discovered, nil
+}
+
+// LoadChartDir loads a chart directory and any enabled extensions in a single CUE instance.
+func LoadChartDir(cueCtx *cue.Context, chartDir string, operator string, extensions []string) (cue.Value, error) {
+	var loadArgs []string
+	var tagFiles []string
+
+	if len(extensions) == 0 {
+		baseFiles, err := dirCUEFiles(chartDir)
+		if err != nil {
+			return cue.Value{}, fmt.Errorf("loading chart %s: %w", chartDir, err)
+		}
+		loadArgs = []string{"."}
+		tagFiles = baseFiles
+	} else {
+		discovered, err := DiscoverExtensions(chartDir)
+		if err != nil {
+			return cue.Value{}, err
+		}
+
+		avail := make(map[string]bool, len(discovered))
+		for _, d := range discovered {
+			avail[d] = true
+		}
+
+		seenExt := make(map[string]bool, len(extensions))
+		for _, ext := range extensions {
+			if seenExt[ext] {
+				return cue.Value{}, fmt.Errorf("duplicate extension %q", ext)
+			}
+			seenExt[ext] = true
+			if !avail[ext] {
+				if len(discovered) == 0 {
+					return cue.Value{}, fmt.Errorf("%w %q (chart defines no extensions)", ErrUnknownExtension, ext)
+				}
+				return cue.Value{}, fmt.Errorf("%w %q (available: %s)", ErrUnknownExtension, ext, strings.Join(discovered, ", "))
+			}
+		}
+
+		seenFiles := make(map[string]bool)
+		addDir := func(relDir string) error {
+			absDir := chartDir
+			if relDir != "" {
+				absDir = filepath.Join(chartDir, filepath.FromSlash(relDir))
+			}
+			files, err := dirCUEFiles(absDir)
+			if err != nil {
+				return err
+			}
+			for _, abs := range files {
+				rel, err := filepath.Rel(chartDir, abs)
+				if err != nil {
+					return err
+				}
+				if seenFiles[rel] {
+					continue
+				}
+				seenFiles[rel] = true
+				loadArgs = append(loadArgs, rel)
+				tagFiles = append(tagFiles, abs)
+			}
+			return nil
+		}
+
+		err = addDir("")
+		if err != nil {
+			return cue.Value{}, fmt.Errorf("loading chart %s: %w", chartDir, err)
+		}
+		err = addDir("extensions")
+		if err != nil {
+			return cue.Value{}, fmt.Errorf("loading chart %s: %w", chartDir, err)
+		}
+
+		for _, ext := range extensions {
+			cur := "extensions"
+			for _, part := range strings.Split(ext, "/") {
+				cur = path.Join(cur, part)
+				err = addDir(cur)
+				if err != nil {
+					return cue.Value{}, fmt.Errorf("loading chart %s: %w", chartDir, err)
+				}
+			}
+		}
+	}
+
+	insts := load.Instances(loadArgs, &load.Config{
 		Dir:  chartDir,
-		Tags: activeTags(chartDir, operator),
+		Tags: activeTags(tagFiles, operator),
 	})
 	if len(insts) == 0 {
 		return cue.Value{}, fmt.Errorf("loading chart %s: no CUE instances found", chartDir)
@@ -422,22 +575,31 @@ func loadChartDir(cueCtx *cue.Context, chartDir string, operator string) (cue.Va
 	return val, nil
 }
 
-// activeTags returns the subset of candidates referenced by @if/@tag attributes in dir.
-// CUE's cue/load rejects any passed tag not referenced in at least one file.
-func activeTags(dir string, candidates ...string) []string {
+func dirCUEFiles(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 
-	referenced := make(map[string]bool)
+	var files []string
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".cue" {
+		name := entry.Name()
+		if entry.IsDir() || filepath.Ext(name) != ".cue" ||
+			strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") ||
+			strings.HasSuffix(name, "_test.cue") {
 			continue
 		}
+		files = append(files, filepath.Join(dir, name))
+	}
+	return files, nil
+}
 
-		path := filepath.Join(dir, entry.Name())
-		file, err := parser.ParseFile(path, nil)
+// activeTags returns the subset of candidates referenced by @if/@tag attributes in files.
+// CUE's cue/load rejects any passed tag not referenced in at least one file.
+func activeTags(files []string, candidates ...string) []string {
+	referenced := make(map[string]bool)
+	for _, p := range files {
+		file, err := parser.ParseFile(p, nil)
 		if err != nil {
 			continue
 		}

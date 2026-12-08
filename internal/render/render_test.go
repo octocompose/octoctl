@@ -917,3 +917,411 @@ x-octocompose:
 	require.Contains(t, string(res.YAML), "PENPOT_PUBLIC_URI: https://penpot.example.com")
 	require.Contains(t, string(res.YAML), "x-incus:")
 }
+
+func setupChartWithExtensions(t *testing.T, root string) string {
+	t.Helper()
+
+	writeFile(t, filepath.Join(root, "cue.mod", "module.cue"), `
+module: "github.com/octocompose/charts"
+language: {
+	version: "v0.18.0"
+}
+`)
+	writeFile(t, filepath.Join(root, "library", "clamav", "v1", "clamav.cue"), `
+package clamav
+
+#Service: {
+	image: *"docker.io/clamav/clamav:1.4" | string
+	...
+}
+`)
+
+	appDir := filepath.Join(root, "apps", "opencloud", "v1.0.0", "r1")
+	writeFile(t, filepath.Join(appDir, "chart.cue"), `
+package opencloud
+
+meta: {
+	name:       "opencloud"
+	appVersion: "1.0.0"
+	extensions: {
+		collabora: {
+			description: "Collabora Online office suite"
+			default:     true
+		}
+		clamav: {
+			description: "ClamAV antivirus scanner"
+		}
+		"web/drawio": {
+			description: "Draw.io web extension"
+		}
+	}
+}
+`)
+	writeFile(t, filepath.Join(appDir, "config.cue"), `
+package opencloud
+
+values: {
+	domain: string
+}
+`)
+	writeFile(t, filepath.Join(appDir, "services.cue"), `
+package opencloud
+
+import "strings"
+
+_opencloudVolumes: base: "opencloud-data:/var/lib/opencloud"
+_opencloudServices: notifications: true
+
+volumes: "opencloud-data": {}
+
+services: opencloud: {
+	image: *"docker.io/opencloudeu/opencloud-rolling:1.0.0" | string
+	volumes: [for _, v in _opencloudVolumes {v}]
+	environment: {
+		OC_DOMAIN:                 values.domain
+		START_ADDITIONAL_SERVICES: strings.Join([for k, enabled in _opencloudServices if enabled {k}], ",")
+	}
+}
+`)
+	// Extension: collabora (with @if(incus) overlay and extra values)
+	writeFile(t, filepath.Join(appDir, "extensions", "collabora", "collabora.cue"), `
+package opencloud
+
+values: collabora: {
+	domain: string
+}
+
+services: collabora: {
+	image: *"docker.io/collabora/code:24.04" | string
+	environment: {
+		domain: values.collabora.domain
+	}
+}
+`)
+	writeFile(t, filepath.Join(appDir, "extensions", "collabora", "collabora.incus.cue"), `
+@if(incus)
+
+package opencloud
+
+services: collabora: "x-incus": profiles: ["collabora"]
+`)
+	// Extension: clamav (imports library/, contributes to hidden structs + secret)
+	writeFile(t, filepath.Join(appDir, "extensions", "clamav", "clamav.cue"), `
+package opencloud
+
+import cl "github.com/octocompose/charts/library/clamav/v1:clamav"
+
+_opencloudVolumes: clamav: "clamav-socket:/var/run/clamav"
+_opencloudServices: antivirus: true
+
+volumes: "clamav-socket": {}
+
+secrets: clamav_token: {
+	file: *"./secrets/clamav_token" | string
+	"x-octocompose": generate: "hex:16"
+}
+
+services: clamav: cl.#Service & {
+	secrets: ["clamav_token"]
+}
+`)
+	// Extension: nested web/drawio with shared parent file in extensions/web/
+	writeFile(t, filepath.Join(appDir, "extensions", "web", "shared.cue"), `
+package opencloud
+
+_opencloudServices: web_extensions: true
+`)
+	writeFile(t, filepath.Join(appDir, "extensions", "web", "drawio", "drawio.cue"), `
+package opencloud
+
+services: drawio: {
+	image: *"docker.io/jgraph/drawio:latest" | string
+}
+`)
+	// Ignored files/dirs under extensions/
+	writeFile(t, filepath.Join(appDir, "extensions", ".hidden", "ignored.cue"), `package ignored`)
+	writeFile(t, filepath.Join(appDir, "extensions", "_internal", "ignored.cue"), `package ignored`)
+	writeFile(t, filepath.Join(appDir, "extensions", "only_tests", "foo_test.cue"), `package opencloud`)
+
+	return appDir
+}
+
+func TestDiscoverExtensions(t *testing.T) {
+	noExtDir := t.TempDir()
+	exts, err := render.DiscoverExtensions(noExtDir)
+	require.NoError(t, err)
+	require.Nil(t, exts)
+
+	repoRoot := t.TempDir()
+	appDir := setupChartWithExtensions(t, repoRoot)
+
+	exts, err = render.DiscoverExtensions(appDir)
+	require.NoError(t, err)
+	// extensions/web/ has shared.cue so it is also discovered; grouping-only dirs are skipped.
+	require.Equal(t, []string{"clamav", "collabora", "web", "web/drawio"}, exts)
+
+	// Grouping-only directory without .cue files is skipped.
+	groupOnlyDir := t.TempDir()
+	writeFile(t, filepath.Join(groupOnlyDir, "extensions", "web", "unzip", "unzip.cue"), `package app`)
+	exts, err = render.DiscoverExtensions(groupOnlyDir)
+	require.NoError(t, err)
+	require.Equal(t, []string{"web/unzip"}, exts)
+
+	// Non-directory extensions file returns an error.
+	badExtDir := t.TempDir()
+	writeFile(t, filepath.Join(badExtDir, "extensions"), "not a dir")
+	_, err = render.DiscoverExtensions(badExtDir)
+	require.Error(t, err)
+}
+
+func TestBuildChartWithExtensions(t *testing.T) {
+	base := t.TempDir()
+	appDir := setupChartWithExtensions(t, filepath.Join(base, "charts"))
+
+	// 1. Base chart without extensions ignores extensions/ (even though collabora requires values.collabora.domain).
+	baseDeploy := filepath.Join(base, "base-deploy")
+	writeFile(t, filepath.Join(baseDeploy, "compose.yaml"), `
+name: my-cloud
+x-octocompose:
+  chart: `+appDir+`
+  values:
+    domain: cloud.example.com
+`)
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:    baseDeploy,
+		Target: "default@docker",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(res.YAML), "OC_DOMAIN: cloud.example.com")
+	require.Contains(t, string(res.YAML), "START_ADDITIONAL_SERVICES: notifications")
+	require.NotContains(t, string(res.YAML), "collabora:")
+	require.NotContains(t, string(res.YAML), "clamav:")
+
+	// 2. Multiple extensions (collabora + clamav + web/drawio) unify in one instance.
+	fullDeploy := filepath.Join(base, "full-deploy")
+	writeFile(t, filepath.Join(fullDeploy, "compose.yaml"), `
+name: full-cloud
+x-octocompose:
+  chart: `+appDir+`
+  extensions:
+    - collabora
+    - clamav
+    - web/drawio
+  values:
+    domain: cloud.example.com
+    collabora:
+      domain: office.example.com
+`)
+	incusRes, err := render.Build(context.Background(), render.Options{
+		Cwd:    fullDeploy,
+		Target: "default@incus",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+	incusYAML := string(incusRes.YAML)
+	require.Contains(t, incusYAML, "collabora:")
+	require.Contains(t, incusYAML, "domain: office.example.com")
+	require.Contains(t, incusYAML, "x-incus:")
+	require.Contains(t, incusYAML, "clamav:")
+	require.Contains(t, incusYAML, "drawio:")
+	require.Contains(t, incusYAML, "clamav-socket:/var/run/clamav")
+	require.Contains(t, incusYAML, "opencloud-data:/var/lib/opencloud")
+	require.Contains(t, incusYAML, "antivirus")
+	require.Contains(t, incusYAML, "notifications")
+	require.Contains(t, incusYAML, "web_extensions")
+
+	// Podman target omits @if(incus) overlay inside collabora extension.
+	podmanRes, err := render.Build(context.Background(), render.Options{
+		Cwd:    fullDeploy,
+		Target: "default@podman",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+	require.NotContains(t, string(podmanRes.YAML), "x-incus:")
+
+	// 3. Unselected extension with @if(incus) does not break other extensions on incus target.
+	clamavOnly := filepath.Join(base, "clamav-only")
+	writeFile(t, filepath.Join(clamavOnly, "compose.yaml"), `
+name: clamav-cloud
+x-octocompose:
+  chart: `+appDir+`
+  extensions:
+    - clamav
+  values:
+    domain: cloud.example.com
+`)
+	clamRes, err := render.Build(context.Background(), render.Options{
+		Cwd:    clamavOnly,
+		Target: "default@incus",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(clamRes.YAML), "clamav:")
+	require.NotContains(t, string(clamRes.YAML), "collabora:")
+
+	// 4. Standalone chart without cue.mod works with extensions.
+	standaloneChart := filepath.Join(base, "standalone-chart")
+	writeFile(t, filepath.Join(standaloneChart, "chart.cue"), `
+package simple
+meta: name: "simple"
+services: app: image: "nginx:1.27"
+`)
+	writeFile(t, filepath.Join(standaloneChart, "extensions", "sidecar", "sidecar.cue"), `
+package simple
+services: sidecar: image: "busybox:1.36"
+`)
+	standaloneDeploy := filepath.Join(base, "standalone-deploy")
+	writeFile(t, filepath.Join(standaloneDeploy, "compose.yaml"), `
+name: simple-app
+x-octocompose:
+  chart: `+standaloneChart+`
+  extensions:
+    - sidecar
+`)
+	sRes, err := render.Build(context.Background(), render.Options{
+		Cwd:    standaloneDeploy,
+		Target: "default@docker",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(sRes.YAML), "sidecar:")
+}
+
+func TestBuildChartExtensionErrors(t *testing.T) {
+	base := t.TempDir()
+	appDir := setupChartWithExtensions(t, filepath.Join(base, "charts"))
+
+	t.Run("unknown extension returns ErrUnknownExtension with available list", func(t *testing.T) {
+		cwd := t.TempDir()
+		writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: bad-ext
+x-octocompose:
+  chart: `+appDir+`
+  extensions: [collaobra]
+  values:
+    domain: cloud.example.com
+`)
+		_, err := render.Build(context.Background(), render.Options{
+			Cwd:    cwd,
+			Target: "default@docker",
+			DryRun: true,
+		})
+		require.ErrorIs(t, err, render.ErrUnknownExtension)
+		require.Contains(t, err.Error(), "collabora")
+	})
+
+	t.Run("duplicate extension is rejected", func(t *testing.T) {
+		cwd := t.TempDir()
+		writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: dup-ext
+x-octocompose:
+  chart: `+appDir+`
+  extensions: [clamav, clamav]
+  values:
+    domain: cloud.example.com
+`)
+		_, err := render.Build(context.Background(), render.Options{
+			Cwd:    cwd,
+			Target: "default@docker",
+			DryRun: true,
+		})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "duplicate")
+	})
+
+	t.Run("path traversal in extension name is rejected", func(t *testing.T) {
+		for _, bad := range []string{"../other", "/abs", "a\\b", "", "clamav/"} {
+			cwd := t.TempDir()
+			writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: bad-path
+x-octocompose:
+  chart: `+appDir+`
+  extensions: ["`+strings.ReplaceAll(bad, `\`, `\\`)+`"]
+  values:
+    domain: cloud.example.com
+`)
+			_, err := render.Build(context.Background(), render.Options{
+				Cwd:    cwd,
+				Target: "default@docker",
+				DryRun: true,
+			})
+			require.Error(t, err, "ext=%q", bad)
+		}
+	})
+
+	t.Run("wrong package name in extension fails", func(t *testing.T) {
+		badChart := t.TempDir()
+		writeFile(t, filepath.Join(badChart, "chart.cue"), `
+package myapp
+meta: name: "myapp"
+services: app: image: "nginx:1.27"
+`)
+		writeFile(t, filepath.Join(badChart, "extensions", "wrongpkg", "wrong.cue"), `
+package otherpkg
+services: extra: image: "busybox:1.36"
+`)
+		cwd := t.TempDir()
+		writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: wrong-pkg
+x-octocompose:
+  chart: `+badChart+`
+  extensions: [wrongpkg]
+`)
+		_, err := render.Build(context.Background(), render.Options{
+			Cwd:    cwd,
+			Target: "default@docker",
+			DryRun: true,
+		})
+		require.Error(t, err)
+	})
+
+	t.Run("extensions without chart is rejected", func(t *testing.T) {
+		cwd := t.TempDir()
+		writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: no-chart
+x-octocompose:
+  extensions: [collabora]
+services:
+  app:
+    image: nginx:1.27
+`)
+		_, err := render.Build(context.Background(), render.Options{
+			Cwd:    cwd,
+			Target: "default@docker",
+			DryRun: true,
+		})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "requires x-octocompose.chart")
+	})
+}
+
+func TestBuildYAMLWithInclude(t *testing.T) {
+	cwd := t.TempDir()
+	writeFile(t, filepath.Join(cwd, "monitoring.yaml"), `
+services:
+  prometheus:
+    image: prom/prometheus:v2
+    volumes:
+      - ./prom.yml:/etc/prometheus/prometheus.yml:ro
+`)
+	writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: with-include
+include:
+  - ./monitoring.yaml
+services:
+  app:
+    image: nginx:1.27
+`)
+
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:    cwd,
+		Target: "default@docker",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+	out := string(res.YAML)
+	require.NotContains(t, out, "include:")
+	require.Contains(t, out, "prometheus:")
+	require.Contains(t, out, filepath.Join(cwd, "prom.yml")+":/etc/prometheus/prometheus.yml:ro")
+}

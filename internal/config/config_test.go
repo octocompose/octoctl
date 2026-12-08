@@ -490,3 +490,172 @@ package deploy
 	require.Equal(t, "podman", gotCUE.Operator)
 	require.Equal(t, []string{"age1cue"}, gotCUE.Age.Recipients)
 }
+
+func TestLoadYAMLInclude(t *testing.T) {
+	t.Run("merges string, object path, list path, nested includes, and operator overlay in order", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "parts", "nested"), 0o750))
+
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "parts", "nested", "deep.yaml"), []byte(`
+services:
+  app:
+    environment:
+      ORDER: deep
+      DEEP: "yes"
+  metrics:
+    image: prom/prometheus:v2
+`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "parts", "base-inc.yaml"), []byte(`
+include:
+  - ./nested/deep.yaml
+services:
+  app:
+    environment:
+      ORDER: base-inc
+      FROM_BASE_INC: "yes"
+x-octocompose:
+  octoctl:
+    operator: incus
+    age:
+      recipients: ["age1included"]
+`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "extra-a.yaml"), []byte(`
+services:
+  app:
+    environment:
+      ORDER: extra-a
+      A: "1"
+`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "extra-b.yaml"), []byte(`
+services:
+  app:
+    environment:
+      ORDER: extra-b
+      B: "2"
+`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(`
+name: inc-demo
+include:
+  - ./parts/base-inc.yaml
+  - path: ./extra-a.yaml
+  - path:
+      - ./extra-b.yaml
+services:
+  app:
+    image: nginx:1.27
+    environment:
+      ORDER: main
+`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "incus-extra.yaml"), []byte(`
+services:
+  app:
+    environment:
+      INCUS_INC: "yes"
+      ORDER: incus-inc
+`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.incus.yaml"), []byte(`
+include:
+  - ./incus-extra.yaml
+services:
+  app:
+    environment:
+      ORDER: overlay
+`), 0o600))
+
+		in, err := config.Discover(dir, "incus")
+		require.NoError(t, err)
+		data, err := config.LoadYAML(in.BaseFile, in.OverlayFile)
+		require.NoError(t, err)
+		require.NotContains(t, string(data), "include:")
+
+		var parsed struct {
+			Name     string `yaml:"name"`
+			Services struct {
+				App struct {
+					Image       string            `yaml:"image"`
+					Environment map[string]string `yaml:"environment"`
+				} `yaml:"app"`
+				Metrics struct {
+					Image string `yaml:"image"`
+				} `yaml:"metrics"`
+			} `yaml:"services"`
+		}
+		require.NoError(t, yaml.Unmarshal(data, &parsed))
+		require.Equal(t, "inc-demo", parsed.Name)
+		require.Equal(t, "nginx:1.27", parsed.Services.App.Image)
+		require.Equal(t, "prom/prometheus:v2", parsed.Services.Metrics.Image)
+		require.Equal(t, map[string]string{
+			"DEEP":          "yes",
+			"FROM_BASE_INC": "yes",
+			"A":             "1",
+			"B":             "2",
+			"INCUS_INC":     "yes",
+			"ORDER":         "overlay",
+		}, parsed.Services.App.Environment)
+
+		// LoadDeploymentOctoctl picks up x-octocompose.octoctl from included files.
+		oct, err := config.LoadDeploymentOctoctl(dir, "incus")
+		require.NoError(t, err)
+		require.Equal(t, "incus", oct.Operator)
+		require.Equal(t, []string{"age1included"}, oct.Age.Recipients)
+	})
+
+	t.Run("rejects include cycle", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include:\n  - ./a.yaml\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("include:\n  - ./b.yaml\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "b.yaml"), []byte("include:\n  - ./a.yaml\n"), 0o600))
+
+		in, err := config.Discover(dir, "")
+		require.NoError(t, err)
+		_, err = config.LoadYAML(in.BaseFile, in.OverlayFile)
+		require.ErrorIs(t, err, config.ErrIncludeCycle)
+	})
+
+	t.Run("rejects missing included file", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include:\n  - ./missing.yaml\n"), 0o600))
+
+		in, err := config.Discover(dir, "")
+		require.NoError(t, err)
+		_, err = config.LoadYAML(in.BaseFile, in.OverlayFile)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+
+	t.Run("rejects parent traversal and symlink escapes outside cwd", func(t *testing.T) {
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "app")
+		require.NoError(t, os.MkdirAll(dir, 0o750))
+		outside := filepath.Join(parent, "secret.yaml")
+		require.NoError(t, os.WriteFile(outside, []byte("services:\n  x:\n    image: nginx\n"), 0o600))
+
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include:\n  - ../secret.yaml\n"), 0o600))
+		in, err := config.Discover(dir, "")
+		require.NoError(t, err)
+		_, err = config.LoadYAML(in.BaseFile, in.OverlayFile)
+		require.ErrorIs(t, err, config.ErrInvalidInclude)
+
+		require.NoError(t, os.Symlink(outside, filepath.Join(dir, "escape.yaml")))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include:\n  - ./escape.yaml\n"), 0o600))
+		_, err = config.LoadYAML(in.BaseFile, in.OverlayFile)
+		require.Error(t, err)
+	})
+
+	t.Run("rejects unsupported include object fields", func(t *testing.T) {
+		for _, body := range []string{
+			"include:\n  - path: ./a.yaml\n    env_file: ./.env\n",
+			"include:\n  - path: ./a.yaml\n    project_directory: .\n",
+			"include: ./a.yaml\n",
+			"include:\n  - path: []\n",
+			"include:\n",
+		} {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("services: {}\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(body), 0o600))
+			in, err := config.Discover(dir, "")
+			require.NoError(t, err)
+			_, err = config.LoadYAML(in.BaseFile, in.OverlayFile)
+			require.ErrorIs(t, err, config.ErrInvalidInclude)
+		}
+	})
+}

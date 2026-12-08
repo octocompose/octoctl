@@ -49,6 +49,8 @@ charts/
       config.cue                    # values: { ... } schema with *defaults
       services.cue                  # services, secrets, networks, volumes
       services.incus.cue            # optional engine file (@if(incus))
+      extensions/                   # optional chart extensions (same CUE package)
+        <name>/
       examples/
         default.yaml                # validated by octo chart push and CI
 ```

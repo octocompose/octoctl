@@ -41,6 +41,34 @@ top of the base file when present — for example `compose.incus.yaml`,
 Overlay merging uses explicit override semantics: maps merge recursively, while
 scalars and lists replace cleanly (no implicit list concatenation).
 
+### Local YAML fragments (`include:`)
+
+To split user-owned overrides or extra local services across multiple YAML
+files, use standard Compose Spec `include:` in `compose.yaml` (or in an operator
+overlay):
+
+```yaml
+name: my-cloud
+
+include:
+  - ./monitoring.yaml
+  - path: ./local-overrides.yaml
+
+x-octocompose:
+  chart: github.com/octocompose/charts/apps/opencloud
+```
+
+- Supports string entries (`- ./extra.yaml`) and object entries with `path:`
+  (string or list of strings). Unsupported Compose Spec object keys (`env_file`,
+  `project_directory`) fail explicitly.
+- Nested `include:` paths resolve relative to the including file, and all
+  included files must remain inside the deployment directory (cycles and
+  `..`/symlink escapes are rejected).
+- Merge order: included files in order -> `compose.yaml` ->
+  `<stem>.<operator>.yaml`, so the main file overrides includes and the operator
+  overlay wins last. `include:` is stripped from rendered
+  `builds/<target>/<project>/compose.yaml` output.
+
 ### Multi-target `compose.cue`
 
 For multi-target fleets where target-specific values (domains, replicas,
@@ -56,6 +84,9 @@ name: my-penpot
 
 x-octocompose:
   chart: github.com/octocompose/charts/apps/penpot
+  extensions:
+    - collabora
+    - web/drawio
   values:
     public_uri: https://penpot.example.com
   octoctl:
@@ -75,11 +106,12 @@ x-octocompose:
         - ~/.config/octocompose/identities/default.key
 ```
 
-| Field     | Purpose                                                                                                     |
-| --------- | ----------------------------------------------------------------------------------------------------------- |
-| `chart`   | Optional chart reference (local path `./...`, `../...`, `/...` or Git chart ref). Omit for standalone mode. |
-| `values`  | Map unified against the chart's `values:` CUE schema.                                                       |
-| `octoctl` | Per-deployment `octoctl` runtime settings; overrides global `~/.config/octocompose/config.yaml`.            |
+| Field        | Purpose                                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------------------------- |
+| `chart`      | Optional chart reference (local path `./...`, `../...`, `/...` or Git chart ref). Omit for standalone mode. |
+| `extensions` | Optional list of chart extensions from `<chart>/extensions/` to enable (requires `chart`).                  |
+| `values`     | Map unified against the chart's `values:` CUE schema.                                                       |
+| `octoctl`    | Per-deployment `octoctl` runtime settings; overrides global `~/.config/octocompose/config.yaml`.            |
 
 ## Global configuration
 

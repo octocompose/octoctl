@@ -59,7 +59,7 @@ func runPush(ctx context.Context, eng *octo.Engine, versionDir string, remote st
 	}
 	relDir = filepath.ToSlash(relDir)
 
-	err = validateCUEPackage(versionDir)
+	err = validateChartDir(versionDir)
 	if err != nil {
 		return fmt.Errorf("validating CUE in %s: %w", versionDir, err)
 	}

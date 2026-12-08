@@ -198,6 +198,65 @@ services: web: "x-octocompose": init: [
 ]
 ```
 
+### Optional extensions (`extensions/`)
+
+Charts can ship optional modules as subdirectories under `extensions/<name>/`
+(including nested groups such as `extensions/web/drawio/` -> `web/drawio`) using
+the **same CUE package name** as the parent release directory:
+
+```text
+apps/opencloud/v1.0.0/r1/
+  chart.cue
+  config.cue
+  services.cue
+  extensions/
+    collabora/
+      collabora.cue         # package opencloud
+      collabora.incus.cue   # optional @if(incus) overlay
+    web/
+      drawio/
+        drawio.cue          # package opencloud -> enabled as "web/drawio"
+```
+
+- Every directory under `extensions/` containing at least one loadable `.cue`
+  file is auto-discovered; grouping-only directories without `.cue` files are
+  skipped.
+- Optionally document descriptions and `octo init` defaults under
+  `meta.extensions` in `chart.cue`:
+
+```cue
+meta: {
+	name:       "opencloud"
+	appVersion: "1.0.0"
+	extensions: {
+		collabora: {
+			description: "Collabora Online office suite"
+			default:     true
+		}
+		"web/drawio": {
+			description: "Draw.io web extension"
+		}
+	}
+}
+```
+
+- `octoctl` loads the base chart and all enabled extensions in **one single CUE
+  instance**, so hidden structs can aggregate shared lists or joined strings
+  across extensions before comprehensions evaluate:
+
+```cue
+// In r1/services.cue
+_opencloudVolumes: base: "opencloud-data:/var/lib/opencloud"
+services: opencloud: volumes: [for _, v in _opencloudVolumes {v}]
+
+// In r1/extensions/clamav/clamav.cue
+_opencloudVolumes: clamav: "clamav-socket:/var/run/clamav"
+```
+
+- `octo chart push`, `octo chart merge`, and `octo chart version` validate the
+  base chart, every discovered extension against base, and every key in
+  `meta.extensions`.
+
 ### `examples/default.yaml`
 
 Every app version directory should include at least one sample user file under
