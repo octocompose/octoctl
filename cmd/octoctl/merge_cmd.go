@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/url"
 	"os"
@@ -626,16 +627,12 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 				errImmutabilityViolation, e.path, e.status)
 		}
 
-		parts := strings.Split(e.path, "/")
-		if len(parts) < 5 {
-			continue
-		}
-		ver, parseErr := git.ParseVersion(parts[2] + "/" + parts[3])
-		if parseErr != nil || ver.Revision < 1 {
+		_, chartDir, ver, ok := git.ParseChartPath(e.path)
+		if !ok {
 			continue
 		}
 
-		appSet[strings.Join(parts[:4], "/")] = struct{}{}
+		appSet[chartDir+"/"+ver.String()] = struct{}{}
 	}
 
 	newApps := slices.Sorted(maps.Keys(appSet))
@@ -655,33 +652,34 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 
 func validateAllApps(repoRoot string) error {
 	appsDir := filepath.Join(repoRoot, "apps")
-	entries, err := os.ReadDir(appsDir)
-	if err != nil {
-		if os.IsNotExist(err) {
+	err := filepath.WalkDir(appsDir, func(dir string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if os.IsNotExist(walkErr) && dir == appsDir {
+				return nil
+			}
+			return walkErr
+		}
+		if !d.IsDir() {
 			return nil
 		}
-		return err
-	}
-
-	for _, app := range entries {
-		if !app.IsDir() {
-			continue
-		}
-		appPath := filepath.Join(appsDir, app.Name())
-		versions, discErr := git.DiscoverVersions(appPath)
+		versions, discErr := git.DiscoverVersions(dir)
 		if discErr != nil {
 			return discErr
 		}
 		for _, v := range versions {
-			verDir := filepath.Join(appPath, v.Semver, fmt.Sprintf("r%d", v.Revision))
-			err = validateChartDir(verDir)
+			verDir := filepath.Join(dir, v.Semver, fmt.Sprintf("r%d", v.Revision))
+			relDir, relErr := filepath.Rel(repoRoot, verDir)
+			if relErr != nil {
+				return relErr
+			}
+			err := validateChartDir(verDir)
 			if err != nil {
-				return fmt.Errorf("apps/%s/%s: %w", app.Name(), v.String(), err)
+				return fmt.Errorf("%s: %w", filepath.ToSlash(relDir), err)
 			}
 		}
-	}
-
-	return nil
+		return nil
+	})
+	return err
 }
 
 func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, isFF bool) ([]signerChange, error) {

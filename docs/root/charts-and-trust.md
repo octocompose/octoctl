@@ -57,6 +57,9 @@ charts/
           compose.yaml            # full deployment, for extensions/octoctl/multi-chart
 ```
 
+- **Fixed kind segments, free depth below:** `apps/` and `library/` are the
+  only fixed path segments; below them any depth is allowed, and a release is
+  the directory ending in `<semver>/r<N>` (e.g. `apps/vendor/immich/v3.4.2/r1`).
 - **Two-level `<semver>/r<N>` versioning:** Parent directories are pure SemVer
   2.0 (`v2.19.5`, `v2.19.5-beta.1`), ordered with standard `semver.Compare`;
   `r<N>` tie-breaks on the integer revision (`r1 < r2 < r10`).

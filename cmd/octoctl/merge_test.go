@@ -59,10 +59,19 @@ func setupMergeFixture(t *testing.T) mergeTestFixture {
 	testutil.RunGit(t, maintRepo, "remote", "add", "origin", bareOrigin)
 	require.NoError(t, trust.WriteSigner(filepath.Join(maintRepo, "signers"), "maint/key1.pub", maintPub))
 
-	// Bootstrap an existing released app v1.0.0/r1 on main.
+	// Bootstrap existing released apps on main: flat apps/myapp/v1.0.0/r1 and
+	// nested apps/vendor/demo/v1.0.0/r1.
 	v1r1 := filepath.Join(maintRepo, "apps", "myapp", "v1.0.0", "r1")
 	out.Reset()
 	eng = octo.NewEngine(maintRepo, []string{"octo", "chart", "init", v1r1})
+	eng.GlobalConfigPath = ""
+	eng.Out = &out
+	eng.Err = &errBuf
+	require.NoError(t, run(context.Background(), eng))
+
+	nestedV1R1 := filepath.Join(maintRepo, "apps", "vendor", "demo", "v1.0.0", "r1")
+	out.Reset()
+	eng = octo.NewEngine(maintRepo, []string{"octo", "chart", "init", nestedV1R1})
 	eng.GlobalConfigPath = ""
 	eng.Out = &out
 	eng.Err = &errBuf
@@ -303,7 +312,30 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "example examples/default/values.yaml failed validation")
 
-	// 6. A compose.yaml example with a bare (unpinned) ref is rejected.
+	// 6. A new nested release apps/vendor/demo/v1.0.0/r2 is accepted as new.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-nested-new", "origin/main")
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "vendor", "demo", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	testutil.RunGit(t, f.contribRepo, "add", "apps/vendor/demo/v1.0.0/r2")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(demo): add nested r2")
+	pushPRBranch(t, f.contribRepo, 16, "pr-nested-new")
+
+	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "16")
+	require.NoError(t, err)
+	assert.Contains(t, out, "apps/vendor/demo/v1.0.0/r2")
+
+	// 7. Adding a file into the already-released nested r1/ fails with errAlreadyPublished.
+	testutil.RunGit(t, f.contribRepo, "fetch", "origin")
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-nested-existing", "origin/main")
+	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "apps", "vendor", "demo", "v1.0.0", "r1", "extra.txt"), []byte("hi\n"), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "apps/vendor/demo/v1.0.0/r1/extra.txt")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "add file into nested r1")
+	pushPRBranch(t, f.contribRepo, 17, "pr-nested-existing")
+
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "17")
+	require.ErrorIs(t, err, errAlreadyPublished)
+
+	// 8. A compose.yaml example with a bare (unpinned) ref is rejected.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-bare-ref", "origin/main")
 	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
@@ -525,4 +557,28 @@ func TestOctoChartMergeGitHubMetadata(t *testing.T) {
 	commitBody := testutil.RunGit(t, f.bareOrigin, "show", "-s", "--format=%B", originHead)
 	assert.Contains(t, commitBody, "feat(myapp): release r2 (#42)")
 	assert.Contains(t, commitBody, "Co-authored-by: octocat <12345+octocat@users.noreply.github.com>")
+}
+
+func TestValidateAllAppsNested(t *testing.T) {
+	repo := t.TempDir()
+	writeChart := func(rel string, body string) {
+		dir := filepath.Join(repo, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(dir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "chart.cue"), []byte(body), 0o600))
+	}
+
+	// No apps/ directory at all is fine.
+	require.NoError(t, validateAllApps(repo))
+
+	writeChart("apps/flat/v1.0.0/r1", "package flat\n\nmeta: name: \"flat\"\n")
+	require.NoError(t, validateAllApps(repo))
+
+	// A broken nested chart must fail and name the full nested release dir.
+	writeChart("apps/vendor/nested/v1.0.0/r1", "package nested\n{{{ broken cue\n")
+	err := validateAllApps(repo)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "apps/vendor/nested/v1.0.0/r1")
+
+	writeChart("apps/vendor/nested/v1.0.0/r1", "package nested\n\nmeta: name: \"nested\"\n")
+	require.NoError(t, validateAllApps(repo))
 }
