@@ -135,7 +135,7 @@ func runUpgrade(
 		return err
 	}
 
-	_, updatedSigners, err := trust.VerifyChain(ctx, repoDir, oldPin.Revision, newRev, trustedSigners)
+	_, _, err = trust.VerifyChain(ctx, repoDir, oldPin.Revision, newRev, trustedSigners)
 	if err != nil {
 		return fmt.Errorf("verifying upgrade trust chain for %s: %w", ref.Repo, err)
 	}
@@ -200,25 +200,32 @@ func runUpgrade(
 		return err
 	}
 
+	signersDir := trust.SignersDir(eng.Cwd, ref.Repo)
+	newSignersHash, signersSynced, err := syncSignersOnHashChange(ctx, repoDir, newRev, signersDir, oldPin.SignersHash)
+	if err != nil {
+		return fmt.Errorf("syncing signers for %s@%s: %w", ref.Repo, shortRev(newRev), err)
+	}
+
 	rollback := func(completed int, lastVer git.Version) {
 		_ = git.WriteTargetVersion(eng.Cwd, target, ref.Repo, ref.Subpath, lastVer)
 		if completed == 0 {
 			_ = git.WriteSourcePin(eng.Cwd, ref.Repo, oldPin)
-			_ = trust.ReplaceSigners(trust.SignersDir(eng.Cwd, ref.Repo), trustedSigners)
+			if signersSynced {
+				_ = trust.ReplaceSigners(signersDir, trustedSigners)
+			}
 		}
 	}
 
-	err = trust.ReplaceSigners(trust.SignersDir(eng.Cwd, ref.Repo), updatedSigners)
-	if err != nil {
-		return err
-	}
 	err = git.WriteSourcePin(eng.Cwd, ref.Repo, git.SourcePin{
-		URL:      oldPin.URL,
-		Branch:   branch,
-		Revision: newRev,
+		URL:         oldPin.URL,
+		Branch:      branch,
+		Revision:    newRev,
+		SignersHash: newSignersHash,
 	})
 	if err != nil {
-		_ = trust.ReplaceSigners(trust.SignersDir(eng.Cwd, ref.Repo), trustedSigners)
+		if signersSynced {
+			_ = trust.ReplaceSigners(signersDir, trustedSigners)
+		}
 		return err
 	}
 

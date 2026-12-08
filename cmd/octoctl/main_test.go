@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 	"github.com/stretchr/testify/require"
@@ -255,7 +256,7 @@ secrets:
 	require.Contains(t, diffChanged, "+    image: harbor.example.com/dockerhub/library/nginx:1.27")
 }
 
-func TestOctoTrustAndChartSyncSigners(t *testing.T) {
+func TestOctoTrustCRUD(t *testing.T) {
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	sshPub, err := ssh.NewPublicKey(pub)
@@ -267,10 +268,6 @@ func TestOctoTrustAndChartSyncSigners(t *testing.T) {
 		case "/users/jochumdev/ssh_signing_keys":
 			_ = json.NewEncoder(w).Encode([]trust.GitHubKey{
 				{ID: 1, Title: "yubikey-1", Key: pubLine},
-			})
-		case "/repos/octocompose/charts/collaborators":
-			_ = json.NewEncoder(w).Encode([]map[string]string{
-				{"login": "jochumdev"},
 			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -302,25 +299,26 @@ func TestOctoTrustAndChartSyncSigners(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "pinned 1 key(s)")
 
-	// List displays the pinned key fingerprint.
+	// List displays the pinned key fingerprint and active status.
 	listed, err := runCmd("", "octo", "trust", "list", "github.com/octocompose/charts")
 	require.NoError(t, err)
 	require.Contains(t, listed, "jochumdev/key-1.pub")
 	require.Contains(t, listed, ssh.FingerprintSHA256(sshPub))
+	require.Contains(t, listed, "\tactive")
 
-	// Remove deletes the signer.
-	_, err = runCmd("", "octo", "trust", "remove", "github.com/octocompose/charts", "jochumdev")
+	// When a revocation sidecar exists, list displays revoked until <RFC3339>.
+	revokedUntil := time.Date(2026, 12, 8, 2, 0, 0, 0, time.UTC)
+	require.NoError(t, trust.WriteRevocation(trust.SignersDir(cwd, "github.com/octocompose/charts"), "jochumdev/key-1.pub", revokedUntil, "rotated"))
+	listedRevoked, err := runCmd("", "octo", "trust", "list", "github.com/octocompose/charts")
+	require.NoError(t, err)
+	require.Contains(t, listedRevoked, "revoked until 2026-12-08T02:00:00Z")
+
+	// Remove deletes both the signer and its .revoked sidecar so no orphan remains.
+	_, err = runCmd("", "octo", "trust", "remove", "github.com/octocompose/charts", "jochumdev/key-1.pub")
 	require.NoError(t, err)
 	listedAfter, err := runCmd("", "octo", "trust", "list", "github.com/octocompose/charts")
 	require.NoError(t, err)
 	require.Empty(t, listedAfter)
-
-	// chart signers sync syncs root signers/ directory in a chart repo.
-	chartRepo := t.TempDir()
-	out, err = runCmd("", "octo", "chart", "signers", "sync", "--github", "octocompose/charts", "--dir", chartRepo)
-	require.NoError(t, err)
-	require.Contains(t, out, "synced 1 signing key(s)")
-	require.FileExists(t, filepath.Join(chartRepo, "signers", "jochumdev", "key-1.pub"))
 }
 
 func TestSelfUpdateWritableAndRegistration(t *testing.T) {
@@ -385,6 +383,7 @@ func TestOctoUnknownSubcommandReturnsError(t *testing.T) {
 		{[]string{"octo", "trust", "bogus"}, `unknown command "bogus" for "octoctl octo trust"`},
 		{[]string{"octo", "chart", "bogus"}, `unknown command "bogus" for "octoctl octo chart"`},
 		{[]string{"octo", "chart", "sync-signers"}, `unknown command "sync-signers" for "octoctl octo chart"`},
+		{[]string{"octo", "chart", "signers", "sync"}, `unknown command "sync" for "octoctl octo chart signers"`},
 		{[]string{"octo", "chart", "signers", "bogus"}, `unknown command "bogus" for "octoctl octo chart signers"`},
 	}
 

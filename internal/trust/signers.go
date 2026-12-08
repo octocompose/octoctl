@@ -9,15 +9,119 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
 // Signer represents one trusted SSH public key loaded from a .pub file under signers/.
 type Signer struct {
-	Name        string
-	Fingerprint string
-	Raw         string
+	Name         string
+	Fingerprint  string
+	Raw          string
+	RevokedAt    time.Time
+	RevokeReason string
+}
+
+// Revoked reports whether s has been revoked.
+func (s Signer) Revoked() bool {
+	return !s.RevokedAt.IsZero()
+}
+
+type revocationEntry struct {
+	until  time.Time
+	reason string
+}
+
+// ParseRevocation parses a .pub.revoked sidecar file (line 1: RFC 3339 UTC, optional line 2: reason).
+func ParseRevocation(data []byte) (time.Time, string, error) {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" {
+		return time.Time{}, "", fmt.Errorf("%w: empty revocation file", ErrInvalidRevocation)
+	}
+
+	lines := strings.Split(strings.ReplaceAll(trimmed, "\r\n", "\n"), "\n")
+	line1 := strings.TrimSpace(lines[0])
+	if !strings.HasSuffix(line1, "Z") {
+		return time.Time{}, "", fmt.Errorf("%w: timestamp %q must be RFC 3339 UTC ending in Z", ErrInvalidRevocation, line1)
+	}
+
+	ts, err := time.Parse(time.RFC3339, line1)
+	if err != nil {
+		return time.Time{}, "", fmt.Errorf("%w: parsing timestamp %q: %w", ErrInvalidRevocation, line1, err)
+	}
+
+	var reason string
+	if len(lines) > 1 {
+		reason = strings.TrimSpace(lines[1])
+	}
+
+	return ts.UTC(), reason, nil
+}
+
+// WriteRevocation atomically writes <dir>/<signerRel>.revoked (0644) with RFC 3339 UTC timestamp and optional reason.
+func WriteRevocation(dir string, signerRel string, until time.Time, reason string) error {
+	cleanRel := filepath.ToSlash(filepath.Clean(signerRel))
+	if cleanRel == "." || cleanRel == ".." || strings.HasPrefix(cleanRel, "../") || strings.HasPrefix(cleanRel, "/") {
+		return fmt.Errorf("invalid signer path %q", signerRel)
+	}
+	if !strings.HasSuffix(cleanRel, ".pub") {
+		cleanRel += ".pub"
+	}
+	if until.IsZero() {
+		return fmt.Errorf("%w: revocation timestamp is required", ErrInvalidRevocation)
+	}
+
+	trimmedReason := strings.TrimSpace(reason)
+	if strings.ContainsAny(trimmedReason, "\r\n") {
+		return fmt.Errorf("%w: revocation reason must be a single line", ErrInvalidRevocation)
+	}
+
+	var content strings.Builder
+	content.WriteString(until.UTC().Truncate(time.Second).Format(time.RFC3339))
+	content.WriteByte('\n')
+	if trimmedReason != "" {
+		content.WriteString(trimmedReason)
+		content.WriteByte('\n')
+	}
+
+	dest := filepath.Join(dir, filepath.FromSlash(cleanRel+".revoked"))
+	err := os.MkdirAll(filepath.Dir(dest), 0o750)
+	if err != nil {
+		return fmt.Errorf("creating signer dir: %w", err)
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".revoked-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+
+	_, err = tmp.WriteString(content.String())
+	if err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	err = tmp.Chmod(0o644)
+	if err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	err = tmp.Close()
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+
+	err = os.Rename(tmpPath, dest)
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+
+	return nil
 }
 
 // SignersDir returns the per-repo trust directory octocompose/signers/<repo> under cwd.
@@ -25,7 +129,7 @@ func SignersDir(cwd string, repo string) string {
 	return filepath.Join(cwd, "octocompose", "signers", filepath.FromSlash(repo))
 }
 
-// LoadSigners recursively reads all *.pub files under dir (returning empty if dir is absent).
+// LoadSigners recursively reads all *.pub and *.pub.revoked files under dir (returning empty if dir is absent).
 func LoadSigners(dir string) ([]Signer, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -37,39 +141,51 @@ func LoadSigners(dir string) ([]Signer, error) {
 	defer func() { _ = root.Close() }()
 
 	var signers []Signer
+	revocations := map[string]revocationEntry{}
+
 	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.IsDir() || filepath.Ext(d.Name()) != ".pub" {
+		if d.IsDir() {
 			return nil
 		}
 
-		data, err := root.ReadFile(rel)
-		if err != nil {
-			return fmt.Errorf("reading signer %s: %w", rel, err)
+		slashRel := filepath.ToSlash(rel)
+		switch {
+		case strings.HasSuffix(d.Name(), ".pub.revoked"):
+			data, readErr := root.ReadFile(rel)
+			if readErr != nil {
+				return fmt.Errorf("reading revocation %s: %w", rel, readErr)
+			}
+			until, reason, parseErr := ParseRevocation(data)
+			if parseErr != nil {
+				return fmt.Errorf("parsing revocation %s: %w", rel, parseErr)
+			}
+			pubRel := strings.TrimSuffix(slashRel, ".revoked")
+			revocations[pubRel] = revocationEntry{until: until, reason: reason}
+		case filepath.Ext(d.Name()) == ".pub":
+			data, readErr := root.ReadFile(rel)
+			if readErr != nil {
+				return fmt.Errorf("reading signer %s: %w", rel, readErr)
+			}
+			signer, parseErr := ParseSigner(slashRel, data)
+			if parseErr != nil {
+				return fmt.Errorf("parsing signer %s: %w", rel, parseErr)
+			}
+			signers = append(signers, signer)
 		}
 
-		signer, err := ParseSigner(filepath.ToSlash(rel), data)
-		if err != nil {
-			return fmt.Errorf("parsing signer %s: %w", rel, err)
-		}
-
-		signers = append(signers, signer)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	sort.Slice(signers, func(i, j int) bool {
-		return signers[i].Name < signers[j].Name
-	})
-
-	return signers, nil
+	return applyRevocations(signers, revocations)
 }
 
-// LoadSignersFromGitTree loads all signers/**/*.pub blobs from commit rev without checking out files.
+// LoadSignersFromGitTree loads all signers/**/*.pub and *.pub.revoked blobs from commit rev without checking out files.
 func LoadSignersFromGitTree(ctx context.Context, repoDir string, rev string) ([]Signer, error) {
 	out, err := runGit(ctx, repoDir, "ls-tree", "-r", "--name-only", rev, "--", "signers")
 	if err != nil {
@@ -77,22 +193,76 @@ func LoadSignersFromGitTree(ctx context.Context, repoDir string, rev string) ([]
 	}
 
 	var signers []Signer
+	revocations := map[string]revocationEntry{}
+
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line == "" || !strings.HasSuffix(line, ".pub") {
+		if line == "" {
 			continue
 		}
 
-		blob, err := runGit(ctx, repoDir, "cat-file", "blob", rev+":"+line)
-		if err != nil {
-			return nil, fmt.Errorf("reading %s at %s: %w", line, rev, err)
+		switch {
+		case strings.HasSuffix(line, ".pub.revoked"):
+			blob, readErr := runGit(ctx, repoDir, "cat-file", "blob", rev+":"+line)
+			if readErr != nil {
+				return nil, fmt.Errorf("reading %s at %s: %w", line, rev, readErr)
+			}
+			until, reason, parseErr := ParseRevocation(blob)
+			if parseErr != nil {
+				return nil, fmt.Errorf("parsing %s at %s: %w", line, rev, parseErr)
+			}
+			name := strings.TrimSuffix(strings.TrimPrefix(line, "signers/"), ".revoked")
+			revocations[name] = revocationEntry{until: until, reason: reason}
+		case strings.HasSuffix(line, ".pub"):
+			blob, readErr := runGit(ctx, repoDir, "cat-file", "blob", rev+":"+line)
+			if readErr != nil {
+				return nil, fmt.Errorf("reading %s at %s: %w", line, rev, readErr)
+			}
+			name := strings.TrimPrefix(line, "signers/")
+			signer, parseErr := ParseSigner(name, blob)
+			if parseErr != nil {
+				return nil, fmt.Errorf("parsing %s at %s: %w", line, rev, parseErr)
+			}
+			signers = append(signers, signer)
 		}
+	}
 
-		name := strings.TrimPrefix(line, "signers/")
-		signer, err := ParseSigner(name, blob)
-		if err != nil {
-			return nil, fmt.Errorf("parsing %s at %s: %w", line, rev, err)
+	return applyRevocations(signers, revocations)
+}
+
+func applyRevocations(signers []Signer, revocations map[string]revocationEntry) ([]Signer, error) {
+	pubNames := make(map[string]struct{}, len(signers))
+	for _, s := range signers {
+		pubNames[s.Name] = struct{}{}
+	}
+	for pubRel := range revocations {
+		if _, ok := pubNames[pubRel]; !ok {
+			return nil, fmt.Errorf("%w: orphan revocation %s.revoked without matching .pub", ErrInvalidRevocation, pubRel)
 		}
-		signers = append(signers, signer)
+	}
+
+	earliestByFP := map[string]revocationEntry{}
+	for i := range signers {
+		rev, ok := revocations[signers[i].Name]
+		if !ok {
+			continue
+		}
+		signers[i].RevokeReason = rev.reason
+
+		prev, exists := earliestByFP[signers[i].Fingerprint]
+		if !exists || rev.until.Before(prev.until) {
+			earliestByFP[signers[i].Fingerprint] = rev
+		}
+	}
+
+	for i := range signers {
+		earliest, ok := earliestByFP[signers[i].Fingerprint]
+		if !ok {
+			continue
+		}
+		signers[i].RevokedAt = earliest.until
+		if signers[i].RevokeReason == "" {
+			signers[i].RevokeReason = earliest.reason
+		}
 	}
 
 	sort.Slice(signers, func(i, j int) bool {
@@ -188,10 +358,22 @@ func RemoveSigner(dir string, relPath string) error {
 		return fmt.Errorf("removing signer %s: %w", relPath, err)
 	}
 
-	return os.RemoveAll(target)
+	err = os.RemoveAll(target)
+	if err != nil {
+		return err
+	}
+
+	if strings.HasSuffix(target, ".pub") {
+		revErr := os.Remove(target + ".revoked")
+		if revErr != nil && !errors.Is(revErr, os.ErrNotExist) {
+			return revErr
+		}
+	}
+
+	return nil
 }
 
-// ReplaceSigners atomically syncs dir to contain exactly signers.
+// ReplaceSigners atomically syncs dir to contain exactly signers (including .pub.revoked sidecars).
 func ReplaceSigners(dir string, signers []Signer) error {
 	if len(signers) == 0 {
 		return ErrNoSigners
@@ -206,6 +388,12 @@ func ReplaceSigners(dir string, signers []Signer) error {
 		err = WriteSigner(dir, s.Name, s.Raw)
 		if err != nil {
 			return err
+		}
+		if s.Revoked() {
+			err = WriteRevocation(dir, s.Name, s.RevokedAt, s.RevokeReason)
+			if err != nil {
+				return err
+			}
 		}
 	}
 

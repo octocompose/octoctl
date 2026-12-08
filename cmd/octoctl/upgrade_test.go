@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -99,14 +100,14 @@ x-octocompose:
 	testutil.RunGit(t, mirrorDir, "add", "-A")
 	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v1.2.0/r1")
 
-	// Commit 3: Alice rotates signers/ to Bob (signed by Alice).
+	// Commit 3: Alice adds Bob to signers/ (signed by Alice).
 	require.NoError(t, trust.WriteSigner(filepath.Join(mirrorDir, "signers"), "bob/key1.pub", bobPub))
-	require.NoError(t, trust.RemoveSigner(filepath.Join(mirrorDir, "signers"), "alice"))
 	testutil.RunGit(t, mirrorDir, "add", "-A")
-	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "rotate signers alice -> bob")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "add signer bob")
 
-	// Commit 4: Bob publishes v2.0.0/r1 with upgrade hook (signed by Bob).
+	// Commit 4: Bob revokes Alice and publishes v2.0.0/r1 with upgrade hook (signed by Bob).
 	testutil.RunGit(t, mirrorDir, "config", "user.signingkey", bobPriv)
+	require.NoError(t, trust.WriteRevocation(filepath.Join(mirrorDir, "signers"), "alice/key1.pub", time.Now().UTC(), "rotated"))
 	writeDemoChartVersion(t, mirrorDir, "v2.0.0/r1", "2.0.0", "", `
 	"x-octocompose": init: [
 		{ tool: "exec", args: ["migrate-v2"], on: "upgrade" },
@@ -178,6 +179,7 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	gotPin, err := git.ReadSourcePin(deployDir, "github.com/octocompose/charts")
 	require.NoError(t, err)
 	require.Equal(t, revFinal, gotPin.Revision)
+	require.Len(t, gotPin.SignersHash, 40)
 
 	gotVer, err := git.ReadTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo")
 	require.NoError(t, err)
@@ -185,8 +187,11 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 
 	gotSigners, err := trust.LoadSigners(trust.SignersDir(deployDir, "github.com/octocompose/charts"))
 	require.NoError(t, err)
-	require.Len(t, gotSigners, 1)
-	require.Equal(t, "bob/key1.pub", gotSigners[0].Name)
+	require.Len(t, gotSigners, 2)
+	require.Equal(t, "alice/key1.pub", gotSigners[0].Name)
+	require.True(t, gotSigners[0].Revoked())
+	require.Equal(t, "bob/key1.pub", gotSigners[1].Name)
+	require.False(t, gotSigners[1].Revoked())
 
 	// Re-running upgrade is a clean no-op.
 	out, err = runUpgradeCmd()
@@ -235,13 +240,13 @@ func TestOctoUpgradeFirstStepFailureRollsBackSourceAndSigners(t *testing.T) {
 	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v1.0.0/r1")
 	rev1 := testutil.RunGit(t, mirrorDir, "rev-parse", "HEAD")
 
-	// Rotate signers to Bob and publish v1.1.0/r1.
+	// Rotate signers: Alice adds Bob, Bob revokes Alice and publishes v1.1.0/r1.
 	require.NoError(t, trust.WriteSigner(filepath.Join(mirrorDir, "signers"), "bob/key1.pub", bobPub))
-	require.NoError(t, trust.RemoveSigner(filepath.Join(mirrorDir, "signers"), "alice"))
 	testutil.RunGit(t, mirrorDir, "add", "-A")
-	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "rotate signers alice -> bob")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "add signer bob")
 
 	testutil.RunGit(t, mirrorDir, "config", "user.signingkey", bobPriv)
+	require.NoError(t, trust.WriteRevocation(filepath.Join(mirrorDir, "signers"), "alice/key1.pub", time.Now().UTC(), "rotated"))
 	writeDemoChartVersion(t, mirrorDir, "v1.1.0/r1", "1.1.0", "", "")
 	testutil.RunGit(t, mirrorDir, "add", "-A")
 	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v1.1.0/r1")
@@ -301,6 +306,7 @@ exit 1
 	gotPin, err := git.ReadSourcePin(deployDir, "github.com/octocompose/charts")
 	require.NoError(t, err)
 	require.Equal(t, rev1, gotPin.Revision)
+	require.Empty(t, gotPin.SignersHash)
 
 	gotSigners, err := trust.LoadSigners(trust.SignersDir(deployDir, "github.com/octocompose/charts"))
 	require.NoError(t, err)

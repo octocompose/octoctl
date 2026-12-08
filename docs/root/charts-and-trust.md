@@ -77,10 +77,13 @@ octocompose/
       url                           # https://github.com/octocompose/charts.git
       branch                        # main
       revision                      # full 40-char commit SHA
+      signers-hash                  # 40-char Git tree SHA of signers/
   signers/
     github.com/octocompose/charts/
       jochumdev/
         yubikey-1.pub
+        yubikey-1.pub.revoked       # optional RFC 3339 UTC cutoff + reason
+        2026-12-08-yubikey-2.pub
   targets/
     default@incus/
       versions/
@@ -103,13 +106,23 @@ trust verification while downloading only the needed chart blobs.
 ## SSH chain of trust
 
 - Each chart repo is a single trust domain defined by its root `signers/`
-  directory (one OpenSSH `.pub` file per key).
-- Users bootstrap trust once during `octo init` (TOFU) or with
+  directory (one OpenSSH `.pub` file per key, never deleted).
+- Revoked keys keep their `.pub` file and gain a `<key>.pub.revoked` sidecar
+  whose first line is an RFC 3339 UTC cutoff timestamp (`2006-01-02T15:04:05Z`)
+  and optional second line is a reason. Historical commits signed at or before
+  the cutoff remain valid; commits at/after the revocation commit or after the
+  cutoff are rejected.
+- Users bootstrap trust once during `octo init` (verifying the full first-parent
+  `signers/` chain, then TOFU confirmation) or with
   `octo trust add <repo> github:<username>`.
-- On `octo pull` and `octo upgrade`, `octoctl` walks `<old-revision>..HEAD`
-  and verifies every commit touching `signers/` against the **previously
-  trusted** key set before accepting key additions, rotations, or revocations.
-- Commits are verified natively in Go via `golang.org/x/crypto/ssh`.
+- On `octo pull` and `octo upgrade`, `octoctl` verifies fast-forward ancestry
+  and walks first-parent `<old-revision>..HEAD` commits touching `signers/`,
+  enforcing active-signer handoffs, split-strict revocation monotonicity, and
+  retroactive compromise checks. Local `octocompose/signers/<repo>/` is synced
+  automatically whenever the verified `signers/` tree hash (`signers-hash`)
+  changes.
+- Commits are verified natively in Go via `golang.org/x/crypto/ssh` (including
+  FIDO2 `sk-ssh-ed25519@openssh.com` hardware keys).
 
 ## Authoring and publishing
 

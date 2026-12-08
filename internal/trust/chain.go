@@ -2,17 +2,24 @@ package trust
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
+	"time"
 )
 
-// VerifyRepoAt verifies rev and every signers/ handoff commit leading to it against the
-// repo's root signers/, anchoring the chain at the first commit that introduced signers/
-// (self-anchored, TOFU-style). Returns the verified commit and active signers at rev.
+type handoffRecord struct {
+	sha           string
+	fingerprint   string
+	committerTime time.Time
+}
+
+// VerifyRepoAt verifies rev and every first-parent signers/ handoff commit leading to it.
 func VerifyRepoAt(ctx context.Context, repoDir string, rev string) (VerifiedCommit, []Signer, error) {
 	// Do not pass --max-count=1 with --reverse: git applies --max-count before reversing,
 	// which would pick the newest signers/ commit instead of the earliest anchor.
-	out, err := runGit(ctx, repoDir, "rev-list", "--reverse", "--topo-order", rev, "--", "signers")
+	out, err := runGit(ctx, repoDir, "rev-list", "--first-parent", "--reverse", rev, "--", "signers")
 	if err != nil {
 		return VerifiedCommit{}, nil, fmt.Errorf("walking signers history: %w", err)
 	}
@@ -26,31 +33,56 @@ func VerifyRepoAt(ctx context.Context, repoDir string, rev string) (VerifiedComm
 	if err != nil {
 		return VerifiedCommit{}, nil, err
 	}
-	if len(anchor) == 0 {
-		return VerifiedCommit{}, nil, fmt.Errorf("%w: commit %s emptied signers/", ErrNoSigners, first)
+	if !hasActiveSigner(anchor) {
+		return VerifiedCommit{}, nil, fmt.Errorf("%w: commit %s has no active signers", ErrNoSigners, first)
 	}
 
-	verified, err := VerifyCommit(ctx, repoDir, first, anchor)
+	anchorVerified, err := verifyActiveCommit(ctx, repoDir, first, anchor)
 	if err != nil {
 		return VerifiedCommit{}, nil, fmt.Errorf("chain-of-trust anchor %s: %w", first, err)
 	}
 	if first == rev {
-		return verified, anchor, nil
+		return anchorVerified, anchor, nil
 	}
 
-	return VerifyChain(ctx, repoDir, first, rev, anchor)
+	verified, finalSigners, err := VerifyChain(ctx, repoDir, first, rev, anchor)
+	if err != nil {
+		return VerifiedCommit{}, nil, err
+	}
+
+	// Retroactively check the anchor commit against final revocations.
+	finalRevoked := revocationMap(finalSigners)
+	until, exists := finalRevoked[anchorVerified.Fingerprint]
+	if exists && !until.IsZero() && anchorVerified.CommitterTime.After(until) {
+		return VerifiedCommit{}, nil, fmt.Errorf("%w: signers handoff %s signed by %s at %s exceeds revocation cutoff %s",
+			ErrRevokedSigner, first, anchorVerified.Fingerprint, anchorVerified.CommitterTime.Format(time.RFC3339), until.Format(time.RFC3339))
+	}
+
+	return verified, finalSigners, nil
 }
 
-// VerifyChain walks oldRev..newRev verifying every signers/ handoff commit and final newRev.
+// VerifyChain walks oldRev..newRev verifying fast-forward ancestry, signers/ transitions, and final newRev.
 func VerifyChain(ctx context.Context, repoDir string, oldRev string, newRev string, trusted []Signer) (VerifiedCommit, []Signer, error) {
 	if len(trusted) == 0 {
 		return VerifiedCommit{}, nil, ErrNoSigners
 	}
 
 	active := trusted
+	var handoffs []handoffRecord
 
 	if oldRev != "" && oldRev != newRev {
-		out, err := runGit(ctx, repoDir, "rev-list", "--reverse", "--topo-order", oldRev+".."+newRev, "--", "signers")
+		ancCmd := exec.CommandContext(ctx, "git", "merge-base", "--is-ancestor", oldRev, newRev) //nolint:gosec // executes git CLI
+		ancCmd.Dir = repoDir
+		err := ancCmd.Run()
+		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+				return VerifiedCommit{}, nil, fmt.Errorf("%w: %s is not an ancestor of %s", ErrHistoryRewritten, oldRev, newRev)
+			}
+			return VerifiedCommit{}, nil, fmt.Errorf("checking ancestry %s..%s: %s", oldRev, newRev, err.Error())
+		}
+
+		out, err := runGit(ctx, repoDir, "rev-list", "--first-parent", "--reverse", oldRev+".."+newRev, "--", "signers")
 		if err != nil {
 			return VerifiedCommit{}, nil, fmt.Errorf("walking signers history %s..%s: %w", oldRev, newRev, err)
 		}
@@ -60,7 +92,7 @@ func VerifyChain(ctx context.Context, repoDir string, oldRev string, newRev stri
 				continue
 			}
 
-			_, err = VerifyCommit(ctx, repoDir, commitSHA, active)
+			verifiedHandoff, err := verifyActiveCommit(ctx, repoDir, commitSHA, active)
 			if err != nil {
 				return VerifiedCommit{}, nil, fmt.Errorf("chain-of-trust failed at signers update %s: %w", commitSHA, err)
 			}
@@ -69,18 +101,109 @@ func VerifyChain(ctx context.Context, repoDir string, oldRev string, newRev stri
 			if err != nil {
 				return VerifiedCommit{}, nil, fmt.Errorf("loading updated signers at %s: %w", commitSHA, err)
 			}
-			if len(updated) == 0 {
-				return VerifiedCommit{}, nil, fmt.Errorf("%w: commit %s emptied signers/", ErrNoSigners, commitSHA)
+			if !hasActiveSigner(updated) {
+				return VerifiedCommit{}, nil, fmt.Errorf("%w: commit %s leaves no active signers", ErrNoSigners, commitSHA)
 			}
 
+			prevByFP := revocationMap(active)
+			nextByFP := revocationMap(updated)
+			for fp, prevUntil := range prevByFP {
+				nextUntil, exists := nextByFP[fp]
+				if !exists {
+					return VerifiedCommit{}, nil, fmt.Errorf("%w: signer %s removed at %s", ErrInvalidRevocation, fp, commitSHA)
+				}
+				if !prevUntil.IsZero() && nextUntil.IsZero() {
+					return VerifiedCommit{}, nil, fmt.Errorf("%w: revoked signer %s reactivated at %s", ErrInvalidRevocation, fp, commitSHA)
+				}
+				if !prevUntil.IsZero() && nextUntil.After(prevUntil) {
+					firstRevokeTime, revErr := FirstRevokeCommitTime(ctx, repoDir, commitSHA, fp)
+					if revErr != nil {
+						return VerifiedCommit{}, nil, revErr
+					}
+					if nextUntil.After(firstRevokeTime) {
+						return VerifiedCommit{}, nil, fmt.Errorf("%w: revocation cutoff %s for %s exceeds original revocation commit time %s at %s",
+							ErrInvalidRevocation, nextUntil.Format(time.RFC3339), fp, firstRevokeTime.Format(time.RFC3339), commitSHA)
+					}
+				}
+			}
+
+			handoffs = append(handoffs, handoffRecord{
+				sha:           commitSHA,
+				fingerprint:   verifiedHandoff.Fingerprint,
+				committerTime: verifiedHandoff.CommitterTime,
+			})
 			active = updated
 		}
 	}
 
-	verified, err := VerifyCommit(ctx, repoDir, newRev, active)
+	finalRevoked := revocationMap(active)
+	for _, h := range handoffs {
+		until, exists := finalRevoked[h.fingerprint]
+		if exists && !until.IsZero() && h.committerTime.After(until) {
+			return VerifiedCommit{}, nil, fmt.Errorf("%w: signers handoff %s signed by %s at %s exceeds revocation cutoff %s",
+				ErrRevokedSigner, h.sha, h.fingerprint, h.committerTime.Format(time.RFC3339), until.Format(time.RFC3339))
+		}
+	}
+
+	verified, err := verifyActiveCommit(ctx, repoDir, newRev, active)
 	if err != nil {
 		return VerifiedCommit{}, nil, err
 	}
 
 	return verified, active, nil
+}
+
+// FirstRevokeCommitTime returns the committer timestamp of the first commit in rev's history that revoked fingerprint.
+func FirstRevokeCommitTime(ctx context.Context, repoDir string, rev string, fingerprint string) (time.Time, error) {
+	out, err := runGit(ctx, repoDir, "rev-list", "--first-parent", "--reverse", rev, "--", "signers")
+	if err != nil {
+		return time.Time{}, fmt.Errorf("walking signers history for %s: %w", fingerprint, err)
+	}
+
+	for _, commitSHA := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if commitSHA == "" {
+			continue
+		}
+		signers, err := LoadSignersFromGitTree(ctx, repoDir, commitSHA)
+		if err != nil {
+			return time.Time{}, err
+		}
+		for _, s := range signers {
+			if s.Fingerprint == fingerprint && s.Revoked() {
+				raw, readErr := runGit(ctx, repoDir, "cat-file", "commit", commitSHA)
+				if readErr != nil {
+					return time.Time{}, fmt.Errorf("reading revocation commit %s: %w", commitSHA, readErr)
+				}
+				return parseCommitterTime(raw)
+			}
+		}
+	}
+
+	return time.Time{}, fmt.Errorf("%w: no prior revocation commit found for %s in %s", ErrInvalidRevocation, fingerprint, rev)
+}
+
+func hasActiveSigner(signers []Signer) bool {
+	for _, s := range signers {
+		if !s.Revoked() {
+			return true
+		}
+	}
+
+	return false
+}
+
+func revocationMap(signers []Signer) map[string]time.Time {
+	out := make(map[string]time.Time, len(signers))
+	for _, s := range signers {
+		prev, exists := out[s.Fingerprint]
+		if !exists {
+			out[s.Fingerprint] = s.RevokedAt
+			continue
+		}
+		if s.Revoked() && (prev.IsZero() || s.RevokedAt.Before(prev)) {
+			out[s.Fingerprint] = s.RevokedAt
+		}
+	}
+
+	return out
 }

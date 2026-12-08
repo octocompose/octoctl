@@ -115,31 +115,61 @@ func pullSource(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 		return err
 	}
 
-	verified, updated, err := trust.VerifyChain(ctx, repoDir, pin.Revision, newRev, trusted)
+	verified, _, err := trust.VerifyChain(ctx, repoDir, pin.Revision, newRev, trusted)
 	if err != nil {
 		return fmt.Errorf("verifying %s %s..%s: %w", repo, shortRev(pin.Revision), shortRev(newRev), err)
 	}
 
+	newSignersHash, signersSynced, err := syncSignersOnHashChange(ctx, repoDir, newRev, signersDir, pin.SignersHash)
+	if err != nil {
+		return fmt.Errorf("syncing signers for %s@%s: %w", repo, shortRev(newRev), err)
+	}
+
+	if newRev != pin.Revision || signersSynced {
+		err = git.WriteSourcePin(eng.Cwd, repo, git.SourcePin{
+			URL:         pin.URL,
+			Branch:      branch,
+			Revision:    newRev,
+			SignersHash: newSignersHash,
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	syncNote := ""
+	if signersSynced {
+		syncNote = ", signers synced"
+	}
+
 	if newRev == pin.Revision {
-		_, err = fmt.Fprintf(eng.Out, "%s: up to date at %s (signed by %s %s)\n", repo, shortRev(newRev), verified.SignerName, verified.Fingerprint)
+		_, err = fmt.Fprintf(eng.Out, "%s: up to date at %s (signed by %s %s%s)\n", repo, shortRev(newRev), verified.SignerName, verified.Fingerprint, syncNote)
 		return err
 	}
 
-	err = trust.ReplaceSigners(signersDir, updated)
-	if err != nil {
-		return err
-	}
-	err = git.WriteSourcePin(eng.Cwd, repo, git.SourcePin{
-		URL:      pin.URL,
-		Branch:   branch,
-		Revision: newRev,
-	})
-	if err != nil {
-		return err
-	}
-
-	_, err = fmt.Fprintf(eng.Out, "%s: pulled %s -> %s (verified, signed by %s %s)\n", repo, shortRev(pin.Revision), shortRev(newRev), verified.SignerName, verified.Fingerprint)
+	_, err = fmt.Fprintf(eng.Out, "%s: pulled %s -> %s (verified, signed by %s %s%s)\n", repo, shortRev(pin.Revision), shortRev(newRev), verified.SignerName, verified.Fingerprint, syncNote)
 	return err
+}
+
+func syncSignersOnHashChange(ctx context.Context, repoDir string, rev string, signersDir string, oldHash string) (string, bool, error) {
+	newHash, err := git.TreeHash(ctx, repoDir, rev, "signers")
+	if err != nil {
+		return "", false, err
+	}
+	if newHash == oldHash {
+		return newHash, false, nil
+	}
+
+	treeSigners, err := trust.LoadSignersFromGitTree(ctx, repoDir, rev)
+	if err != nil {
+		return "", false, err
+	}
+	err = trust.ReplaceSigners(signersDir, treeSigners)
+	if err != nil {
+		return "", false, err
+	}
+
+	return newHash, true, nil
 }
 
 func sortedPinRepos(pins map[string]git.SourcePin, only string) []string {

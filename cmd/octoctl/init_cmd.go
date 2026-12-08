@@ -483,21 +483,17 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 			return syncErr
 		}
 
-		inspected, inspectErr := trust.InspectCommitSignature(ctx, repoDir, headRev)
-		if inspectErr != nil {
-			return fmt.Errorf("verifying chart repo signature: %w", inspectErr)
-		}
-
-		repoSigners, signErr := trust.LoadSignersFromGitTree(ctx, repoDir, headRev)
-		if signErr != nil {
-			return signErr
-		}
-		_, verifyErr := trust.VerifyCommit(ctx, repoDir, headRev, repoSigners)
+		verified, repoSigners, verifyErr := trust.VerifyRepoAt(ctx, repoDir, headRev)
 		if verifyErr != nil {
-			return fmt.Errorf("chart repo HEAD is not signed by a key in signers/: %w", verifyErr)
+			return fmt.Errorf("verifying chart repo trust chain: %w", verifyErr)
 		}
 
-		_, _ = fmt.Fprintf(eng.Out, "Commit %s signed by %s\n", shortRev(headRev), inspected.Fingerprint)
+		signersHash, hashErr := git.TreeHash(ctx, repoDir, headRev, "signers")
+		if hashErr != nil {
+			return fmt.Errorf("reading signers tree hash: %w", hashErr)
+		}
+
+		_, _ = fmt.Fprintf(eng.Out, "Commit %s signed by %s\n", shortRev(headRev), verified.Fingerprint)
 		if !cmd.Bool("yes") {
 			ans, promptErr := eng.PromptLine(fmt.Sprintf("Trust signers from %s/signers/? (y/N)", ref.Repo), "N")
 			if promptErr != nil {
@@ -550,9 +546,10 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 		pinRepo = ref.Repo
 		pinSubpath = ref.Subpath
 		pinSource = git.SourcePin{
-			URL:      ref.CloneURL,
-			Branch:   branch,
-			Revision: headRev,
+			URL:         ref.CloneURL,
+			Branch:      branch,
+			Revision:    headRev,
+			SignersHash: signersHash,
 		}
 		pinVersion = ver
 	}

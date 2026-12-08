@@ -354,7 +354,7 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 
 	// Step 5: pre-push validation (signing key, immutability, CUE, library pointers, signers).
 	if strategy != "ff" {
-		err = verifyLocalSigningKey(ctx, workDir, baseSigners)
+		_, err = verifyLocalSigningKey(ctx, workDir, baseSigners)
 		if err != nil {
 			return err
 		}

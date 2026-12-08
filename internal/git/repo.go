@@ -131,6 +131,17 @@ func PathExistsAt(ctx context.Context, repoDir string, revision string, path str
 	return strings.TrimSpace(string(out)) != "", nil
 }
 
+// TreeHash returns the Git tree object hash for path at rev (via git rev-parse <rev>:<path>).
+func TreeHash(ctx context.Context, repoDir string, rev string, path string) (string, error) {
+	cleaned := strings.Trim(filepath.ToSlash(path), "/")
+	out, err := runGit(ctx, repoDir, "rev-parse", rev+":"+cleaned)
+	if err != nil {
+		return "", fmt.Errorf("resolving tree hash %s:%s: %w", rev, cleaned, err)
+	}
+
+	return strings.TrimSpace(string(out)), nil
+}
+
 // DiscoverVersionsAt lists <semver>/r<N> directories under subpath in revision without downloading blobs.
 func DiscoverVersionsAt(ctx context.Context, repoDir string, revision string, subpath string) ([]Version, error) {
 	prefix := strings.Trim(filepath.ToSlash(subpath), "/")

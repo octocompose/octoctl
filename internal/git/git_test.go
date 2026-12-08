@@ -177,6 +177,18 @@ func TestPinsRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, pin, gotPin)
 
+	pinWithHash := pin
+	pinWithHash.SignersHash = "1234567890abcdef1234567890abcdef12345678"
+	require.NoError(t, git.WriteSourcePin(cwd, "github.com/octocompose/charts", pinWithHash))
+
+	gotPin, err = git.ReadSourcePin(cwd, "github.com/octocompose/charts")
+	require.NoError(t, err)
+	require.Equal(t, pinWithHash, gotPin)
+
+	listed, err := git.ListSourcePins(cwd)
+	require.NoError(t, err)
+	require.Equal(t, pinWithHash, listed["github.com/octocompose/charts"])
+
 	_, err = git.ReadTargetVersion(cwd, "default@incus", "github.com/octocompose/charts", "apps/penpot")
 	require.ErrorIs(t, err, git.ErrNotFound)
 
@@ -217,6 +229,10 @@ func TestSyncSparseCheckoutAndDiscoverVersionsAt(t *testing.T) {
 	require.Equal(t, "main", branch)
 	require.Len(t, sha, 40)
 	require.True(t, git.HasCommit(context.Background(), repoDir, sha))
+
+	treeHash, err := git.TreeHash(context.Background(), repoDir, sha, "apps/penpot")
+	require.NoError(t, err)
+	require.Len(t, treeHash, 40)
 
 	// DiscoverVersionsAt reads Git tree directly without checking out every app.
 	versions, err := git.DiscoverVersionsAt(context.Background(), repoDir, sha, "apps/penpot")

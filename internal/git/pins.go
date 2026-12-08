@@ -10,14 +10,15 @@ import (
 	"strings"
 )
 
-// SourcePin records a pinned Git repository under octocompose/sources/<repo>/{url,branch,revision}.
+// SourcePin records a pinned Git repository under octocompose/sources/<repo>/{url,branch,revision,signers-hash}.
 type SourcePin struct {
-	URL      string
-	Branch   string
-	Revision string
+	URL         string
+	Branch      string
+	Revision    string
+	SignersHash string
 }
 
-// ReadSourcePin reads octocompose/sources/<repo>/{url,branch,revision} under cwd.
+// ReadSourcePin reads octocompose/sources/<repo>/{url,branch,revision,signers-hash} under cwd.
 func ReadSourcePin(cwd string, repo string) (SourcePin, error) {
 	dir := filepath.Join(cwd, "octocompose", "sources", filepath.FromSlash(repo))
 
@@ -33,15 +34,20 @@ func ReadSourcePin(cwd string, repo string) (SourcePin, error) {
 	if err != nil {
 		return SourcePin{}, err
 	}
+	signersHash, err := readPinFile(filepath.Join(dir, "signers-hash"))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return SourcePin{}, err
+	}
 
 	return SourcePin{
-		URL:      urlVal,
-		Branch:   branchVal,
-		Revision: revVal,
+		URL:         urlVal,
+		Branch:      branchVal,
+		Revision:    revVal,
+		SignersHash: signersHash,
 	}, nil
 }
 
-// WriteSourcePin atomically writes octocompose/sources/<repo>/{url,branch,revision} under cwd.
+// WriteSourcePin atomically writes octocompose/sources/<repo>/{url,branch,revision} (and optional signers-hash) under cwd.
 func WriteSourcePin(cwd string, repo string, pin SourcePin) error {
 	if pin.URL == "" || pin.Branch == "" || pin.Revision == "" {
 		return fmt.Errorf("source pin requires url, branch, and revision")
@@ -61,6 +67,19 @@ func WriteSourcePin(cwd string, repo string, pin SourcePin) error {
 		err = writePinFile(filepath.Join(dir, name), val)
 		if err != nil {
 			return err
+		}
+	}
+
+	hashPath := filepath.Join(dir, "signers-hash")
+	if strings.TrimSpace(pin.SignersHash) != "" {
+		err = writePinFile(hashPath, pin.SignersHash)
+		if err != nil {
+			return err
+		}
+	} else {
+		rmErr := os.Remove(hashPath)
+		if rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return rmErr
 		}
 	}
 
@@ -98,12 +117,21 @@ func ListSourcePins(cwd string) (map[string]SourcePin, error) {
 		if err != nil {
 			return err
 		}
+		signersHash, err := readPinFile(filepath.Join(p, "signers-hash"))
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
 
 		repo, err := filepath.Rel(sourcesDir, p)
 		if err != nil {
 			return err
 		}
-		pins[filepath.ToSlash(repo)] = SourcePin{URL: urlVal, Branch: branchVal, Revision: revVal}
+		pins[filepath.ToSlash(repo)] = SourcePin{
+			URL:         urlVal,
+			Branch:      branchVal,
+			Revision:    revVal,
+			SignersHash: signersHash,
+		}
 		return nil
 	})
 	if err != nil {

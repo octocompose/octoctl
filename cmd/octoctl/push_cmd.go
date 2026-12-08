@@ -113,7 +113,7 @@ func runPush(ctx context.Context, eng *octo.Engine, versionDir string, remote st
 	}
 
 	// Step 4: verify Git SSH signing is configured and key is in root signers/.
-	err = verifyLocalSigningKeyTrusted(ctx, repoRoot)
+	_, err = verifyLocalSigningKeyTrusted(ctx, repoRoot)
 	if err != nil {
 		return err
 	}
@@ -282,42 +282,45 @@ func gitCommandSucceeds(ctx context.Context, dir string, args ...string) bool {
 	return err == nil
 }
 
-func verifyLocalSigningKeyTrusted(ctx context.Context, repoRoot string) error {
+func verifyLocalSigningKeyTrusted(ctx context.Context, repoRoot string) (string, error) {
 	repoSigners, err := trust.LoadSigners(filepath.Join(repoRoot, "signers"))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(repoSigners) == 0 {
-		return fmt.Errorf("%w in %s/signers", trust.ErrNoSigners, repoRoot)
+		return "", fmt.Errorf("%w in %s/signers", trust.ErrNoSigners, repoRoot)
 	}
 
 	return verifyLocalSigningKey(ctx, repoRoot, repoSigners)
 }
 
-func verifyLocalSigningKey(ctx context.Context, repoDir string, trusted []trust.Signer) error {
+func verifyLocalSigningKey(ctx context.Context, repoDir string, trusted []trust.Signer) (string, error) {
 	format := gitConfigValue(ctx, repoDir, "gpg.format")
 	if format != "ssh" {
-		return fmt.Errorf("git gpg.format must be \"ssh\" (got %q)", format)
+		return "", fmt.Errorf("git gpg.format must be \"ssh\" (got %q)", format)
 	}
 
 	signingKey := gitConfigValue(ctx, repoDir, "user.signingkey")
 	pubLine, err := resolveSigningPublicKey(signingKey)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	localSigner, err := trust.ParseSigner("local.pub", []byte(pubLine))
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	for _, s := range trusted {
 		if s.Fingerprint == localSigner.Fingerprint {
-			return nil
+			if s.Revoked() {
+				return "", fmt.Errorf("%w: local signing key %s is revoked", trust.ErrRevokedSigner, localSigner.Fingerprint)
+			}
+			return localSigner.Fingerprint, nil
 		}
 	}
 
-	return fmt.Errorf("%w: local signing key %s is not listed in signers/", trust.ErrUntrustedSigner, localSigner.Fingerprint)
+	return "", fmt.Errorf("%w: local signing key %s is not listed in signers/", trust.ErrUntrustedSigner, localSigner.Fingerprint)
 }
 
 func runGitCLI(ctx context.Context, dir string, args ...string) ([]byte, error) {

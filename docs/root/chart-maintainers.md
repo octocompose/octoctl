@@ -256,19 +256,28 @@ octoctl octo chart push charts/apps/penpot/v2.19.5/r2
 ## Managing `signers/`
 
 Each authorized release key lives in its own `.pub` file under root `signers/`
-(e.g. `signers/<username>/<key>.pub`):
+(e.g. `signers/<username>/<date>-<key>.pub`). Never delete `.pub` files so
+historical commits remain verifiable:
 
-- **Adding or rotating a key:** Add the new `.pub` file, commit with an
-  **already-trusted** key (`git commit -S`), and push. Downstream deployments
-  walking `<old-revision>..HEAD` on `octo pull` or `octo upgrade` will accept
-  the new key automatically.
-- **Revoking a key:** `git rm signers/<username>/<key>.pub` and commit with a
-  remaining trusted key.
-- **Syncing from GitHub collaborators:**
+- **Adding or rotating a key:** Add a new `<date>-<name>.pub` file (for example
+  `signers/jochumdev/2026-12-08-yubikey-2.pub`), commit with an
+  **already-trusted active** key (`git commit -S`), and merge. Downstream
+  deployments walking `<old-revision>..HEAD` on `octo pull` or `octo upgrade`
+  accept the new key and sync `octocompose/signers/` automatically when the
+  `signers/` tree hash changes.
+- **Revoking a key:** Use `octoctl octo chart signers revoke` on a branch and
+  open a PR for 4-eye review. A key cannot sign its own revocation commit; sign
+  with a different active key from `signers/`:
 
 ```bash
-GITHUB_TOKEN=... octoctl octo chart signers sync --github myorg/charts --dir ./charts
-git -C ./charts add signers/
-git -C ./charts commit -S -m "chore(signers): sync GitHub collaborators"
-git -C ./charts push
+git checkout -b revoke/yubikey-1
+octoctl octo chart signers revoke jochumdev/yubikey-1.pub \
+  --until 2026-12-08T02:00:00Z \
+  --reason "rotated yubikey"
+git push -u origin revoke/yubikey-1
 ```
+
+Once revoked, a key fingerprint can never be un-revoked or deleted, and
+`--until` can never be moved past the original revocation commit's timestamp.
+Use `--dry-run` first to inspect valid vs invalidated commits and any affected
+`apps/` or `packages/` releases after `--until`.

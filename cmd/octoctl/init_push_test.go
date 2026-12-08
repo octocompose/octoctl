@@ -237,6 +237,7 @@ services: web: {
 	pin, err := git.ReadSourcePin(deployDir, "github.com/octocompose/charts")
 	require.NoError(t, err)
 	require.Equal(t, rev, pin.Revision)
+	require.Len(t, pin.SignersHash, 40)
 
 	pinnedVer, err := git.ReadTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo")
 	require.NoError(t, err)

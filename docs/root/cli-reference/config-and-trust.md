@@ -1,7 +1,7 @@
 ---
 date: "2026-12-07T23:25:00Z"
 dateCreated: "2026-12-07T23:25:00Z"
-description: Inspect and diff rendered Compose files, manage trusted SSH signers, sync GitHub collaborators, and self-update octoctl.
+description: Inspect and diff rendered Compose files, manage trusted SSH signers, revoke chart signers, and self-update octoctl.
 editor: markdown
 published: true
 tags: []
@@ -76,31 +76,34 @@ Pins one or more SSH public keys for `<repo>` (e.g.
 
 ### `octoctl octo trust remove <repo> <signer>`
 
-Removes a signer `.pub` file or user directory under
-`octocompose/signers/<repo>/`.
+Removes a signer `.pub` file (and its `.pub.revoked` sidecar if present) or user
+directory under `octocompose/signers/<repo>/`.
 
 ### `octoctl octo trust list [repo]`
 
-Lists trusted signers and their SHA-256 fingerprints across all repos or for a
-single `[repo]`.
+Lists trusted signers, their SHA-256 fingerprints, and status (`active` or
+`revoked until <RFC3339>`) across all repos or for a single `[repo]`.
 
 ---
 
-## `octoctl octo chart signers sync`
+## `octoctl octo chart signers revoke`
 
 ```bash
-octoctl octo chart signers sync --github <owner>/<repo> [--dir <path>]
+octoctl octo chart signers revoke [options] <signer-or-fingerprint>
 ```
 
-Maintainer helper for chart repositories: queries GitHub push-access
-collaborators (`GITHUB_TOKEN` required for private or collaborator endpoints)
-and their SSH signing keys, then replaces the repo's root `signers/` directory
-with one `.pub` file per key. Commit the resulting changes with `git commit -S`.
+Maintainer helper for chart repositories: validates `--until` against the
+repository's `signers/` chain of trust, prints an impact summary (valid vs
+invalidated commits and affected `apps/`/`packages/` releases), writes
+`<key>.pub.revoked`, and creates an SSH-signed commit ready for 4-eye PR review.
 
 | Flag | Description |
 | --- | --- |
-| `--github <owner>/<repo>` | Required. GitHub repository in `owner/repo` format |
+| `--until <RFC3339>` | Cutoff datetime in RFC 3339 (normalized to UTC); defaults to current UTC time |
+| `--reason <text>` | Optional single-line revocation reason written to line 2 |
 | `--dir <path>` | Chart repository root directory (default: current directory) |
+| `--dry-run` | Run all checks and print impact summary without writing or committing |
+| `--no-commit` | Write `.pub.revoked` file(s) without staging or running `git commit -S` |
 
 ---
 
