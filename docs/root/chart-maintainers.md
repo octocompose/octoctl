@@ -317,7 +317,7 @@ timezone: Europe/Vienna
 name: penpot-advanced
 x-octocompose:
   charts:
-    - chart: github.com/octocompose/charts/apps/penpot@v2.19.5/r1
+    - chart: octocompose.dev/apps/penpot@v2.19.5/r1
       values:
         public_uri: https://penpot.example.com
 ```

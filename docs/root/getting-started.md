@@ -96,7 +96,7 @@ To deploy from a signed Git CUE chart repository:
 <!-- doctest:chart -->
 
 ```bash
-octoctl octo init github.com/octocompose/charts/apps/penpot@v2.19.5/r1 ./my-penpot
+octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r1 ./my-penpot
 ```
 
 `octo init` walks you through:

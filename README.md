@@ -10,7 +10,7 @@ Compose runtimes you already run - `incus-compose`, `nerdctl compose`,
 name: my-app
 
 x-octocompose:
-  chart: github.com/octocompose/charts/apps/penpot@v2.5.4/r1
+  chart: octocompose.dev/apps/penpot@v2.5.4/r1
   values:
     public_uri: https://penpot.example.com
 
@@ -119,7 +119,7 @@ octoctl octo config show      # rendered compose.yaml, secrets redacted
 Or initialize a deployment from a signed chart:
 
 ```bash
-octoctl octo init github.com/octocompose/charts/apps/penpot@v2.5.4/r1 ./my-penpot
+octoctl octo init octocompose.dev/apps/penpot@v2.5.4/r1 ./my-penpot
 cd my-penpot && octoctl up
 ```
 

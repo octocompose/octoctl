@@ -27,7 +27,7 @@ name: my-penpot
 
 x-octocompose:
   charts:
-    - chart: github.com/octocompose/charts/apps/penpot
+    - chart: octocompose.dev/apps/penpot
       values:
         public_uri: https://penpot.example.com
         smtp:
@@ -115,7 +115,7 @@ octoctl octo config show
 octoctl down
 
 # Chart-backed deployment
-octoctl octo init github.com/octocompose/charts/apps/penpot@v2.19.5/r1 ./my-penpot
+octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r1 ./my-penpot
 cd my-penpot && octoctl up -d
 ```
 

@@ -25,7 +25,7 @@ octoctl octo init                     # add a target to an existing deployment
 
 Initializes a deployment in `dir` (default: current working directory) from a
 local path (`./`, `../`, or absolute) or a Git chart reference such as
-`github.com/octocompose/charts/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the
+`octocompose.dev/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the
 latest `r<N>` revision, or without `@` for the latest version). A reference
 without a subpath (e.g. `github.com/immich-app/immich@v3.4.2`) resolves into
 the repo's `octo/` vendor namespace, i.e. `octo/v3.4.2/r1`. Hosts outside the
@@ -46,7 +46,7 @@ pins; `compose.cue` deployments are refused (edit `compose.cue` and run
 ```yaml
 x-octocompose:
   charts:
-    - chart: github.com/octocompose/charts/apps/penpot@v2.19.5/r1
+    - chart: octocompose.dev/apps/penpot@v2.19.5/r1
       values:
         public_uri: https://penpot.example.com
 ```

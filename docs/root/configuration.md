@@ -56,7 +56,7 @@ include:
 
 x-octocompose:
   charts:
-    - chart: github.com/octocompose/charts/apps/opencloud
+    - chart: octocompose.dev/apps/opencloud
 ```
 
 - Supports string entries (`- ./extra.yaml`) and object entries with `path:`
@@ -90,7 +90,7 @@ name: my-penpot
 
 x-octocompose:
   charts:
-    - chart: github.com/octocompose/charts/apps/penpot
+    - chart: octocompose.dev/apps/penpot
       extensions:
         - collabora
         - web/drawio
