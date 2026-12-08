@@ -197,3 +197,62 @@ func TestChartPushForgeCheckFallsBackToGit(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "opened PR #1: https://forge.test/acme/charts/pull/1")
 }
+
+// TestChartPushDeleteLocalPrompt covers the post-push prompt: answering y
+// deletes the local version dir (and empty parents), n keeps it, and piped
+// stdin never prompts.
+func TestChartPushDeleteLocalPrompt(t *testing.T) {
+	api := &fakeForgeAPI{}
+	runOcto, repoDir, _ := setupPushForgeTest(t, api)
+
+	runOctoWithStdin := func(stdin string, args ...string) (string, error) {
+		var out, errBuf bytes.Buffer
+		eng := octo.NewEngine(repoDir, append([]string{"octo"}, args...))
+		eng.GlobalConfigPath = ""
+		eng.In = strings.NewReader(stdin)
+		eng.Out = &out
+		eng.Err = &errBuf
+		err := run(context.Background(), eng)
+		return out.String(), err
+	}
+
+	v1r1 := filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r1")
+	_, err := runOcto(repoDir, "chart", "init", v1r1)
+	require.NoError(t, err)
+
+	// "y" deletes the local version dir (git keeps it on the publish branch).
+	out, err := runOctoWithStdin("y\n", "chart", "push", v1r1)
+	require.NoError(t, err)
+	require.Contains(t, out, "opened PR #1")
+	require.Contains(t, out, "deleted local apps/myapp/v1.0.0/r1")
+	require.NoDirExists(t, v1r1)
+	require.DirExists(t, repoDir)
+
+	// "n" keeps everything.
+	v1r1b := filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r1")
+	_, err = runOcto(repoDir, "chart", "init", v1r1b)
+	require.NoError(t, err)
+	out, err = runOctoWithStdin("n\n", "chart", "push", v1r1b)
+	require.NoError(t, err)
+	require.Contains(t, out, "kept local apps/myapp/v1.0.0/r1")
+	require.DirExists(t, v1r1b)
+
+	// Piped stdin (*os.File, not a char device) never prompts and keeps the chart.
+	v1r1c := filepath.Join(repoDir, "apps", "myapp", "v1.0.1", "r1")
+	_, err = runOcto(repoDir, "chart", "init", v1r1c)
+	require.NoError(t, err)
+	pr, pw, pipeErr := os.Pipe()
+	require.NoError(t, pipeErr)
+	var outBuf bytes.Buffer
+	eng := octo.NewEngine(repoDir, []string{"octo", "chart", "push", v1r1c})
+	eng.GlobalConfigPath = ""
+	eng.In = pr
+	eng.Out = &outBuf
+	eng.Err = &outBuf
+	pushErr := run(context.Background(), eng)
+	require.NoError(t, pushErr)
+	require.NoError(t, pw.Close())
+	require.NoError(t, pr.Close())
+	require.NotContains(t, outBuf.String(), "Delete local chart")
+	require.DirExists(t, v1r1c)
+}

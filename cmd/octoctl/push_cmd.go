@@ -224,7 +224,44 @@ func runPush(ctx context.Context, eng *octo.Engine, args pushArgs) error {
 		return fmt.Errorf("pushing %s to %s: %w", publishBranch, remote, err)
 	}
 
-	return openPublishPR(ctx, eng, remoteURL, publishBranch, baseBranch, gitPath, title, body, args.draft)
+	err = openPublishPR(ctx, eng, remoteURL, publishBranch, baseBranch, gitPath, title, body, args.draft)
+	if err != nil {
+		return err
+	}
+
+	return maybeDeleteLocalChart(eng, versionDir, gitPath)
+}
+
+// maybeDeleteLocalChart asks on an interactive terminal whether to remove the
+// pushed version dir locally after a successful publish. Piped stdin (CI)
+// never prompts and keeps the chart.
+func maybeDeleteLocalChart(eng *octo.Engine, versionDir string, gitPath string) error {
+	interactive := true
+	if f, ok := eng.In.(*os.File); ok {
+		if fi, statErr := f.Stat(); statErr == nil && fi.Mode()&os.ModeCharDevice == 0 {
+			interactive = false
+		}
+	}
+	if !interactive {
+		return nil
+	}
+
+	ans, err := eng.PromptLine(fmt.Sprintf("Delete local chart %s? (y/N)", gitPath), "N")
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(ans, "y") && !strings.EqualFold(ans, "yes") {
+		_, err = fmt.Fprintf(eng.Out, "kept local %s\n", gitPath)
+		return err
+	}
+
+	err = os.RemoveAll(versionDir)
+	if err != nil {
+		return fmt.Errorf("deleting local %s: %w", versionDir, err)
+	}
+
+	_, err = fmt.Fprintf(eng.Out, "deleted local %s\n", gitPath)
+	return err
 }
 
 // openPublishPR opens (or finds) the PR for the publish branch via the forge.
