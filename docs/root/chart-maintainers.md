@@ -1,15 +1,17 @@
 ---
-title: Chart Maintainers
+date: "2026-12-07T23:55:00Z"
+dateCreated: "2026-12-07T23:55:00Z"
 description: Authoring, versioning, validating, signing, and publishing CUE charts with octoctl.
 editor: markdown
 published: true
 tags: []
-date: "2026-12-07T23:55:00Z"
-dateCreated: "2026-12-07T23:55:00Z"
+title: Chart Maintainers
 leafwiki_id: octoMain1
 leafwiki_title: Chart Maintainers
 leafwiki_created_at: "2026-12-07T23:55:00Z"
 leafwiki_updated_at: "2026-12-07T23:55:00Z"
+leafwiki_creator_id: system
+leafwiki_last_author_id: system
 ---
 
 # Chart Maintainers
