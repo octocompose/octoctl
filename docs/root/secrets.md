@@ -54,8 +54,9 @@ When `octoctl` materializes secrets for a target `<name>@<operator>`:
 ## Recipients (public keys, in-repo)
 
 Recipients determine who can decrypt secrets encrypted by `octoctl octo init`.
-Store one public key (`age1...`, `ssh-ed25519 ...`, or `ssh-rsa ...`) per
-`.pub` file:
+Store one public key (`age1...`, `age1pq1...`, plugin recipients such as
+`age1yubikey1...`, `ssh-ed25519 ...`, or `ssh-rsa ...`) per `.pub` file
+(full-line and inline `#` comments are ignored):
 
 - **Global (all targets):** `octocompose/recipients/<name>/<key>.pub`
 - **Per-target:** `octocompose/targets/<target>/recipients/<name>/<key>.pub`
@@ -70,7 +71,12 @@ Fallback recipient sources (when no repo recipients exist):
 
 - `OCTOCOMPOSE_AGE_RECIPIENTS` environment variable
 - `x-octocompose.octoctl.age.recipients` (deployment or global config)
-- `~/.config/octocompose/recipients.age`
+- `~/.config/octocompose/recipients/` (one `.pub` file per key, e.g. `default.pub`)
+
+If no recipients are found during `octoctl octo init`, `octoctl` offers to
+generate a new post-quantum `age` keypair in
+`~/.config/octocompose/identities/default.key` (`0600`) and
+`~/.config/octocompose/recipients/default.pub` automatically.
 
 ## Identities (private keys, host-local)
 
@@ -83,9 +89,37 @@ identities in order:
    hardware key stub, or SSH private key)
 3. `x-octocompose.octoctl.age.identities` paths (deployment or
    `~/.config/octocompose/config.yaml`)
-4. `~/.config/octocompose/identities.txt` (if present)
+4. `~/.config/octocompose/identities/` (loaded recursively if present, skipping
+   hidden files and `.pub` files; e.g. `default.key`)
 5. Standard SSH private keys (`~/.ssh/id_ed25519`, `~/.ssh/id_rsa`) via
    `filippo.io/age/agessh`
+
+## Hardware keys (`age-plugin-yubikey`)
+
+`octoctl` supports `age` hardware plugins such as
+[`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey) natively
+via `filippo.io/age/plugin` (the plugin binary must be on `$PATH`).
+
+Keep the **public recipient** and the **identity stub** in their separate
+directories:
+
+```bash
+# 1. Save the public recipient (age1yubikey1...) for offline encryption:
+age-plugin-yubikey --list > ~/.config/octocompose/recipients/yubikey.pub
+
+# 2. Save the identity stub (AGE-PLUGIN-YUBIKEY-...) for decryption:
+age-plugin-yubikey --identity > ~/.config/octocompose/identities/yubikey.key
+chmod 600 ~/.config/octocompose/identities/yubikey.key
+```
+
+- **Always use `age1yubikey1...` in `recipients/`** (either
+  `~/.config/octocompose/recipients/` or `octocompose/recipients/`). It
+  encrypts completely offline without needing the YubiKey plugged in.
+- **Do not put `AGE-PLUGIN-YUBIKEY-...` identity stubs in `recipients/`:**
+  encrypting through an identity stub requires `age-plugin-yubikey` to open the
+  physical YubiKey at encryption time and will prompt for it if unplugged.
+- Put `AGE-PLUGIN-YUBIKEY-...` only in `~/.config/octocompose/identities/`,
+  where it is used solely during decryption (`octoctl up`).
 
 ## Chart secret generators and prompts
 

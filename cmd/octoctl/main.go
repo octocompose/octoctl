@@ -23,6 +23,7 @@ type globalFlags struct {
 	targetExplicit   bool
 	operator         string
 	operatorExplicit bool
+	projectDir       string
 }
 
 func main() {
@@ -50,6 +51,18 @@ func run(ctx context.Context, eng *octo.Engine) error {
 		return err
 	}
 	eng.Args = rest
+
+	if flags.projectDir != "" {
+		dir := resolvePath(eng.Cwd, flags.projectDir)
+		info, statErr := os.Stat(dir)
+		if statErr != nil {
+			return fmt.Errorf("project directory %s: %w", dir, statErr)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("project directory %s is not a directory", dir)
+		}
+		eng.Cwd = dir
+	}
 
 	if len(eng.Args) > 0 && eng.Args[0] == "octo" {
 		return runOctoCLI(ctx, eng, flags, eng.Args[1:])
@@ -84,9 +97,11 @@ func run(ctx context.Context, eng *octo.Engine) error {
 func peelGlobalFlags(args []string) (globalFlags, []string, error) {
 	envTarget, _ := os.LookupEnv("OCTOCOMPOSE_TARGET")
 	envOperator, _ := os.LookupEnv("OCTOCOMPOSE_OPERATOR")
+	envProjectDir, _ := os.LookupEnv("OCTOCOMPOSE_PROJECT_DIRECTORY")
 	flags := globalFlags{
-		target:   strings.TrimSpace(envTarget),
-		operator: strings.TrimSpace(envOperator),
+		target:     strings.TrimSpace(envTarget),
+		operator:   strings.TrimSpace(envOperator),
+		projectDir: strings.TrimSpace(envProjectDir),
 	}
 
 	i := 0
@@ -110,6 +125,13 @@ func peelGlobalFlags(args []string) (globalFlags, []string, error) {
 			}
 			flags.operator = v
 			flags.operatorExplicit = true
+			i = next
+		case "--project-directory", "-P":
+			v, next, err := takeFlagValue(args, i, val, hasEq)
+			if err != nil {
+				return globalFlags{}, nil, err
+			}
+			flags.projectDir = v
 			i = next
 		default:
 			return flags, args[i:], nil
@@ -178,6 +200,7 @@ Leading global options (must appear before the Compose command; octoctl
 consumes them and does NOT forward them to the engine):
   -t, --target <name>[@<op>]   Target name and optional operator [$OCTOCOMPOSE_TARGET]
   -o, --operator <op>          Compose operator (incus|nerdctl|podman|docker) [$OCTOCOMPOSE_OPERATOR]
+  -P, --project-directory <d>  Specify an alternate working directory [$OCTOCOMPOSE_PROJECT_DIRECTORY]
 
 octo is reserved: "octoctl octo ..." runs the OctoCompose management commands
 below and never reaches the engine. Everything else - including top-level

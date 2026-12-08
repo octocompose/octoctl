@@ -11,6 +11,7 @@ import (
 
 	"filippo.io/age"
 	"filippo.io/age/agessh"
+	"filippo.io/age/plugin"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
@@ -191,14 +192,14 @@ func TestAgeDecryptAndIdentities(t *testing.T) {
 	_, err = secrets.ReadSecret(resolved, []age.Identity{other})
 	require.Error(t, err)
 
-	// Missing explicit KeyFile fails; missing optional DefaultFile is ignored.
+	// Missing explicit KeyFile fails; missing optional DefaultDir is ignored.
 	_, err = secrets.LoadIdentities(secrets.IdentityOptions{
 		KeyFile: filepath.Join(cwd, "missing.txt"),
 	})
 	require.Error(t, err)
 
 	emptyIDs, err := secrets.LoadIdentities(secrets.IdentityOptions{
-		DefaultFile: filepath.Join(cwd, "missing-default.txt"),
+		DefaultDir: filepath.Join(cwd, "missing-identities"),
 	})
 	require.NoError(t, err)
 	require.Empty(t, emptyIDs)
@@ -266,7 +267,7 @@ func TestIdentityFilesAndDefaultOptions(t *testing.T) {
 	require.Equal(t, id1.String(), opts.InlineKey)
 	require.Equal(t, keyFile, opts.KeyFile)
 	require.Equal(t, []string{cfgKeyFile}, opts.ConfigFiles)
-	require.Equal(t, filepath.Join(xdg, "octocompose", "identities.txt"), opts.DefaultFile)
+	require.Equal(t, filepath.Join(xdg, "octocompose", "identities"), opts.DefaultDir)
 	require.Equal(t, []string{
 		filepath.Join(home, ".ssh", "id_ed25519"),
 		filepath.Join(home, ".ssh", "id_rsa"),
@@ -282,6 +283,16 @@ func TestIdentityFilesAndDefaultOptions(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte("for-id2"), plain)
 
+	// DefaultDir loads identities recursively and skips .pub and hidden files.
+	defDir := filepath.Join(xdg, "octocompose", "identities")
+	require.NoError(t, os.MkdirAll(filepath.Join(defDir, "nested"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(defDir, "nested", "key2.key"), []byte(id2.String()+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(defDir, "nested", "key2.pub"), []byte(id2.Recipient().String()+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(defDir, ".ignore"), []byte("not-a-key\n"), 0o600))
+	dirIDs, err := secrets.LoadIdentities(secrets.IdentityOptions{DefaultDir: defDir})
+	require.NoError(t, err)
+	require.Len(t, dirIDs, 1)
+
 	// Empty identity file yields zero identities without error.
 	emptyFile := filepath.Join(t.TempDir(), "empty.txt")
 	require.NoError(t, os.WriteFile(emptyFile, []byte("   \n"), 0o600))
@@ -289,16 +300,17 @@ func TestIdentityFilesAndDefaultOptions(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, none)
 
-	// Corrupt inline key, missing ConfigFile, corrupt DefaultFile, and corrupt SSH key fail cleanly.
+	// Corrupt inline key, missing ConfigFile, corrupt DefaultDir entry, and corrupt SSH key fail cleanly.
 	_, err = secrets.LoadIdentities(secrets.IdentityOptions{InlineKey: "not-an-age-key"})
 	require.Error(t, err)
 
 	_, err = secrets.LoadIdentities(secrets.IdentityOptions{ConfigFiles: []string{filepath.Join(home, "missing.txt")}})
 	require.Error(t, err)
 
-	corruptFile := filepath.Join(home, "corrupt.txt")
-	require.NoError(t, os.WriteFile(corruptFile, []byte("garbage-key\n"), 0o600))
-	_, err = secrets.LoadIdentities(secrets.IdentityOptions{DefaultFile: corruptFile})
+	corruptDir := filepath.Join(home, "corrupt-identities")
+	require.NoError(t, os.MkdirAll(corruptDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(corruptDir, "bad.key"), []byte("garbage-key\n"), 0o600))
+	_, err = secrets.LoadIdentities(secrets.IdentityOptions{DefaultDir: corruptDir})
 	require.Error(t, err)
 
 	corruptSSH := filepath.Join(home, "corrupt_ssh")
@@ -350,7 +362,7 @@ func TestRecipientsEncryptAndGenerateSecret(t *testing.T) {
 	require.Len(t, devRecs, 2)
 
 	secPath := filepath.Join(cwd, "secrets", "app_key.age")
-	require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("top-secret"), devRecs))
+	require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("top-secret"), secrets.Recipients(devRecs)))
 
 	// Both ops and dev can decrypt dev@incus secret.
 	resolved, err := secrets.Resolve(cwd, "dev@incus", "./secrets/app_key")
@@ -391,4 +403,71 @@ func TestRecipientsEncryptAndGenerateSecret(t *testing.T) {
 	require.Error(t, err)
 	_, err = secrets.GenerateSecret("hex:0")
 	require.Error(t, err)
+
+	// GenerateDefaultIdentity creates identities/default.key and recipients/default.pub and round-trips.
+	cfgHome := t.TempDir()
+	rec, idPath, recPath, err := secrets.GenerateDefaultIdentity(cfgHome)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(cfgHome, "octocompose", "identities", "default.key"), idPath)
+	require.Equal(t, filepath.Join(cfgHome, "octocompose", "recipients", "default.pub"), recPath)
+	require.FileExists(t, idPath)
+	require.FileExists(t, recPath)
+	require.NotNil(t, rec)
+
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	t.Setenv("OCTOCOMPOSE_AGE_RECIPIENTS", "")
+	recOpts := secrets.DefaultRecipientOptions(t.TempDir(), "default@incus", nil)
+	require.Equal(t, filepath.Join(cfgHome, "octocompose", "recipients"), recOpts.DefaultDir)
+	loadedRecs, err := secrets.LoadRecipients(recOpts)
+	require.NoError(t, err)
+	require.Len(t, loadedRecs, 1)
+
+	loadedIDs, err := secrets.LoadIdentities(secrets.IdentityOptions{DefaultDir: filepath.Join(cfgHome, "octocompose", "identities")})
+	require.NoError(t, err)
+	require.Len(t, loadedIDs, 1)
+
+	ctDefault, err := secrets.Encrypt([]byte("default-dir-secret"), secrets.Recipients(loadedRecs))
+	require.NoError(t, err)
+	plainDefault, err := secrets.Decrypt(ctDefault, loadedIDs)
+	require.NoError(t, err)
+	require.Equal(t, []byte("default-dir-secret"), plainDefault)
+}
+
+func TestPluginRecipientAndIdentityParsing(t *testing.T) {
+	yubiRecStr := plugin.EncodeRecipient("yubikey", []byte("test-yubikey-recipient-data"))
+	yubiIDStr := plugin.EncodeIdentity("yubikey", []byte("test-yubikey-identity-data"))
+	nativeID, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+
+	recDir := t.TempDir()
+	recContent := "# header comment\n" + yubiRecStr + " # yubikey-1\n" + nativeID.Recipient().String() + " # native\n"
+	require.NoError(t, os.WriteFile(filepath.Join(recDir, "yubikey-1.pub"), []byte(recContent), 0o644))
+
+	recs, err := secrets.LoadRecipients(secrets.RecipientOptions{DefaultDir: recDir})
+	require.NoError(t, err)
+	require.Len(t, recs, 2)
+	pr, ok := recs[0].Recipient.(*plugin.Recipient)
+	require.True(t, ok)
+	require.Equal(t, "yubikey", pr.Name())
+	require.Equal(t, yubiRecStr, pr.String())
+	require.Equal(t, "yubikey-1.pub", recs[0].Name)
+	require.False(t, recs[0].InRepo)
+
+	// Plugin identity stubs (AGE-PLUGIN-...) must be rejected in recipients/.
+	badRecDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(badRecDir, "stub.pub"), []byte(yubiIDStr+"\n"), 0o644))
+	_, err = secrets.LoadRecipients(secrets.RecipientOptions{DefaultDir: badRecDir})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not a public recipient")
+
+	idDir := t.TempDir()
+	idContent := "# yubikey stub\n" + yubiIDStr + " # slot 1\n" + nativeID.String() + " # native\n"
+	require.NoError(t, os.WriteFile(filepath.Join(idDir, "yubikey-1.txt"), []byte(idContent), 0o600))
+
+	ids, err := secrets.LoadIdentities(secrets.IdentityOptions{DefaultDir: idDir})
+	require.NoError(t, err)
+	require.Len(t, ids, 2)
+	pi, ok := ids[0].(*plugin.Identity)
+	require.True(t, ok)
+	require.Equal(t, "yubikey", pi.Name())
 }

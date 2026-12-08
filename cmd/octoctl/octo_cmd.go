@@ -166,19 +166,43 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 	}
 
 	app := &cli.Command{
-		Name:      "octo",
-		Usage:     "OctoCompose management commands",
+		Name:      "octoctl",
 		Writer:    eng.Out,
 		ErrWriter: eng.Err,
-		Flags:     targetFlags(),
-		Commands:  commands,
+		Commands: []*cli.Command{
+			{
+				Name:     "octo",
+				Usage:    "OctoCompose management commands",
+				Flags:    targetFlags(),
+				Commands: commands,
+			},
+		},
 	}
+	attachSubcommandActions(app)
 
-	argv := make([]string, 0, len(args)+1)
-	argv = append(argv, "octo")
+	argv := make([]string, 0, len(args)+2)
+	argv = append(argv, "octoctl", "octo")
 	argv = append(argv, args...)
 
 	return app.Run(ctx, argv)
+}
+
+// attachSubcommandActions replaces urfave/cli's default subcommand fallback
+// (which prints "No help topic for ..." and calls os.Exit(3)) with a clean
+// error for unknown subcommands on every command group.
+func attachSubcommandActions(cmd *cli.Command) {
+	if len(cmd.Commands) > 0 && cmd.Action == nil {
+		cmd.Action = func(_ context.Context, c *cli.Command) error {
+			if c.NArg() > 0 {
+				return fmt.Errorf("unknown command %q for %q (run `%s --help` for usage)", c.Args().First(), c.FullName(), c.FullName())
+			}
+			return cli.ShowSubcommandHelp(c)
+		}
+	}
+
+	for _, sub := range cmd.Commands {
+		attachSubcommandActions(sub)
+	}
 }
 
 func mergeOctoFlags(leading globalFlags, cmd *cli.Command) (string, string, error) {

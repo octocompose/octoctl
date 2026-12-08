@@ -39,8 +39,9 @@ whichever Compose engine you want.
   relearning (what is and isn't forwarded: see "Command surface" below)
 - Switch engines per target (`default@incus`, `prod@podman`) from one repo,
   with automatic `<stem>.<operator>.yaml` overlays
-- Charts and trust distributed as plain Git repos with SSH-signed commits -
-  no registry, no GPG, one `.pub` file per signer
+- Charts and trust distributed as plain Git repos with SSH-signed commits
+  (including FIDO2 hardware keys) - no registry, no GPG, one `.pub` file per
+  signer
 
 ## Command surface: what reaches the engine
 
@@ -76,8 +77,10 @@ with plain `values:` in their compose file.
   first, then root `secrets/<name>` - `prod@incus` and `dev@incus` can hold
   different values without editing the compose file
 - auto-detects a matching `<name>.age` when the extension is omitted and
-  decrypts it natively in Go; if both plaintext and `.age` exist, octoctl
-  fails instead of guessing
+  decrypts it natively in Go; supports post-quantum `age` keys, SSH keys, and
+  hardware / FIDO2 keys via `age` plugins (such as `age-plugin-yubikey` and
+  `age-plugin-fido2-hmac`); if both plaintext and `.age` exist, octoctl fails
+  instead of guessing
 - writes decrypted files to the gitignored
   `builds/<target>@<op>/<project>/secrets/`; `octo config show`/`diff` never
   print plaintext

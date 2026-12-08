@@ -17,20 +17,63 @@ import (
 
 	"filippo.io/age"
 	"filippo.io/age/agessh"
+	"filippo.io/age/plugin"
 )
 
 // ErrNoRecipients reports that encryption was attempted without any configured age recipients.
 var ErrNoRecipients = errors.New("no age encryption recipients configured")
 
-// RecipientOptions configures where age encryption recipients are loaded from.
-type RecipientOptions struct {
-	Cwd         string
-	Target      string
-	Inline      []string
-	DefaultFile string
+// LoadedRecipient pairs a parsed age.Recipient with its raw public key text and source metadata.
+type LoadedRecipient struct {
+	Recipient age.Recipient
+	Name      string
+	Raw       string
+	Source    string
+	InRepo    bool
 }
 
-// DefaultRecipientOptions builds RecipientOptions for cwd, target, and ~/.config/octocompose/recipients.age.
+// Recipients extracts the underlying age.Recipient slice from loaded recipients.
+func Recipients(loaded []LoadedRecipient) []age.Recipient {
+	out := make([]age.Recipient, len(loaded))
+	for i, lr := range loaded {
+		out[i] = lr.Recipient
+	}
+	return out
+}
+
+// PinRecipient writes a public recipient key into <destDir>/octocompose/recipients/<lr.Name>
+// and returns the relative path written.
+func PinRecipient(destDir string, lr LoadedRecipient) (string, error) {
+	name := strings.TrimSpace(lr.Name)
+	if name == "" {
+		name = "default.pub"
+	}
+	if filepath.Ext(name) != ".pub" {
+		name += ".pub"
+	}
+
+	dest := filepath.Join(destDir, "octocompose", "recipients", filepath.FromSlash(name))
+	err := os.MkdirAll(filepath.Dir(dest), 0o750)
+	if err != nil {
+		return "", fmt.Errorf("creating recipients dir: %w", err)
+	}
+	err = os.WriteFile(dest, []byte(strings.TrimSpace(lr.Raw)+"\n"), 0o644) //nolint:gosec // public encryption key
+	if err != nil {
+		return "", fmt.Errorf("writing recipient %s: %w", dest, err)
+	}
+
+	return filepath.ToSlash(filepath.Join("octocompose", "recipients", name)), nil
+}
+
+// RecipientOptions configures where age encryption recipients are loaded from.
+type RecipientOptions struct {
+	Cwd        string
+	Target     string
+	Inline     []string
+	DefaultDir string
+}
+
+// DefaultRecipientOptions builds RecipientOptions for cwd, target, and ~/.config/octocompose/recipients/.
 func DefaultRecipientOptions(cwd string, target string, configRecipients []string) RecipientOptions {
 	opts := RecipientOptions{
 		Cwd:    cwd,
@@ -50,19 +93,19 @@ func DefaultRecipientOptions(cwd string, target string, configRecipients []strin
 
 	cfgDir, err := os.UserConfigDir()
 	if err == nil {
-		opts.DefaultFile = filepath.Join(cfgDir, "octocompose", "recipients.age")
+		opts.DefaultDir = filepath.Join(cfgDir, "octocompose", "recipients")
 	}
 
 	return opts
 }
 
-// LoadRecipients loads public age/SSH recipients from repo directories, config, or user default file.
-func LoadRecipients(opts RecipientOptions) ([]age.Recipient, error) {
-	var recipients []age.Recipient
+// LoadRecipients loads public age/SSH recipients from repo directories, config, or user default dir.
+func LoadRecipients(opts RecipientOptions) ([]LoadedRecipient, error) {
+	var recipients []LoadedRecipient
 
 	if opts.Cwd != "" {
 		globalDir := filepath.Join(opts.Cwd, "octocompose", "recipients")
-		recs, err := loadRecipientsDir(globalDir)
+		recs, err := loadRecipientsDir(globalDir, true)
 		if err != nil {
 			return nil, err
 		}
@@ -70,7 +113,7 @@ func LoadRecipients(opts RecipientOptions) ([]age.Recipient, error) {
 
 		if opts.Target != "" {
 			targetDir := filepath.Join(opts.Cwd, "octocompose", "targets", opts.Target, "recipients")
-			targetRecs, err := loadRecipientsDir(targetDir)
+			targetRecs, err := loadRecipientsDir(targetDir, true)
 			if err != nil {
 				return nil, err
 			}
@@ -78,29 +121,87 @@ func LoadRecipients(opts RecipientOptions) ([]age.Recipient, error) {
 		}
 	}
 
-	for _, line := range opts.Inline {
-		recs, err := parseRecipientLines([]byte(line))
+	for i, line := range opts.Inline {
+		name := "default.pub"
+		if len(opts.Inline) > 1 {
+			name = fmt.Sprintf("recipient-%d.pub", i+1)
+		}
+		recs, err := parseRecipientLines([]byte(line), name, "config/env", false)
 		if err != nil {
 			return nil, fmt.Errorf("parsing configured recipient: %w", err)
 		}
 		recipients = append(recipients, recs...)
 	}
 
-	if len(recipients) == 0 && opts.DefaultFile != "" {
-		data, err := os.ReadFile(opts.DefaultFile)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("reading recipients file %s: %w", opts.DefaultFile, err)
+	if len(recipients) == 0 && opts.DefaultDir != "" {
+		recs, err := loadRecipientsDir(opts.DefaultDir, false)
+		if err != nil {
+			return nil, err
 		}
-		if err == nil {
-			recs, parseErr := parseRecipientLines(data)
-			if parseErr != nil {
-				return nil, fmt.Errorf("parsing recipients file %s: %w", opts.DefaultFile, parseErr)
-			}
-			recipients = append(recipients, recs...)
-		}
+		recipients = append(recipients, recs...)
 	}
 
 	return recipients, nil
+}
+
+// GenerateDefaultIdentity generates a new post-quantum age identity in
+// <configDir>/octocompose/identities/default.key (0600) and saves its public key to
+// <configDir>/octocompose/recipients/default.pub (0644).
+func GenerateDefaultIdentity(configDir string) (age.Recipient, string, string, error) {
+	if configDir == "" {
+		var err error
+		configDir, err = os.UserConfigDir()
+		if err != nil {
+			return nil, "", "", fmt.Errorf("resolving user config dir: %w", err)
+		}
+	}
+
+	identitiesDir := filepath.Join(configDir, "octocompose", "identities")
+	err := os.MkdirAll(identitiesDir, 0o700)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("creating identities dir %s: %w", identitiesDir, err)
+	}
+
+	recipientsDir := filepath.Join(configDir, "octocompose", "recipients")
+	err = os.MkdirAll(recipientsDir, 0o700)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("creating recipients dir %s: %w", recipientsDir, err)
+	}
+
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		return nil, "", "", fmt.Errorf("generating age identity: %w", err)
+	}
+
+	pub := id.Recipient().String()
+	identitiesPath := filepath.Join(identitiesDir, "default.key")
+	recipientsPath := filepath.Join(recipientsDir, "default.pub")
+
+	idContent := fmt.Sprintf("# created by octoctl\n# public key: %s\n%s\n", pub, id.String())
+	err = appendFile(identitiesPath, []byte(idContent), 0o600)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("writing identity file %s: %w", identitiesPath, err)
+	}
+
+	err = appendFile(recipientsPath, []byte(pub+"\n"), 0o644)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("writing recipient file %s: %w", recipientsPath, err)
+	}
+
+	return id.Recipient(), identitiesPath, recipientsPath, nil
+}
+
+func appendFile(path string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, perm) //nolint:gosec // path is under user config dir
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
 }
 
 // Encrypt encrypts plaintext for recipients using age.
@@ -218,7 +319,7 @@ func GenerateSecret(spec string) (string, error) {
 	}
 }
 
-func loadRecipientsDir(dir string) ([]age.Recipient, error) {
+func loadRecipientsDir(dir string, inRepo bool) ([]LoadedRecipient, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -228,7 +329,7 @@ func loadRecipientsDir(dir string) ([]age.Recipient, error) {
 	}
 	defer func() { _ = root.Close() }()
 
-	var recipients []age.Recipient
+	var recipients []LoadedRecipient
 	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -242,7 +343,8 @@ func loadRecipientsDir(dir string) ([]age.Recipient, error) {
 			return fmt.Errorf("reading recipient %s: %w", rel, err)
 		}
 
-		recs, err := parseRecipientLines(data)
+		source := filepath.Join(dir, filepath.FromSlash(rel))
+		recs, err := parseRecipientLines(data, filepath.ToSlash(rel), source, inRepo)
 		if err != nil {
 			return fmt.Errorf("parsing recipient %s: %w", rel, err)
 		}
@@ -256,8 +358,8 @@ func loadRecipientsDir(dir string) ([]age.Recipient, error) {
 	return recipients, nil
 }
 
-func parseRecipientLines(data []byte) ([]age.Recipient, error) {
-	var out []age.Recipient
+func parseRecipientLines(data []byte, name string, source string, inRepo bool) ([]LoadedRecipient, error) {
+	var out []LoadedRecipient
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -270,15 +372,39 @@ func parseRecipientLines(data []byte) ([]age.Recipient, error) {
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, r)
+			out = append(out, LoadedRecipient{Recipient: r, Name: name, Raw: line, Source: source, InRepo: inRepo})
 			continue
 		}
 
-		recs, err := age.ParseRecipients(strings.NewReader(line)) //nolint:staticcheck // accepts both post-quantum age1pq1 and legacy age1 recipients
-		if err != nil {
-			return nil, err
+		// Strip inline comments (e.g. "age1... # yubikey-1").
+		line, _, _ = strings.Cut(line, "#")
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
 		}
-		out = append(out, recs...)
+
+		if strings.HasPrefix(line, "AGE-PLUGIN-") {
+			return nil, fmt.Errorf("plugin identity stub %q is not a public recipient: put the age1<plugin>... public recipient in recipients/ and move AGE-PLUGIN-... to identities/", line)
+		}
+
+		recs, err := age.ParseRecipients(strings.NewReader(line)) //nolint:staticcheck // accepts both post-quantum age1pq1 and legacy age1 recipients
+		if err == nil {
+			for _, r := range recs {
+				out = append(out, LoadedRecipient{Recipient: r, Name: name, Raw: line, Source: source, InRepo: inRepo})
+			}
+			continue
+		}
+
+		if strings.HasPrefix(line, "age1") {
+			pr, pluginErr := plugin.NewRecipient(line, defaultPluginUI())
+			if pluginErr == nil {
+				out = append(out, LoadedRecipient{Recipient: pr, Name: name, Raw: line, Source: source, InRepo: inRepo})
+				continue
+			}
+			return nil, pluginErr
+		}
+
+		return nil, err
 	}
 
 	err := scanner.Err()

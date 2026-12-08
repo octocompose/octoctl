@@ -110,3 +110,8 @@ trust verification while downloading only the needed chart blobs.
   and verifies every commit touching `signers/` against the **previously
   trusted** key set before accepting key additions, rotations, or revocations.
 - Commits are verified natively in Go via `golang.org/x/crypto/ssh`.
+
+## Authoring and publishing
+
+For scaffolding, `@init(...)` prompt defaults, version bumps, `octo push`, and
+managing `signers/`, see [Chart Maintainers](/chart-maintainers).

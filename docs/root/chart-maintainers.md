@@ -1,0 +1,273 @@
+---
+title: Chart Maintainers
+description: Authoring, versioning, validating, signing, and publishing CUE charts and packages with octoctl.
+editor: markdown
+published: true
+tags: []
+date: "2026-12-07T23:55:00Z"
+dateCreated: "2026-12-07T23:55:00Z"
+leafwiki_id: octoMain1
+leafwiki_title: Chart Maintainers
+leafwiki_created_at: "2026-12-07T23:55:00Z"
+leafwiki_updated_at: "2026-12-07T23:55:00Z"
+---
+
+# Chart Maintainers
+
+This guide covers scaffolding, authoring, versioning, signing, and publishing
+CUE charts in an OctoCompose charts repository (monorepo or standalone).
+
+## Prerequisites: Git SSH signing
+
+Every commit on `main` must be SSH-signed by a key listed in the repository's
+root `signers/` directory. Configure Git SSH signing locally:
+
+```bash
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/id_ed25519.pub
+git config --global commit.gpgsign true
+```
+
+### GitHub repository settings and merging PRs
+
+None of GitHub's web-UI merge buttons preserve a maintainer's SSH signature on
+`main`:
+
+- **Merge commit** and **Squash and merge** sign the new commit with GitHub's
+  web-flow GPG key (`web-flow@github.com`) rather than a key in `signers/`.
+- **Rebase and merge** replays commits with new committer metadata and strips
+  their original SSH signatures, leaving unsigned commits on `main` even when
+  the branch is fast-forwardable.
+
+For GitHub-hosted chart repositories:
+
+1. In a GitHub ruleset (or branch protection rule) on `main`, enable
+   **Require signed commits** (and optionally **Require linear history**) so
+   unsigned web-UI rebases cannot land on `main`.
+2. Publish directly via `octoctl octo push`, or merge reviewed PRs locally and
+   push (GitHub automatically marks the PR as merged when its commits reach
+   `main`):
+
+```bash
+# Fast-forward a branch whose commits are already SSH-signed by a maintainer
+git checkout main && git pull --ff-only
+git merge --ff-only <pr-branch>
+git push origin main
+
+# Or create an SSH-signed merge commit (e.g. for external contributor PRs)
+git checkout main && git pull --ff-only
+git merge --no-ff -S <pr-branch>
+git push origin main
+```
+
+## Scaffolding a repository or chart
+
+### New charts monorepo
+
+```bash
+octoctl octo init --charts ./charts --module github.com/myorg/charts
+```
+
+This creates:
+
+- `cue.mod/module.cue` - CUE module root so `cue vet`, `cue fmt`, and CUE LSP
+  work natively
+- `signers/` - populated with your local Git `user.signingkey` if configured
+- `packages/` - immutable reusable CUE building blocks (`<name>/<semver>/r<N>/`)
+- `library/` - mutable floating tracks (`<name>/{v<major>,latest}/`)
+- `apps/` - immutable deployable app charts (`<name>/<semver>/r<N>/`)
+
+### New app or package chart
+
+```bash
+octoctl octo init --chart charts/apps/myapp/v1.0.0/r1
+```
+
+Creates `chart.cue`, `config.cue`, `services.cue`, and `examples/default.yaml`,
+then validates the example against the chart. If run outside an existing charts
+repo, it also initializes `cue.mod/module.cue` and `signers/`.
+
+All version directory names must be CUE import-path conformant (lowercase
+`[a-z0-9]`, `-`, `.`, `_` only).
+
+## Authoring a chart
+
+### `chart.cue`
+
+Declares chart metadata:
+
+```cue
+package myapp
+
+meta: {
+	name:        "myapp"
+	appVersion:  "1.0.0"
+	description: "My application stack"
+	maintainers: ["Jane Doe <jane@example.com>"]
+}
+```
+
+### `config.cue` and `@init(...)` prompt defaults
+
+Define user-facing parameters under `values:`. Fields with a CUE `*default`
+are optional for users and emitted as comments during `octo init`; fields
+without `*default` are required and prompted interactively.
+
+Use the `@init(...)` field attribute to control `octo init` prompting:
+
+- `@init(default="...")` - keeps a field strictly required in CUE validation,
+  while pre-filling a suggested default at the `octo init` prompt.
+- `@init(prompt)` - forces `octo init` to prompt for a field that already has
+  a CUE `*default`, pre-filling that `*default`.
+
+```cue
+package myapp
+
+values: {
+	public_uri: string & =~"^https?://" @init(default="http://localhost:9001")
+	port:       *9001 | int & >0 & <=65535 @init(prompt)
+	smtp: {
+		host:     string @init(default="mail.example.com")
+		from:     string @init(default="myapp@example.com")
+		reply_to: *from | string @init(default="myapp@example.com")
+		port:     *587 | int & >0 & <=65535
+	}
+}
+```
+
+### `services.cue` and engine-specific files
+
+App charts import shared building blocks from `library/` (or pin a specific
+`packages/` revision directly). Because the trailing directory segment (`v15`,
+`r1`) differs from the package name, include the `:pkg` qualifier:
+
+```cue
+package myapp
+
+import (
+	pg "github.com/octocompose/charts/library/postgres/v15:postgres"
+	vk "github.com/octocompose/charts/library/valkey/v8:valkey"
+)
+
+secrets: {
+	app_secret: {
+		file: *"./secrets/app_secret" | string
+		"x-octocompose": generate: "urlsafe:64"
+	}
+	smtp_password: {
+		file: *"./secrets/smtp_password" | string
+		"x-octocompose": prompt: "SMTP password"
+	}
+}
+
+services: {
+	postgres: pg.#Service & {
+		networks: ["app"]
+	}
+	valkey: vk.#Service & {
+		networks: ["app"]
+	}
+	web: {
+		image:   *"docker.io/myorg/myapp:1.0.0" | string
+		restart: *"always" | string
+		networks: ["app"]
+		secrets: ["app_secret", "smtp_password"]
+		environment: {
+			PUBLIC_URI: values.public_uri
+			PORT:       "\(values.port)"
+		}
+	}
+}
+
+networks: app: {}
+```
+
+- Supported `x-octocompose.generate` formats: `urlsafe:<len>`,
+  `password:<len>`, and `hex:<len>`.
+- For engine-specific overrides, add a sibling file with a CUE build attribute
+  before `package`, e.g. `services.incus.cue` starting with `@if(incus)`.
+- For upgrade migrations, attach `x-octocompose.init` hooks to a service:
+
+```cue
+services: web: "x-octocompose": init: [
+	{
+		on:   "upgrade"
+		tool: "run"
+		args: ["--rm", "migrate"]
+	},
+]
+```
+
+### `examples/default.yaml`
+
+Every app version directory should include at least one sample user file under
+`examples/*.yaml`. `octoctl octo push` renders and validates every example
+against the chart before publishing.
+
+## Versioning and immutability
+
+Released directories under `packages/` and `apps/` are **strictly immutable**
+(enforced by `octo push` and the repository's CI immutability workflow). Never
+edit an already-published `<semver>/r<N>/` directory.
+
+To create a new packaging revision (`r2`) or a new upstream version
+(`v1.1.0/r1`):
+
+```bash
+# Packaging fix under the same upstream version
+octoctl octo init --version charts/apps/penpot/v2.19.5/r1 r2
+
+# New upstream SemVer (also updates appVersion and image version strings)
+octoctl octo init --version charts/apps/penpot/v2.19.5/r2 v2.20.0/r1
+```
+
+Edit the new directory, then validate and publish.
+
+## Validating and publishing (`octo push`)
+
+Run a dry run first (also usable in CI):
+
+```bash
+octoctl octo push --dry-run charts/apps/penpot/v2.19.5/r2
+```
+
+`octo push` performs five checks in order:
+
+1. Validates the `<semver>/r<N>` path and CUE package, plus every
+   `examples/*.yaml` for `apps/`.
+2. For `packages/`, updates `library/<pkg>/v<major>/` (and `library/<pkg>/latest/`
+   when it is the highest overall version) and validates all `apps/` against
+   the updated library.
+3. Fetches `--remote` (default `origin`) and aborts if the version directory
+   already exists remotely.
+4. Verifies `git config gpg.format` is `ssh` and that your `user.signingkey`
+   is present in root `signers/`.
+5. Without `--dry-run`, stages *only* the new version directory (plus updated
+   `library/` files for packages), creates an SSH-signed commit
+   (`git commit -S`), and pushes `HEAD`.
+
+Publish when ready:
+
+```bash
+octoctl octo push charts/apps/penpot/v2.19.5/r2
+```
+
+## Managing `signers/`
+
+Each authorized release key lives in its own `.pub` file under root `signers/`
+(e.g. `signers/<username>/<key>.pub`):
+
+- **Adding or rotating a key:** Add the new `.pub` file, commit with an
+  **already-trusted** key (`git commit -S`), and push. Downstream deployments
+  walking `<old-revision>..HEAD` on `octo pull` or `octo upgrade` will accept
+  the new key automatically.
+- **Revoking a key:** `git rm signers/<username>/<key>.pub` and commit with a
+  remaining trusted key.
+- **Syncing from GitHub collaborators:**
+
+```bash
+GITHUB_TOKEN=... octoctl octo chart sync-signers --github myorg/charts --dir ./charts
+git -C ./charts add signers/
+git -C ./charts commit -S -m "chore(signers): sync GitHub collaborators"
+git -C ./charts push
+```

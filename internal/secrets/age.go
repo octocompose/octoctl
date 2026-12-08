@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ type IdentityOptions struct {
 	InlineKey   string
 	KeyFile     string
 	ConfigFiles []string
-	DefaultFile string
+	DefaultDir  string
 	SSHKeyFiles []string
 }
 
@@ -44,7 +45,7 @@ func DefaultIdentityOptions(configFiles []string) IdentityOptions {
 
 	configDir, err := os.UserConfigDir()
 	if err == nil {
-		opts.DefaultFile = filepath.Join(configDir, "octocompose", "identities.txt")
+		opts.DefaultDir = filepath.Join(configDir, "octocompose", "identities")
 	}
 
 	homeDir, err := os.UserHomeDir()
@@ -86,10 +87,10 @@ func LoadIdentities(opts IdentityOptions) ([]age.Identity, error) {
 		identities = append(identities, ids...)
 	}
 
-	if opts.DefaultFile != "" {
-		ids, err := loadIdentityFile(opts.DefaultFile, true)
+	if opts.DefaultDir != "" {
+		ids, err := loadIdentitiesDir(opts.DefaultDir)
 		if err != nil {
-			return nil, fmt.Errorf("loading default identity file %s: %w", opts.DefaultFile, err)
+			return nil, fmt.Errorf("loading default identities dir %s: %w", opts.DefaultDir, err)
 		}
 		identities = append(identities, ids...)
 	}
@@ -147,6 +148,47 @@ func ReadSecret(resolved Resolved, identities []age.Identity) ([]byte, error) {
 	return plain, nil
 }
 
+func loadIdentitiesDir(dir string) ([]age.Identity, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	var identities []age.Identity
+	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") || filepath.Ext(d.Name()) == ".pub" {
+			return nil
+		}
+
+		data, readErr := root.ReadFile(rel)
+		if readErr != nil {
+			return fmt.Errorf("reading identity %s: %w", rel, readErr)
+		}
+
+		ids, parseErr := parseIdentityBytes(data)
+		if parseErr != nil {
+			return fmt.Errorf("parsing identity %s: %w", rel, parseErr)
+		}
+		identities = append(identities, ids...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return identities, nil
+}
+
 func loadIdentityFile(path string, optional bool) ([]age.Identity, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -176,13 +218,14 @@ func parseIdentityBytes(data []byte) ([]age.Identity, error) {
 	var identities []age.Identity
 	scanner := bufio.NewScanner(bytes.NewReader(trimmed))
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		line, _, _ := strings.Cut(scanner.Text(), "#")
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
 
 		if strings.HasPrefix(line, "AGE-PLUGIN-") {
-			id, err := plugin.NewIdentity(line, nil)
+			id, err := plugin.NewIdentity(line, defaultPluginUI())
 			if err != nil {
 				return nil, err
 			}
@@ -203,6 +246,17 @@ func parseIdentityBytes(data []byte) ([]age.Identity, error) {
 	}
 
 	return identities, nil
+}
+
+func defaultPluginUI() *plugin.ClientUI {
+	return plugin.NewTerminalUI(
+		func(format string, v ...any) {
+			_, _ = fmt.Fprintf(os.Stderr, format+"\n", v...)
+		},
+		func(format string, v ...any) {
+			_, _ = fmt.Fprintf(os.Stderr, "warning: "+format+"\n", v...)
+		},
+	)
 }
 
 func expandHome(path string) string {

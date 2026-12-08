@@ -4,6 +4,7 @@ Leading global options (must appear before the Compose command; octoctl
 consumes them and does NOT forward them to the engine):
   -t, --target <name>[@<op>]   Target name and optional operator [$OCTOCOMPOSE_TARGET]
   -o, --operator <op>          Compose operator (incus|nerdctl|podman|docker) [$OCTOCOMPOSE_OPERATOR]
+  -P, --project-directory <d>  Specify an alternate working directory [$OCTOCOMPOSE_PROJECT_DIRECTORY]
 
 octo is reserved: "octoctl octo ..." runs the OctoCompose management commands
 below and never reaches the engine. Everything else - including top-level

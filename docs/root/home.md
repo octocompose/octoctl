@@ -130,6 +130,7 @@ cd my-penpot && octoctl up -d
 | [Operators and Targets](/operators-and-targets) | Engine drivers, 5-step resolution, target vars, and remote engines |
 | [Secrets](/secrets) | `.age` auto-detection, per-target lookup, recipients, and identities |
 | [Charts and Trust](/charts-and-trust) | Monorepo layout, `<semver>/r<N>` immutability, SSH signers, and cache |
+| [Chart Maintainers](/chart-maintainers) | Authoring, `@init(...)` defaults, versioning, signing, and publishing charts |
 | [Environment Variables](/environment-variables) | Complete reference of `OCTOCOMPOSE_*` and engine env vars |
 
 ## Contributing

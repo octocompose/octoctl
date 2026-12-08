@@ -351,3 +351,92 @@ func TestSelfUpdateWritableAndRegistration(t *testing.T) {
 	require.NoError(t, run(context.Background(), eng))
 	require.Contains(t, out.String(), "self-update")
 }
+
+func TestOctoHelpPrintsFullCommandPrefix(t *testing.T) {
+	cases := []struct {
+		args     []string
+		expected string
+	}{
+		{[]string{"octo", "--help"}, "octoctl octo [command [command options]]"},
+		{[]string{"octo", "config", "--help"}, "octoctl octo config [command [command options]]"},
+		{[]string{"octo", "config", "validate", "--help"}, "octoctl octo config validate [options]"},
+	}
+
+	for _, tc := range cases {
+		var out bytes.Buffer
+		eng := octo.NewEngine(t.TempDir(), tc.args)
+		eng.GlobalConfigPath = ""
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+		err := run(context.Background(), eng)
+		require.NoError(t, err)
+		require.Contains(t, out.String(), tc.expected)
+	}
+}
+
+func TestOctoUnknownSubcommandReturnsError(t *testing.T) {
+	cases := []struct {
+		args     []string
+		expected string
+	}{
+		{[]string{"octo", "bogus"}, `unknown command "bogus" for "octoctl octo"`},
+		{[]string{"octo", "config", "bogus"}, `unknown command "bogus" for "octoctl octo config"`},
+		{[]string{"octo", "trust", "bogus"}, `unknown command "bogus" for "octoctl octo trust"`},
+		{[]string{"octo", "chart", "bogus"}, `unknown command "bogus" for "octoctl octo chart"`},
+	}
+
+	for _, tc := range cases {
+		eng := octo.NewEngine(t.TempDir(), tc.args)
+		eng.GlobalConfigPath = ""
+		eng.Out = &bytes.Buffer{}
+		eng.Err = &bytes.Buffer{}
+		err := run(context.Background(), eng)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), tc.expected)
+	}
+}
+
+func TestProjectDirectoryFlag(t *testing.T) {
+	parent := t.TempDir()
+	projDir := filepath.Join(parent, "my-stack")
+	require.NoError(t, os.MkdirAll(projDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(projDir, "compose.yaml"), []byte(`name: alt-dir-app
+services:
+  web:
+    image: docker.io/library/nginx:1.27
+`), 0o600))
+
+	t.Run("-P relative path with octo config validate", func(t *testing.T) {
+		var out bytes.Buffer
+		eng := octo.NewEngine(parent, []string{"-P", "my-stack", "-o", "docker", "octo", "config", "validate"})
+		eng.GlobalConfigPath = ""
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+		err := run(context.Background(), eng)
+		require.NoError(t, err)
+		require.Contains(t, out.String(), "project: alt-dir-app")
+		require.Equal(t, projDir, eng.Cwd)
+	})
+
+	t.Run("--project-directory= and OCTOCOMPOSE_PROJECT_DIRECTORY", func(t *testing.T) {
+		t.Setenv("OCTOCOMPOSE_PROJECT_DIRECTORY", projDir)
+		var out bytes.Buffer
+		eng := octo.NewEngine(t.TempDir(), []string{"-o", "docker", "octo", "config", "validate"})
+		eng.GlobalConfigPath = ""
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+		err := run(context.Background(), eng)
+		require.NoError(t, err)
+		require.Contains(t, out.String(), "project: alt-dir-app")
+	})
+
+	t.Run("missing directory errors", func(t *testing.T) {
+		eng := octo.NewEngine(parent, []string{"--project-directory", "does-not-exist", "octo", "config", "validate"})
+		eng.GlobalConfigPath = ""
+		eng.Out = &bytes.Buffer{}
+		eng.Err = &bytes.Buffer{}
+		err := run(context.Background(), eng)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "project directory")
+	})
+}

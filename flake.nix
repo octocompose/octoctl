@@ -30,6 +30,8 @@
             unzip
             shellcheck
             prettier
+
+            age-plugin-yubikey
           ];
 
           env = {

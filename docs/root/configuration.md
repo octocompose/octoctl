@@ -73,7 +73,7 @@ x-octocompose:
       recipients:
         - age1...
       identities:
-        - ~/.config/octocompose/identities.txt
+        - ~/.config/octocompose/identities/default.key
 ```
 
 | Field | Purpose |

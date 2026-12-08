@@ -372,3 +372,225 @@ services: web: {
 	require.Equal(t, "local-demo", rendered.Project)
 	require.Contains(t, string(rendered.YAML), "HOST: local.example.com")
 }
+
+func TestOctoInitPromptDefaults(t *testing.T) {
+	workDir := t.TempDir()
+	chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
+	require.NoError(t, os.MkdirAll(chartDir, 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, "charts", "cue.mod"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "charts", "cue.mod", "module.cue"),
+		[]byte("module: \"example.com/demo/charts\"\nlanguage: {\n\tversion: \"v0.18.0\"\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "chart.cue"),
+		[]byte("package demo\n\nmeta: {\n\tname: \"demo\"\n\tappVersion: \"1.0.0\"\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "config.cue"), []byte(`package demo
+
+values: {
+	public_uri: string & =~"^https?://" @init(default="http://localhost:9001")
+	port:       *9001 | int & >0 & <=65535 @init(prompt)
+	silent:     *"keep-commented" | string
+}
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "services.cue"), []byte(`package demo
+
+services: {
+	app: {
+		image: *"docker.io/library/nginx:1.27" | string
+		environment: {
+			PUBLIC_URI: values.public_uri
+			PORT:       "\(values.port)"
+			SILENT:     values.silent
+		}
+	}
+}
+`), 0o600))
+
+	deployDir := filepath.Join(workDir, "deploy")
+	// Format, project, operator, podman connection, accept default public_uri, accept default port.
+	answers := strings.Join([]string{
+		"yaml",
+		"prompt-demo",
+		"podman",
+		"local",
+		"",
+		"",
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	eng := octo.NewEngine(workDir, []string{"octo", "init", "./charts/demo/v1.0.0/r1", deployDir})
+	eng.GlobalConfigPath = ""
+	eng.In = strings.NewReader(answers)
+	eng.Out = &out
+	eng.Err = &bytes.Buffer{}
+
+	err := run(context.Background(), eng)
+	require.NoError(t, err)
+
+	promptOut := out.String()
+	require.Contains(t, promptOut, "values.public_uri [http://localhost:9001]: ")
+	require.Contains(t, promptOut, "values.port [9001]: ")
+	require.NotContains(t, promptOut, "values.silent")
+
+	rendered, err := render.Build(context.Background(), render.Options{
+		Cwd:    deployDir,
+		Target: "default@podman",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(rendered.YAML), "PUBLIC_URI: http://localhost:9001")
+	require.Contains(t, string(rendered.YAML), "PORT: \"9001\"")
+	require.Contains(t, string(rendered.YAML), "SILENT: keep-commented")
+}
+
+func TestOctoInitGuidesOrCreatesAgeIdentity(t *testing.T) {
+	makeChart := func(t *testing.T) (string, string) {
+		t.Helper()
+		workDir := t.TempDir()
+		chartDir := filepath.Join(workDir, "charts", "sec", "v1.0.0", "r1")
+		require.NoError(t, os.MkdirAll(chartDir, 0o750))
+		require.NoError(t, os.MkdirAll(filepath.Join(workDir, "charts", "cue.mod"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(workDir, "charts", "cue.mod", "module.cue"),
+			[]byte("module: \"example.com/sec/charts\"\nlanguage: {\n\tversion: \"v0.18.0\"\n}\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(chartDir, "chart.cue"),
+			[]byte("package sec\n\nmeta: {\n\tname: \"sec\"\n\tappVersion: \"1.0.0\"\n}\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(chartDir, "services.cue"), []byte(`package sec
+
+secrets: {
+	api_token: {
+		file: *"./secrets/api_token" | string
+		"x-octocompose": generate: "urlsafe:32"
+	}
+}
+
+services: {
+	app: {
+		image: *"docker.io/library/nginx:1.27" | string
+		secrets: ["api_token"]
+	}
+}
+`), 0o600))
+		return workDir, "./charts/sec/v1.0.0/r1"
+	}
+
+	t.Run("creates identity when accepted", func(t *testing.T) {
+		cfgHome := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", cfgHome)
+		t.Setenv("OCTOCOMPOSE_AGE_RECIPIENTS", "")
+		t.Setenv("OCTOCOMPOSE_AGE_KEY", "")
+		t.Setenv("OCTOCOMPOSE_AGE_KEY_FILE", "")
+
+		workDir, chartRef := makeChart(t)
+		deployDir := filepath.Join(workDir, "deploy")
+		// Format, project, operator, podman connection, accept generating age identity.
+		answers := strings.Join([]string{"yaml", "sec-demo", "podman", "local", "y"}, "\n") + "\n"
+
+		var out bytes.Buffer
+		eng := octo.NewEngine(workDir, []string{"octo", "init", chartRef, deployDir})
+		eng.GlobalConfigPath = ""
+		eng.In = strings.NewReader(answers)
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+
+		err := run(context.Background(), eng)
+		require.NoError(t, err)
+
+		idPath := filepath.Join(cfgHome, "octocompose", "identities", "default.key")
+		recPath := filepath.Join(cfgHome, "octocompose", "recipients", "default.pub")
+		require.FileExists(t, idPath)
+		require.FileExists(t, recPath)
+		require.FileExists(t, filepath.Join(deployDir, "octocompose", "recipients", "default.pub"))
+		require.FileExists(t, filepath.Join(deployDir, "secrets", "api_token.age"))
+		require.Contains(t, out.String(), "Encrypting secrets for 1 recipient(s):")
+		require.Contains(t, out.String(), "pinned recipient to octocompose/recipients/default.pub")
+
+		// Render in full materialize mode to confirm the newly created identity decrypts the secret.
+		rendered, err := render.Build(context.Background(), render.Options{
+			Cwd:    deployDir,
+			Target: "default@podman",
+		})
+		require.NoError(t, err)
+		require.FileExists(t, filepath.Join(deployDir, "builds", "default@podman", rendered.Project, "secrets", "api_token"))
+	})
+
+	t.Run("prints instructions and finishes when declined", func(t *testing.T) {
+		cfgHome := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", cfgHome)
+		t.Setenv("OCTOCOMPOSE_AGE_RECIPIENTS", "")
+
+		workDir, chartRef := makeChart(t)
+		deployDir := filepath.Join(workDir, "deploy")
+		answers := strings.Join([]string{"yaml", "sec-demo", "podman", "local", "n"}, "\n") + "\n"
+
+		var out bytes.Buffer
+		eng := octo.NewEngine(workDir, []string{"octo", "init", chartRef, deployDir})
+		eng.GlobalConfigPath = ""
+		eng.In = strings.NewReader(answers)
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+
+		err := run(context.Background(), eng)
+		require.NoError(t, err)
+		require.Contains(t, out.String(), "Skipped secret encryption")
+		require.FileExists(t, filepath.Join(deployDir, "compose.yaml"))
+		require.FileExists(t, filepath.Join(deployDir, ".gitignore"))
+		require.NoFileExists(t, filepath.Join(deployDir, "secrets", "api_token.age"))
+	})
+}
+
+func TestOctoInitForceAndDryRun(t *testing.T) {
+	workDir := t.TempDir()
+	chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
+	require.NoError(t, os.MkdirAll(chartDir, 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, "charts", "cue.mod"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "charts", "cue.mod", "module.cue"),
+		[]byte("module: \"example.com/demo/charts\"\nlanguage: {\n\tversion: \"v0.18.0\"\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "chart.cue"),
+		[]byte("package demo\n\nmeta: {\n\tname: \"demo\"\n\tappVersion: \"1.0.0\"\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "services.cue"),
+		[]byte("package demo\n\nservices: app: image: *\"docker.io/library/nginx:1.27\" | string\n"), 0o600))
+
+	answers := strings.Join([]string{"yaml", "demo-app", "podman", "local"}, "\n") + "\n"
+
+	runInit := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		eng := octo.NewEngine(workDir, append([]string{"octo", "init"}, args...))
+		eng.GlobalConfigPath = ""
+		eng.In = strings.NewReader(answers)
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+		err := run(context.Background(), eng)
+		return out.String(), err
+	}
+
+	// 1. Existing non-empty directory fails without --force.
+	deployDir := filepath.Join(workDir, "existing")
+	require.NoError(t, os.MkdirAll(deployDir, 0o750))
+	staleFile := filepath.Join(deployDir, "stale.txt")
+	require.NoError(t, os.WriteFile(staleFile, []byte("keep"), 0o600))
+
+	_, err := runInit("./charts/demo/v1.0.0/r1", deployDir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "already exists and is not empty")
+	require.FileExists(t, staleFile)
+
+	// 2. --force --dry-run reports deletion and init without modifying disk.
+	out, err := runInit("--force", "--dry-run", "./charts/demo/v1.0.0/r1", deployDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "dry-run: would delete existing")
+	require.Contains(t, out, "dry-run: would initialize deployment")
+	require.FileExists(t, staleFile)
+	require.NoFileExists(t, filepath.Join(deployDir, "compose.yaml"))
+
+	// 3. -f deletes existing directory (removing stale.txt) and initializes cleanly.
+	out, err = runInit("-f", "./charts/demo/v1.0.0/r1", deployDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "initialized deployment")
+	require.NoFileExists(t, staleFile)
+	require.FileExists(t, filepath.Join(deployDir, "compose.yaml"))
+
+	// 4. --dry-run on a non-existent directory leaves it uncreated.
+	freshDir := filepath.Join(workDir, "fresh-dry")
+	out, err = runInit("--dry-run", "./charts/demo/v1.0.0/r1", freshDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "dry-run: would initialize deployment")
+	require.NoDirExists(t, freshDir)
+}

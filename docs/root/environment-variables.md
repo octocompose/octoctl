@@ -22,6 +22,7 @@ leafwiki_last_author_id: system
 | --- | --- | --- |
 | `OCTOCOMPOSE_TARGET` | `-t`, `--target` | Target name (`<name>` or `<name>@<operator>`); defaults to `default` |
 | `OCTOCOMPOSE_OPERATOR` | `-o`, `--operator` | Compose operator (`incus`, `nerdctl`, `podman`, `docker`) |
+| `OCTOCOMPOSE_PROJECT_DIRECTORY` | `-P`, `--project-directory` | Specify an alternate working directory |
 | `OCTOCOMPOSE_CACHE_DIR` | `--cache-dir` | Override local Git chart cache directory (default: `<UserCacheDir>/octocompose/repos`) |
 | `OCTOCOMPOSE_AGE_KEY` | — | Raw `AGE-SECRET-KEY-...` identity for decrypting `.age` secrets (highest precedence, useful in CI) |
 | `OCTOCOMPOSE_AGE_KEY_FILE` | — | Path to an `age` identity file, hardware key stub, or SSH private key |

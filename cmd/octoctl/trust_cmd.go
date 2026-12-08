@@ -230,7 +230,7 @@ func trustAddGitHub(
 	}
 
 	if !assumeYes {
-		ans, err := eng.PromptLine(fmt.Sprintf("Trust %d key(s) from github:%s for %s? [y/N]", len(parsed), username, repo), "N")
+		ans, err := eng.PromptLine(fmt.Sprintf("Trust %d key(s) from github:%s for %s? (y/N)", len(parsed), username, repo), "N")
 		if err != nil {
 			return err
 		}

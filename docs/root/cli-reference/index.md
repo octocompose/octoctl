@@ -46,6 +46,7 @@ octoctl up --target x          # --target is after "up", so it reaches the engin
 | --- | --- | --- |
 | `-t`, `--target <name>[@<op>]` | `OCTOCOMPOSE_TARGET` | Target name (default `default`) and optional operator |
 | `-o`, `--operator <op>` | `OCTOCOMPOSE_OPERATOR` | Compose operator (`incus`, `nerdctl`, `podman`, `docker`) |
+| `-P`, `--project-directory <dir>` | `OCTOCOMPOSE_PROJECT_DIRECTORY` | Specify an alternate working directory |
 
 For `octoctl octo ...` subcommands that accept `--target`/`--operator`, you
 may pass them either before `octo` or after the subcommand (passing both with
