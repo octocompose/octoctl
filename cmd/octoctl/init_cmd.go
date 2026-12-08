@@ -64,6 +64,10 @@ func initCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				Name:  "ext",
 				Usage: "Chart extensions to enable (comma-separated or repeated; use \"none\" to disable defaults)",
 			},
+			&cli.StringFlag{
+				Name:  "values",
+				Usage: "Values file (YAML, or CUE with --format cue) used instead of prompting for values",
+			},
 			&cli.BoolFlag{
 				Name:    "yes",
 				Aliases: []string{"y"},
@@ -291,7 +295,7 @@ func initChart(ctx context.Context, eng *octo.Engine, dir string, module string,
 		}
 	}
 
-	err = os.MkdirAll(filepath.Join(dir, "examples"), 0o750)
+	err = os.MkdirAll(filepath.Join(dir, "examples", "default"), 0o750)
 	if err != nil {
 		return fmt.Errorf("creating chart dir %s: %w", dir, err)
 	}
@@ -316,8 +320,7 @@ func initChart(ctx context.Context, eng *octo.Engine, dir string, module string,
 		"config.cue": fmt.Sprintf("package %s\n\nvalues: {\n\tport: *8080 | int & >0 & <=65535\n}\n", chartName),
 		"services.cue": fmt.Sprintf("package %s\n\nservices: {\n\tapp: {\n\t\timage:   *\"docker.io/library/nginx:1.27\" | string\n\t\trestart: *\"always\" | string\n\t\tports:   [\"\\(values.port):80\"]\n\t}\n}\n",
 			chartName),
-		filepath.Join("examples", "default.yaml"): fmt.Sprintf("name: %s-example\n\nx-octocompose:\n  charts:\n    - chart: %s\n      values:\n        port: 8080\n",
-			chartName, chartRef),
+		filepath.Join("examples", "default", "values.yaml"): "port: 8080\n",
 	}
 
 	for rel, content := range files {
@@ -328,7 +331,7 @@ func initChart(ctx context.Context, eng *octo.Engine, dir string, module string,
 		}
 	}
 
-	err = validateExampleWithChart(ctx, dir, filepath.Join(dir, "examples", "default.yaml"))
+	err = validateChartExamples(ctx, eng, dir, chartRef+"@"+ver.String())
 	if err != nil {
 		return fmt.Errorf("validating scaffolded chart: %w", err)
 	}
@@ -577,11 +580,29 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 	}
 
 	var valueLines []string
-	valuesVal := chartVal.LookupPath(cue.ParsePath("values"))
-	if valuesVal.Exists() {
-		err = collectValuePrompts(eng, valuesVal, nil, 2, formatChoice, &valueLines)
+	valuesFlag := cmd.String("values")
+	if valuesFlag != "" {
+		valueLines, err = loadValuesFile(eng, valuesFlag, formatChoice)
 		if err != nil {
 			return err
+		}
+		// Validate before writing: render the values against the chart once, so
+		// a bad values file fails here with the chart's own error.
+		err = validateValuesExample(ctx, chartDir, render.ChartExample{
+			Name: projectName,
+			Kind: render.ExampleValues,
+			Path: resolvePath(eng.Cwd, valuesFlag),
+		})
+		if err != nil {
+			return fmt.Errorf("invalid values file %s: %w", valuesFlag, err)
+		}
+	} else {
+		valuesVal := chartVal.LookupPath(cue.ParsePath("values"))
+		if valuesVal.Exists() {
+			err = collectValuePrompts(eng, valuesVal, nil, 2, formatChoice, &valueLines)
+			if err != nil {
+				return err
+			}
 		}
 	}
 
@@ -624,8 +645,8 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 // sources, or other targets; chart version pins are copied, not verified - that
 // stays with up/upgrade.
 func initTarget(ctx context.Context, eng *octo.Engine, leading globalFlags, cmd *cli.Command) error {
-	if cmd.String("format") != "" || len(cmd.StringSlice("ext")) > 0 || cmd.String("cache-dir") != "" {
-		return fmt.Errorf("--format, --ext, and --cache-dir require <chart-ref>")
+	if cmd.String("format") != "" || len(cmd.StringSlice("ext")) > 0 || cmd.String("cache-dir") != "" || cmd.String("values") != "" {
+		return fmt.Errorf("--format, --ext, --cache-dir, and --values require <chart-ref>")
 	}
 
 	_, err := config.Discover(eng.Cwd, "")
@@ -1114,6 +1135,32 @@ func parseInitTargetFlags(leading globalFlags, cmd *cli.Command) (string, string
 	}
 
 	return octo.ParseTargetArg(targetArg, operatorArg)
+}
+
+// loadValuesFile reads a --values file and re-indents it to the values block
+// of the generated compose file (8 spaces for YAML, 4 tabs for CUE, matching
+// collectValuePrompts with baseLevels 2).
+func loadValuesFile(eng *octo.Engine, valuesFlag string, format string) ([]string, error) {
+	path := resolvePath(eng.Cwd, valuesFlag)
+	data, err := os.ReadFile(path) //nolint:gosec // user-specified values file
+	if err != nil {
+		return nil, fmt.Errorf("reading values file %s: %w", valuesFlag, err)
+	}
+
+	indent := strings.Repeat(" ", 8)
+	if format == "cue" {
+		indent = strings.Repeat("\t", 4)
+	}
+
+	var lines []string
+	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+		if strings.TrimSpace(line) == "" {
+			lines = append(lines, "")
+			continue
+		}
+		lines = append(lines, indent+line)
+	}
+	return lines, nil
 }
 
 // collectValuePrompts walks the chart values schema, prompting for required
@@ -1770,7 +1817,11 @@ func validateChartDir(dir string) error {
 	return nil
 }
 
-func validateExampleWithChart(ctx context.Context, chartDir string, exampleFile string) error {
+// validateExampleWithChart renders a deployment example with its chart refs
+// mapped to the local chart dir, after checking them against expectedRef (the
+// chart's own pinned remote ref) so a stale or unpinned ref string fails here
+// instead of being silently bypassed by the local render.
+func validateExampleWithChart(ctx context.Context, chartDir string, exampleFile string, expectedRef string) error {
 	data, err := os.ReadFile(exampleFile)
 	if err != nil {
 		return fmt.Errorf("reading example %s: %w", exampleFile, err)
@@ -1786,35 +1837,20 @@ func validateExampleWithChart(ctx context.Context, chartDir string, exampleFile 
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("parsing example %s: %w", exampleFile, err)
 	}
+
+	var refs []string
 	chartDirs := make(map[string]string, len(doc.XOcto.Charts))
 	for _, c := range doc.XOcto.Charts {
+		refs = append(refs, c.Chart)
 		chartDirs[c.Chart] = chartDir
 	}
 
-	tmpDir, err := os.MkdirTemp("", "octoctl-example-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-
-	tmpRoot, err := os.OpenRoot(tmpDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tmpRoot.Close() }()
-
-	err = tmpRoot.WriteFile("compose.yaml", data, 0o600)
+	err = checkExampleChartRefs(refs, expectedRef)
 	if err != nil {
 		return err
 	}
 
-	_, err = render.Build(ctx, render.Options{
-		Cwd:       tmpDir,
-		Target:    "default@incus",
-		ChartDirs: chartDirs,
-		DryRun:    true,
-	})
-	return err
+	return renderComposeBytes(ctx, data, chartDirs)
 }
 
 func copyDir(src string, dst string) error {

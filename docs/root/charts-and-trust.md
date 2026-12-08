@@ -52,7 +52,9 @@ charts/
       extensions/                   # optional chart extensions (same CUE package)
         <name>/
       examples/
-        default.yaml                # validated by octo chart push and CI
+        default/
+          values.yaml             # chart values; validated by octo chart push and CI
+          compose.yaml            # full deployment, for extensions/octoctl/multi-chart
 ```
 
 - **Two-level `<semver>/r<N>` versioning:** Parent directories are pure SemVer

@@ -80,6 +80,7 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	// 3. Dry-run push validates without committing; real push signs and pushes to origin.
 	out, err = runOcto(repoDir, "chart", "push", "--dry-run", v1r1)
 	require.NoError(t, err)
+	require.Contains(t, out, "validated example examples/default/values.yaml")
 	require.Contains(t, out, "dry-run ok")
 
 	out, err = runOcto(repoDir, "chart", "push", v1r1)
@@ -930,7 +931,7 @@ func TestStandaloneInitChart(t *testing.T) {
 	require.FileExists(t, filepath.Join(chartRoot, "cue.mod", "module.cue"))
 	require.DirExists(t, filepath.Join(chartRoot, "signers"))
 	require.FileExists(t, filepath.Join(verDir, "chart.cue"))
-	require.FileExists(t, filepath.Join(verDir, "examples", "default.yaml"))
+	require.FileExists(t, filepath.Join(verDir, "examples", "default", "values.yaml"))
 	require.NoDirExists(t, filepath.Join(chartRoot, "library"))
 	require.NoDirExists(t, filepath.Join(chartRoot, "apps"))
 }
@@ -1009,4 +1010,64 @@ func TestOctoInitAddChartToExistingDeployment(t *testing.T) {
 	err = run(context.Background(), cueEng)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "compose.cue")
+}
+
+func TestOctoInitValuesFile(t *testing.T) {
+	workDir := t.TempDir()
+	chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
+	require.NoError(t, os.MkdirAll(chartDir, 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, "charts", "cue.mod"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "charts", "cue.mod", "module.cue"),
+		[]byte("module: \"example.com/demo/charts\"\nlanguage: {\n\tversion: \"v0.18.0\"\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "chart.cue"),
+		[]byte("package demo\n\nmeta: {\n\tname: \"demo\"\n\tappVersion: \"1.0.0\"\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "config.cue"),
+		[]byte("package demo\n\nvalues: {\n\tport: *8080 | int & >0 & <=65535\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "services.cue"),
+		[]byte("package demo\n\nservices: app: {\n\timage: *\"docker.io/library/nginx:1.27\" | string\n\tports: [\"\\(values.port):80\"]\n}\n"), 0o600))
+
+	runInit := func(stdin string, args ...string) (string, error) {
+		var out bytes.Buffer
+		eng := octo.NewEngine(workDir, append([]string{"octo", "init"}, args...))
+		eng.GlobalConfigPath = ""
+		eng.In = strings.NewReader(stdin)
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+		err := run(context.Background(), eng)
+		return out.String(), err
+	}
+
+	chartRef := "./charts/demo/v1.0.0/r1"
+
+	// 1. A YAML values file replaces the value prompts.
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "vals.yaml"), []byte("port: 9090\n"), 0o600))
+	deployDir := filepath.Join(workDir, "d1")
+	out, err := runInit("demo-app\n", "--yes", "--format", "yaml", "-o", "podman", "--values", "vals.yaml", chartRef, deployDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "initialized deployment")
+	composeBytes, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(composeBytes), "      values:\n        port: 9090\n")
+
+	// 2. A CUE values file works with --format cue.
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "vals.cue"), []byte("port: 9091\n"), 0o600))
+	cueDir := filepath.Join(workDir, "d2")
+	_, err = runInit("demo-app\n", "--yes", "--format", "cue", "-o", "podman", "--values", "vals.cue", chartRef, cueDir)
+	require.NoError(t, err)
+	cueBytes, err := os.ReadFile(filepath.Join(cueDir, "compose.cue"))
+	require.NoError(t, err)
+	require.Contains(t, string(cueBytes), "port: 9091")
+
+	// 3. Invalid values fail before the compose file is written.
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "bad.yaml"), []byte("port: 999999\n"), 0o600))
+	badDir := filepath.Join(workDir, "d3")
+	_, err = runInit("demo-app\n", "--yes", "--format", "yaml", "-o", "podman", "--values", "bad.yaml", chartRef, badDir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "invalid values file")
+	require.NoFileExists(t, filepath.Join(badDir, "compose.yaml"))
+
+	// 4. --values without <chart-ref> (target-only init) is rejected.
+	_, err = runInit("", "--values", "vals.yaml")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "require <chart-ref>")
 }

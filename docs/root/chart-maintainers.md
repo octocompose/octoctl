@@ -83,7 +83,8 @@ This creates:
 octoctl octo chart init charts/apps/myapp/v1.0.0/r1
 ```
 
-Creates `chart.cue`, `config.cue`, `services.cue`, and `examples/default.yaml`,
+Creates `chart.cue`, `config.cue`, `services.cue`, and
+`examples/default/values.yaml`,
 then validates the example against the chart. If run outside an existing charts
 repo, it also initializes `cue.mod/module.cue` and `signers/`.
 
@@ -260,22 +261,36 @@ _opencloudVolumes: clamav: "clamav-socket:/var/run/clamav"
   base chart, every discovered extension against base, and every key in
   `meta.extensions`.
 
-### `examples/default.yaml`
+### `examples/<name>/values.yaml`
 
-Every app version directory should include at least one sample user file under
-`examples/*.yaml`, written in the `charts:` list form:
+Every app version directory should include at least one example under
+`examples/`. Two layouts are accepted:
 
 ```yaml
-name: penpot-example
+# examples/default/values.yaml - the normal case: just the chart values
+port: 8080
+timezone: Europe/Vienna
+```
+
+```yaml
+# examples/advanced/compose.yaml - only when values cannot express it:
+# per-chart extensions:, the x-octocompose.octoctl block, several charts in
+# one deployment, or extra plain Compose services next to a chart
+name: penpot-advanced
 x-octocompose:
   charts:
-    - chart: github.com/octocompose/charts/apps/penpot
+    - chart: github.com/octocompose/charts/apps/penpot@v2.19.5/r1
       values:
         public_uri: https://penpot.example.com
 ```
 
-`octoctl octo chart push` renders and validates every example against the
-chart before publishing.
+- A deployment example's chart refs into the chart's own repo must be pinned
+  to the directory's own `@<semver>/r<N>`; bare refs are rejected.
+- An `examples/` directory that exists but holds no example fails validation.
+
+`octoctl octo chart push` and `octo chart merge` render and validate every
+example against the chart before publishing. Consume a values example with
+`octoctl octo init <chart-ref> --values <chart-dir>/examples/<name>/values.yaml`.
 
 ### Prefix rule for multi-chart deployments
 
@@ -314,8 +329,8 @@ octoctl octo chart push --dry-run charts/apps/penpot/v2.19.5/r2
 
 `octo chart push` performs four checks in order:
 
-1. Validates the `<semver>/r<N>` path and CUE package, plus every
-   `examples/*.yaml`.
+1. Validates the `<semver>/r<N>` path and CUE package, plus every example under
+   `examples/` (`*/values.yaml`, `*/compose.yaml`).
 2. Fetches `--remote` (default `origin`) and aborts if the version directory
    already exists remotely.
 3. Verifies `git config gpg.format` is `ssh` and that your `user.signingkey` is

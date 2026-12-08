@@ -64,15 +64,13 @@ func runPush(ctx context.Context, eng *octo.Engine, versionDir string, remote st
 		return fmt.Errorf("validating CUE in %s: %w", versionDir, err)
 	}
 
-	examples, globErr := filepath.Glob(filepath.Join(versionDir, "examples", "*.yaml"))
-	if globErr != nil {
-		return globErr
+	expectedRef, err := expectedChartRef(versionDir)
+	if err != nil {
+		return err
 	}
-	for _, ex := range examples {
-		err = validateExampleWithChart(ctx, versionDir, ex)
-		if err != nil {
-			return fmt.Errorf("example %s failed validation: %w", filepath.Base(ex), err)
-		}
+	err = validateChartExamples(ctx, eng, versionDir, expectedRef)
+	if err != nil {
+		return err
 	}
 
 	err = checkRemoteImmutability(ctx, repoRoot, remote, relDir)

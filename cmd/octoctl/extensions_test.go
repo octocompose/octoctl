@@ -220,12 +220,12 @@ func TestOctoChartPushAndMergeExtensions(t *testing.T) {
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-ext", "origin/main")
 	appDir := filepath.Join(f.contribRepo, "apps", "cloud", "v1.0.0", "r1")
 	setupExtChart(t, appDir)
-	require.NoError(t, os.MkdirAll(filepath.Join(appDir, "examples"), 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(appDir, "examples", "full.yaml"), []byte(`
+	require.NoError(t, os.MkdirAll(filepath.Join(appDir, "examples", "full"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(appDir, "examples", "full", "compose.yaml"), []byte(`
 name: cloud-full
 x-octocompose:
   charts:
-    - chart: github.com/octocompose/charts/apps/cloud
+    - chart: github.com/octocompose/charts/apps/cloud@v1.0.0/r1
       extensions:
         - collabora
         - web/drawio
@@ -238,12 +238,12 @@ x-octocompose:
 	// Valid chart with extensions passes `octo chart push --dry-run` (run from maintRepo with signer).
 	maintAppDir := filepath.Join(f.maintRepo, "apps", "cloud", "v1.0.0", "r1")
 	setupExtChart(t, maintAppDir)
-	require.NoError(t, os.MkdirAll(filepath.Join(maintAppDir, "examples"), 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(maintAppDir, "examples", "full.yaml"), []byte(`
+	require.NoError(t, os.MkdirAll(filepath.Join(maintAppDir, "examples", "full"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(maintAppDir, "examples", "full", "compose.yaml"), []byte(`
 name: cloud-full
 x-octocompose:
   charts:
-    - chart: github.com/octocompose/charts/apps/cloud
+    - chart: github.com/octocompose/charts/apps/cloud@v1.0.0/r1
       extensions:
         - collabora
         - web/drawio

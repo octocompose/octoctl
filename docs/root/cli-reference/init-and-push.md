@@ -53,6 +53,7 @@ x-octocompose:
 | `-o`, `--operator <op>`        | Compose operator (`incus`, `nerdctl`, `podman`, `docker`) for the default target name; cannot be combined with `--target` |
 | `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                              |
 | `--ext <name,...>`             | Chart extensions to enable for the first chart (comma-separated or repeated; use `none` to disable defaults) |
+| `--values <file>`              | Values file used instead of prompting for values (YAML, or CUE with `--format cue`); validated before anything is written |
 | `-y`, `--yes`                  | Skip interactive confirmation and operator prompts (selects `default: true` extensions unless `--ext` is set) |
 | `-f`, `--force`                | Delete the existing destination directory (or, when adding a target, only `octocompose/targets/<name>@<op>/`) before initializing |
 | `--dry-run`                    | Preview initialization without deleting or writing files                                         |
@@ -75,7 +76,9 @@ For Git chart references, `octo init`:
 6. Walks the effective chart's `values` CUE schema, prompting only for required
    fields of the base chart and enabled extensions, and emitting defaults as
    comments. A blank answer keeps the prompted default; answering `""` or `''`
-   sets an explicitly empty string.
+   sets an explicitly empty string. With `--values <file>`, the file replaces
+   the prompts (e.g. a chart's `examples/default/values.yaml`) and is validated
+   against the chart before anything is written.
 7. Runs chart secret generators/prompts (`x-octocompose.generate` / `prompt`)
    for the base chart and enabled extensions, writing encrypted
    `secrets/<name>.age` files.
@@ -113,7 +116,7 @@ directory (or `-P`). It never touches `compose.yaml`/`compose.cue`, `secrets/`,
 | Command                                           | Purpose                                                                                                                              |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `library/`, `apps/`)                                              |
-| `octoctl octo chart init <dir>`                   | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default.yaml`)                  |
+| `octoctl octo chart init <dir>`                   | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default/values.yaml`)           |
 | `octoctl octo chart version <from-dir> <new-ver>` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE |
 
 Use `--module <path>` with `octo chart init` to set the CUE module path
@@ -140,8 +143,8 @@ Execution steps:
 1. Verifies `<version-dir>` ends in a valid `<semver>/r<N>` path inside a CUE
    module (`cue.mod/module.cue`).
 2. Loads and validates the CUE package, every extension under `extensions/`, and
-   `meta.extensions` keys; for `apps/`, renders and validates every
-   `examples/*.yaml` against the chart.
+   `meta.extensions` keys; for `apps/`, renders and validates every example under
+   `examples/` (`*/values.yaml`, `*/compose.yaml`) against the chart.
 3. For `packages/`, updates the matching `library/<pkg>/v<major>/` (and
    `library/<pkg>/latest/` when it is the highest overall version) re-export
    files and validates every app under `apps/` against the updated library.

@@ -364,15 +364,13 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 		if err != nil {
 			return fmt.Errorf("validating CUE in %s: %w", relDir, err)
 		}
-		examples, globErr := filepath.Glob(filepath.Join(appDir, "examples", "*.yaml"))
-		if globErr != nil {
-			return globErr
+		expectedRef, refErr := expectedChartRef(appDir)
+		if refErr != nil {
+			return fmt.Errorf("%s: %w", relDir, refErr)
 		}
-		for _, ex := range examples {
-			err = validateExampleWithChart(ctx, appDir, ex)
-			if err != nil {
-				return fmt.Errorf("%s example %s failed validation: %w", relDir, filepath.Base(ex), err)
-			}
+		err = validateChartExamples(ctx, eng, appDir, expectedRef)
+		if err != nil {
+			return fmt.Errorf("%s: %w", relDir, err)
 		}
 	}
 

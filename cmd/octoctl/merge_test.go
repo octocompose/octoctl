@@ -274,19 +274,49 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "validating CUE")
 
-	// 4. Failing examples/default.yaml in a new version fails validation.
+	// 4. Failing examples/full/compose.yaml in a new version fails validation.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-bad-example", "origin/main")
 	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
-	badEx := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r2", "examples", "default.yaml")
-	require.NoError(t, os.WriteFile(badEx, []byte("name: bad\nx-octocompose:\n  charts:\n    - chart: github.com/octocompose/charts/apps/myapp\n      values:\n        port: 999999\n"), 0o600))
+	badEx := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r2", "examples", "full", "compose.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(badEx), 0o750))
+	require.NoError(t, os.WriteFile(badEx, []byte("name: bad\nx-octocompose:\n  charts:\n    - chart: github.com/octocompose/charts/apps/myapp@v1.0.0/r2\n      values:\n        port: 999999\n"), 0o600))
 	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "bad example")
 	pushPRBranch(t, f.contribRepo, 13, "pr-bad-example")
 
 	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "13")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "example default.yaml failed validation")
+	assert.Contains(t, err.Error(), "example examples/full/compose.yaml failed validation")
+
+	// 5. Failing examples/default/values.yaml (bad values key) fails validation too.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-bad-values", "origin/main")
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	badValues := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r2", "examples", "default", "values.yaml")
+	require.NoError(t, os.WriteFile(badValues, []byte("port: 999999\n"), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "bad values example")
+	pushPRBranch(t, f.contribRepo, 14, "pr-bad-values")
+
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "14")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "example examples/default/values.yaml failed validation")
+
+	// 6. A compose.yaml example with a bare (unpinned) ref is rejected.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-bare-ref", "origin/main")
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	bareEx := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r2", "examples", "full", "compose.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(bareEx), 0o750))
+	require.NoError(t, os.WriteFile(bareEx, []byte("name: bare\nx-octocompose:\n  charts:\n    - chart: github.com/octocompose/charts/apps/myapp\n      values:\n        port: 8080\n"), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "bare ref example")
+	pushPRBranch(t, f.contribRepo, 15, "pr-bare-ref")
+
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "15")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bare ref without @<semver>/r<N>")
 }
 
 func TestOctoChartMergeLibraryValidation(t *testing.T) {
