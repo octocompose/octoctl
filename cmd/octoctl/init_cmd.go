@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -37,8 +38,8 @@ func initCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 	return &cli.Command{
 		Name:      "init",
 		Category:  "Deployment",
-		Usage:     "Initialize a user deployment from a local or Git chart",
-		ArgsUsage: "<chart-ref> [dir]",
+		Usage:     "Initialize a deployment from a chart, or add a target to an existing one",
+		ArgsUsage: "[<chart-ref> [dir]]",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "format",
@@ -70,7 +71,7 @@ func initCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 			&cli.BoolFlag{
 				Name:    "force",
 				Aliases: []string{"f"},
-				Usage:   "Delete existing destination directory before initializing",
+				Usage:   "Delete existing destination directory (or target dir, without <chart-ref>) before initializing",
 			},
 			&cli.BoolFlag{
 				Name:  "dry-run",
@@ -78,10 +79,13 @@ func initCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if cmd.NArg() < 1 || cmd.NArg() > 2 {
-				return fmt.Errorf("usage: octoctl octo init <chart-ref> [dir]")
+			if cmd.NArg() == 0 {
+				return initTarget(ctx, eng, leading, cmd)
 			}
-			return initUserDeployment(ctx, eng, leading, cmd)
+			if cmd.NArg() <= 2 {
+				return initUserDeployment(ctx, eng, leading, cmd)
+			}
+			return fmt.Errorf("usage: octoctl octo init [<chart-ref> [dir]]")
 		},
 	}
 }
@@ -732,6 +736,195 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 
 	_, err = fmt.Fprintf(eng.Out, "initialized deployment in %s (target: %s)\n", destDir, target)
 	return err
+}
+
+// initTarget adds one octocompose/targets/<name>@<op>/ target to the deployment
+// in eng.Cwd. It never touches the compose file, secrets/, signers, recipients,
+// sources, or other targets; chart version pins are copied, not verified - that
+// stays with up/upgrade.
+func initTarget(ctx context.Context, eng *octo.Engine, leading globalFlags, cmd *cli.Command) error {
+	if cmd.String("format") != "" || len(cmd.StringSlice("ext")) > 0 || cmd.String("cache-dir") != "" {
+		return fmt.Errorf("--format, --ext, and --cache-dir require <chart-ref>")
+	}
+
+	_, err := config.Discover(eng.Cwd, "")
+	if err != nil {
+		if errors.Is(err, config.ErrNotFound) {
+			return fmt.Errorf("no deployment in %s (pass <chart-ref> [dir] to create one): %w", eng.Cwd, err)
+		}
+		return err
+	}
+
+	name, opArg, err := parseInitTargetFlags(leading, cmd)
+	if err != nil {
+		return err
+	}
+
+	dryRun := cmd.Bool("dry-run")
+	workDir := eng.Cwd
+	if dryRun {
+		scratch, tmpErr := os.MkdirTemp("", "octoctl-init-dryrun-*")
+		if tmpErr != nil {
+			return fmt.Errorf("creating dry-run scratch dir: %w", tmpErr)
+		}
+		defer func() { _ = os.RemoveAll(scratch) }()
+		workDir = scratch
+	}
+
+	destEng := octo.NewEngine(workDir, nil)
+	destEng.In = eng.In
+	destEng.Out = eng.Out
+	destEng.Err = eng.Err
+	destEng.GlobalConfigPath = eng.GlobalConfigPath
+
+	globalCfg, err := config.LoadGlobal(eng.GlobalConfigPath)
+	if err != nil {
+		return err
+	}
+
+	targetsDir := filepath.Join(eng.Cwd, "octocompose", "targets")
+	entries, readErr := os.ReadDir(targetsDir)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return fmt.Errorf("reading targets dir %s: %w", targetsDir, readErr)
+	}
+	var sameName []string
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), name+"@") {
+			sameName = append(sameName, entry.Name())
+		}
+	}
+
+	opChoice := opArg
+	if opChoice == "" {
+		defaultOp := globalCfg.Operator
+		if defaultOp == "" {
+			for _, candidate := range operator.All(destEng) {
+				if !candidate.Available(ctx) {
+					continue
+				}
+				if slices.Contains(sameName, name+"@"+candidate.Name()) {
+					continue
+				}
+				defaultOp = candidate.Name()
+				break
+			}
+		}
+		opChoice, err = eng.PromptLine("Operator (incus/nerdctl/podman/docker)", defaultOp)
+		if err != nil {
+			return err
+		}
+	}
+
+	op, err := operator.NewOperator(opChoice, destEng)
+	if err != nil {
+		return err
+	}
+	target := name + "@" + op.Name()
+
+	targetDir := filepath.Join(targetsDir, target)
+	_, statErr := os.Stat(targetDir) //nolint:gosec // user-supplied target name
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("checking target dir %s: %w", targetDir, statErr)
+	}
+	if statErr == nil {
+		if !cmd.Bool("force") {
+			return fmt.Errorf("target %s already exists (use --force to reinitialize)", target)
+		}
+		if dryRun {
+			_, err = fmt.Fprintf(eng.Out, "dry-run: would delete %s\n", targetDir)
+			if err != nil {
+				return err
+			}
+		} else {
+			err = os.RemoveAll(targetDir) //nolint:gosec // user-supplied target name
+			if err != nil {
+				return fmt.Errorf("deleting target dir %s: %w", targetDir, err)
+			}
+		}
+	}
+
+	if !cmd.Bool("yes") {
+		err = op.Init(ctx, target)
+		if err != nil {
+			return err
+		}
+	}
+
+	err = os.MkdirAll(destEng.TargetDir(target), 0o750) //nolint:gosec // user-supplied target name
+	if err != nil {
+		return fmt.Errorf("creating target dir %s: %w", destEng.TargetDir(target), err)
+	}
+
+	pins, err := git.ListSourcePins(eng.Cwd)
+	if err != nil {
+		return err
+	}
+	for repo := range pins {
+		versions, listErr := git.ListTargetVersions(eng.Cwd, repo)
+		if listErr != nil {
+			return listErr
+		}
+		subpaths := make(map[string]bool)
+		for _, tv := range versions {
+			subpaths[tv.Subpath] = true
+		}
+		for subpath := range subpaths {
+			ver, ok := highestTargetVersion(versions, subpath, name)
+			if !ok {
+				ver, ok = highestTargetVersion(versions, subpath, "")
+			}
+			if !ok {
+				continue
+			}
+			err = git.WriteTargetVersion(workDir, target, repo, subpath, ver)
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	if dryRun {
+		_, err = fmt.Fprintf(eng.Out, "dry-run: would initialize target %s in %s\n", target, eng.Cwd)
+	} else {
+		_, err = fmt.Fprintf(eng.Out, "initialized target %s in %s\n", target, eng.Cwd)
+	}
+	if err != nil {
+		return err
+	}
+
+	others := 0
+	for _, existing := range sameName {
+		if existing != target {
+			others++
+		}
+	}
+	if others > 0 {
+		_, err = fmt.Fprintf(eng.Out, "note: multiple %s@* targets; select one with -o <op>, -t %s@<op>, or OCTOCOMPOSE_OPERATOR\n", name, name)
+	} else {
+		_, err = fmt.Fprintf(eng.Out, "note: first %s@* target; plain octoctl up now selects it\n", name)
+	}
+	return err
+}
+
+// highestTargetVersion returns the highest pinned version for subpath among the
+// targets whose name matches name, or among all targets when name is empty.
+func highestTargetVersion(versions []git.TargetVersion, subpath string, name string) (git.Version, bool) {
+	var best git.Version
+	found := false
+	for _, tv := range versions {
+		if tv.Subpath != subpath {
+			continue
+		}
+		if name != "" && !strings.HasPrefix(tv.Target, name+"@") {
+			continue
+		}
+		if !found || git.CompareVersion(tv.Version, best) > 0 {
+			best = tv.Version
+			found = true
+		}
+	}
+
+	return best, found
 }
 
 // parseInitTargetFlags resolves the merged --target/--operator flags for octo

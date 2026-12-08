@@ -11,6 +11,7 @@ import (
 	"filippo.io/age"
 	"github.com/stretchr/testify/require"
 
+	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/render"
@@ -599,6 +600,205 @@ func TestOctoInitTargetOperatorFlags(t *testing.T) {
 	err = runInit("--yes", "--format", "yaml", "-t", "prod@", chartDir, filepath.Join(workDir, "c4"))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "invalid target")
+}
+
+func TestOctoInitAddTarget(t *testing.T) {
+	t.Setenv("OCTOCOMPOSE_TARGET", "")
+	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+
+	repoDir, _, _ := testutil.SignedChartsRepo(t, "charts-repo")
+	globalCfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      example.com/team/charts: "+repoDir+"\n"), 0o600))
+	cacheDir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cacheDir)
+
+	newDeployment := func(t *testing.T) string {
+		t.Helper()
+		deployDir := filepath.Join(t.TempDir(), "stack")
+		var out bytes.Buffer
+		eng := octo.NewEngine(t.TempDir(), []string{
+			"octo", "init", "--yes", "--format", "yaml", "--cache-dir", cacheDir,
+			"-o", "incus", "example.com/team/charts/apps/demo@v1.0.0/r2", deployDir,
+		})
+		eng.GlobalConfigPath = globalCfg
+		eng.In = strings.NewReader("stack\nhttps://demo.example.com\n")
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+		require.NoError(t, run(context.Background(), eng))
+		require.DirExists(t, filepath.Join(deployDir, "octocompose", "targets", "default@incus"))
+		return deployDir
+	}
+
+	runOcto := func(cwd string, stdin string, args ...string) (string, error) {
+		var out bytes.Buffer
+		eng := octo.NewEngine(cwd, args)
+		eng.GlobalConfigPath = globalCfg
+		eng.In = strings.NewReader(stdin)
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+		err := run(context.Background(), eng)
+		return out.String(), err
+	}
+
+	unchanged := func(t *testing.T, deployDir string) {
+		t.Helper()
+		composeBytes, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
+		require.NoError(t, err)
+		require.Contains(t, string(composeBytes), "chart: example.com/team/charts/apps/demo")
+		ver, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+		require.NoError(t, err)
+		require.Equal(t, "v1.0.0/r2", ver.String())
+	}
+
+	t.Run("same name copies pin", func(t *testing.T) {
+		deployDir := newDeployment(t)
+		// A higher pin on another name: the copy must prefer default@* over it.
+		require.NoError(t, git.WriteTargetVersion(deployDir, "staging@incus", "example.com/team/charts", "apps/demo",
+			git.Version{Semver: "v2.0.0", Revision: 3}))
+
+		out, err := runOcto(deployDir, "", "-o", "podman", "octo", "init", "--yes")
+		require.NoError(t, err)
+		require.Contains(t, out, "initialized target default@podman in "+deployDir)
+		require.Contains(t, out, "note: multiple default@* targets")
+
+		ver, err := git.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/demo")
+		require.NoError(t, err)
+		require.Equal(t, "v1.0.0/r2", ver.String())
+		unchanged(t, deployDir)
+
+		out, err = runOcto(deployDir, "", "-o", "podman", "octo", "config", "validate")
+		require.NoError(t, err)
+		require.Contains(t, out, "valid (default@podman")
+	})
+
+	t.Run("new name copies pin", func(t *testing.T) {
+		deployDir := newDeployment(t)
+		out, err := runOcto(deployDir, "", "-t", "staging@docker", "octo", "init", "--yes")
+		require.NoError(t, err)
+		require.Contains(t, out, "initialized target staging@docker in "+deployDir)
+		require.Contains(t, out, "note: first staging@* target")
+
+		ver, err := git.ReadTargetVersion(deployDir, "staging@docker", "example.com/team/charts", "apps/demo")
+		require.NoError(t, err)
+		require.Equal(t, "v1.0.0/r2", ver.String())
+		unchanged(t, deployDir)
+	})
+
+	t.Run("operator var persisted", func(t *testing.T) {
+		deployDir := newDeployment(t)
+		_, err := runOcto(deployDir, "prod\n", "-t", "edge@incus", "octo", "init")
+		require.NoError(t, err)
+
+		remote, err := octo.ReadVar(filepath.Join(deployDir, "octocompose", "targets", "edge@incus"), "remote")
+		require.NoError(t, err)
+		require.Equal(t, "prod", remote)
+		unchanged(t, deployDir)
+	})
+
+	t.Run("project directory flag", func(t *testing.T) {
+		deployDir := newDeployment(t)
+		out, err := runOcto(t.TempDir(), "", "-P", deployDir, "-o", "docker", "octo", "init", "--yes")
+		require.NoError(t, err)
+		require.Contains(t, out, "initialized target default@docker in "+deployDir)
+
+		entries, err := os.ReadDir(filepath.Join(deployDir, "octocompose", "targets", "default@docker"))
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		require.Equal(t, "versions", entries[0].Name())
+		unchanged(t, deployDir)
+	})
+
+	t.Run("standalone deployment", func(t *testing.T) {
+		deployDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"),
+			[]byte("name: plain\nservices:\n  app:\n    image: docker.io/library/nginx:1.27\n"), 0o600))
+
+		out, err := runOcto(deployDir, "", "-o", "podman", "octo", "init", "--yes")
+		require.NoError(t, err)
+		require.Contains(t, out, "initialized target default@podman in "+deployDir)
+		require.Contains(t, out, "note: first default@* target")
+
+		targetDir := filepath.Join(deployDir, "octocompose", "targets", "default@podman")
+		require.DirExists(t, targetDir)
+		require.NoDirExists(t, filepath.Join(targetDir, "versions"))
+	})
+
+	t.Run("empty dir", func(t *testing.T) {
+		_, err := runOcto(t.TempDir(), "", "-o", "podman", "octo", "init", "--yes")
+		require.ErrorIs(t, err, config.ErrNotFound)
+	})
+
+	t.Run("existing target and force", func(t *testing.T) {
+		deployDir := newDeployment(t)
+		_, err := runOcto(deployDir, "", "-o", "podman", "octo", "init", "--yes")
+		require.NoError(t, err)
+
+		_, err = runOcto(deployDir, "", "-o", "podman", "octo", "init", "--yes")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "target default@podman already exists")
+
+		stale := filepath.Join(deployDir, "octocompose", "targets", "default@podman", "stale.txt")
+		require.NoError(t, os.WriteFile(stale, []byte("stale"), 0o600))
+
+		out, err := runOcto(deployDir, "", "-o", "podman", "octo", "init", "--yes", "--force")
+		require.NoError(t, err)
+		require.Contains(t, out, "initialized target default@podman in "+deployDir)
+		require.NoFileExists(t, stale)
+
+		ver, err := git.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/demo")
+		require.NoError(t, err)
+		require.Equal(t, "v1.0.0/r2", ver.String())
+		unchanged(t, deployDir)
+	})
+
+	t.Run("dry-run", func(t *testing.T) {
+		deployDir := newDeployment(t)
+		out, err := runOcto(deployDir, "", "-o", "docker", "octo", "init", "--dry-run", "--yes")
+		require.NoError(t, err)
+		require.Contains(t, out, "dry-run: would initialize target default@docker in "+deployDir)
+		require.NoDirExists(t, filepath.Join(deployDir, "octocompose", "targets", "default@docker"))
+		unchanged(t, deployDir)
+	})
+
+	t.Run("combined target and operator flags", func(t *testing.T) {
+		deployDir := newDeployment(t)
+		for _, args := range [][]string{
+			{"-t", "staging@docker", "-o", "docker", "octo", "init"},
+			{"-t", "staging", "-o", "docker", "octo", "init"},
+		} {
+			_, err := runOcto(deployDir, "", args...)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "cannot combine --target and --operator")
+		}
+		unchanged(t, deployDir)
+	})
+
+	t.Run("unknown or malformed operator", func(t *testing.T) {
+		deployDir := newDeployment(t)
+		_, err := runOcto(deployDir, "", "-o", "bogus", "octo", "init", "--yes")
+		require.ErrorIs(t, err, octo.ErrUnknownOperator)
+
+		for _, target := range []string{"@docker", "prod@"} {
+			_, err := runOcto(deployDir, "", "-t", target, "octo", "init", "--yes")
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "invalid target")
+		}
+		unchanged(t, deployDir)
+	})
+
+	t.Run("chart-only flags", func(t *testing.T) {
+		deployDir := newDeployment(t)
+		for _, args := range [][]string{
+			{"octo", "init", "--format", "yaml"},
+			{"octo", "init", "--ext", "x"},
+			{"octo", "init", "--cache-dir", "d"},
+		} {
+			_, err := runOcto(deployDir, "", args...)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "require <chart-ref>")
+		}
+		unchanged(t, deployDir)
+	})
 }
 
 func TestStandaloneInitChart(t *testing.T) {

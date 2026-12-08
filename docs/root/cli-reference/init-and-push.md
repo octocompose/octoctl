@@ -19,13 +19,18 @@ leafwiki_last_author_id: system
 ## `octoctl octo init`
 
 ```bash
-octoctl octo init <chart-ref> [dir]
+octoctl octo init <chart-ref> [dir]   # create a deployment from a chart
+octoctl octo init                     # add a target to an existing deployment
 ```
 
 Initializes a deployment in `dir` (default: current working directory) from a
 local path (`./`, `../`, or absolute) or a Git chart reference such as
 `github.com/octocompose/charts/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the
 latest `r<N>` revision, or without `@` for the latest version).
+
+Without `<chart-ref>`, `octo init` instead adds one target
+`octocompose/targets/<name>@<operator>/` to the deployment in the current
+directory (or `-P`); see "Adding a target" below.
 
 | Flag                           | Description                                                                                      |
 | ------------------------------ | ------------------------------------------------------------------------------------------------ |
@@ -35,6 +40,8 @@ latest `r<N>` revision, or without `@` for the latest version).
 | `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                              |
 | `--ext <name,...>`             | Chart extensions to enable (comma-separated or repeated; use `none` to disable defaults)         |
 | `-y`, `--yes`                  | Skip interactive confirmation and operator prompts (selects `default: true` extensions unless `--ext` is set) |
+| `-f`, `--force`                | Delete the existing destination directory (or, when adding a target, only `octocompose/targets/<name>@<op>/`) before initializing |
+| `--dry-run`                    | Preview initialization without deleting or writing files                                         |
 
 For Git chart references, `octo init`:
 
@@ -58,6 +65,31 @@ For Git chart references, `octo init`:
    for the base chart and enabled extensions, writing encrypted
    `secrets/<name>.age` files.
 8. Writes `.gitignore` ignoring `builds/` and `octocompose/`.
+
+### Adding a target
+
+```bash
+octoctl -o podman octo init                     # default@podman next to default@incus
+octoctl -P ./stack -t staging@docker octo init  # a staging target on Docker, run from elsewhere
+octoctl octo init -t qa@nerdctl --yes
+```
+
+With no `<chart-ref>`, `octo init` adds one target
+`octocompose/targets/<name>@<operator>/` to the deployment in the current
+directory (or `-P`). It never touches `compose.yaml`/`compose.cue`, `secrets/`,
+`octocompose/{sources,signers,recipients}/`, or other targets:
+
+- `--operator` serves the default target name; a named target carries its
+  operator as `-t <name>@<op>`. The two flags cannot be combined.
+- The new target's pinned chart versions are seeded offline: the highest pin
+  among the name's other targets, else the highest pin of any target. Signature
+  verification and moving the target forward stay with `octoctl up` and
+  `octoctl octo upgrade -t <target>`.
+- `--force` deletes and reinitializes only
+  `octocompose/targets/<name>@<op>/`, leaving sibling targets untouched.
+- Once a second `<name>@*` target exists, plain `octoctl up` for that name is
+  ambiguous; select one with `-o <op>`, `-t <name>@<op>`, or
+  `OCTOCOMPOSE_OPERATOR`.
 
 ---
 

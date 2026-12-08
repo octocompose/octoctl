@@ -57,6 +57,27 @@ Keying by `<name>@<operator>` lets you switch engines on the same target name
 (`default@incus` vs `default@podman`) or maintain `staging@incus` and
 `prod@incus` side by side without colliding state, secrets, or chart versions.
 
+## Adding a target to an existing deployment
+
+```bash
+octoctl -o podman octo init                     # default@podman next to default@incus
+octoctl -P ./stack -t staging@docker octo init  # a staging target on Docker, run from elsewhere
+```
+
+`octoctl octo init` with no `<chart-ref>` adds one
+`octocompose/targets/<name>@<operator>/` directory to an existing deployment,
+copying the pinned chart versions from the name's other targets (or, failing
+that, from any target). Nothing else is touched.
+
+Once a second `<name>@*` directory exists, a plain `octoctl up` for that name
+is ambiguous and fails; select the target with `-o <op>`, `-t <name>@<op>`, or
+`OCTOCOMPOSE_OPERATOR`. `octo init` prints one of two notes accordingly:
+
+```text
+note: multiple <name>@* targets; select one with -o <op>, -t <name>@<op>, or OCTOCOMPOSE_OPERATOR
+note: first <name>@* target; plain octoctl up now selects it
+```
+
 Target var precedence:
 
 1. Engine-native environment variable (e.g. `INCUS_REMOTE`, `DOCKER_CONTEXT`)
