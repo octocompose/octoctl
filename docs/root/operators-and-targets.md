@@ -16,20 +16,20 @@ leafwiki_last_author_id: system
 
 # Operators and Targets
 
-`octoctl` compiles four Compose operators directly into the binary — no
-external operator plugins or downloads required.
+`octoctl` compiles four Compose operators directly into the binary — no external
+operator plugins or downloads required.
 
 ## Built-in operators
 
-Fresh stacks rank available engines in reverse-popularity order:
-**`incus` -> `nerdctl` -> `podman` -> `docker`**.
+Fresh stacks rank available engines in reverse-popularity order: **`incus` ->
+`nerdctl` -> `podman` -> `docker`**.
 
-| Operator | Engine CLI | Target var file | Env var override (wins over file) | Remote file handling |
-| --- | --- | --- | --- | --- |
-| `incus` | `incus-compose` | `remote` | `INCUS_REMOTE` | Native over the Incus API |
-| `nerdctl` | `nerdctl compose` | `namespace` | `NERDCTL_NAMESPACE`, `CONTAINERD_NAMESPACE` | Local only |
-| `podman` | `podman compose` | `connection` | `CONTAINER_CONNECTION`, `CONTAINER_HOST` | Fails clearly if remote + local build files |
-| `docker` | `docker compose` | `context` | `DOCKER_CONTEXT`, `DOCKER_HOST` | Fails clearly if remote + local build files |
+| Operator  | Engine CLI        | Target var file | Env var override (wins over file)           | Remote file handling                        |
+| --------- | ----------------- | --------------- | ------------------------------------------- | ------------------------------------------- |
+| `incus`   | `incus-compose`   | `remote`        | `INCUS_REMOTE`                              | Native over the Incus API                   |
+| `nerdctl` | `nerdctl compose` | `namespace`     | `NERDCTL_NAMESPACE`, `CONTAINERD_NAMESPACE` | Local only                                  |
+| `podman`  | `podman compose`  | `connection`    | `CONTAINER_CONNECTION`, `CONTAINER_HOST`    | Fails clearly if remote + local build files |
+| `docker`  | `docker compose`  | `context`       | `DOCKER_CONTEXT`, `DOCKER_HOST`             | Fails clearly if remote + local build files |
 
 ## Multi-target directory layout
 
@@ -71,24 +71,24 @@ When you run `octoctl` (for target `<name>`, defaulting to `default`):
    `OCTOCOMPOSE_OPERATOR`. Conflicting values between `--target` and
    `--operator` fail loudly.
 2. **Single target directory match:** If exactly one
-   `octocompose/targets/<name>@*` directory exists, its `<operator>` is
-   selected automatically without probing. If no `targets/default@*` exists
-   while other targets (`staging@incus`, `prod@incus`) do, `octoctl` errors
-   rather than guessing (except for projectless commands like `--help`,
-   `--version`, or `ls`, which pick the first available target).
-3. **Configured:** `x-octocompose.octoctl.operator` in your Compose file,
-   then `operator` in `~/.config/octocompose/config.yaml`.
-4. **"Where it lives" probe:** Queries all available engines in parallel for
-   an existing project matching the Compose project name. Exactly 1 match
-   selects that engine; more than 1 match fails loudly listing candidates.
+   `octocompose/targets/<name>@*` directory exists, its `<operator>` is selected
+   automatically without probing. If no `targets/default@*` exists while other
+   targets (`staging@incus`, `prod@incus`) do, `octoctl` errors rather than
+   guessing (except for projectless commands like `--help`, `--version`, or
+   `ls`, which pick the first available target).
+3. **Configured:** `x-octocompose.octoctl.operator` in your Compose file, then
+   `operator` in `~/.config/octocompose/config.yaml`.
+4. **"Where it lives" probe:** Queries all available engines in parallel for an
+   existing project matching the Compose project name. Exactly 1 match selects
+   that engine; more than 1 match fails loudly listing candidates.
 5. **Fresh stack fallback:** Picks the first installed and reachable engine in
    ranking order: `incus` -> `nerdctl` -> `podman` -> `docker`.
 
 ## Git policy for `octocompose/`
 
-`octo init` gitignores both `builds/` and `octocompose/` by default. Teams
-using GitOps can un-ignore `octocompose/` with care to share `sources/`,
-`signers/`, `recipients/`, `targets/*/versions/`, and encrypted
-`targets/*/secrets/*.age` — reviewing host-specific target vars like `remote`
-and ensuring no plaintext secrets are placed under `targets/*/secrets/`. Per-host
-overrides always work via engine environment variables.
+`octo init` gitignores both `builds/` and `octocompose/` by default. Teams using
+GitOps can un-ignore `octocompose/` with care to share `sources/`, `signers/`,
+`recipients/`, `targets/*/versions/`, and encrypted `targets/*/secrets/*.age` —
+reviewing host-specific target vars like `remote` and ensuring no plaintext
+secrets are placed under `targets/*/secrets/`. Per-host overrides always work
+via engine environment variables.

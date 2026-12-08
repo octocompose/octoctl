@@ -27,13 +27,13 @@ local path (`./`, `../`, or absolute) or a Git chart reference such as
 `github.com/octocompose/charts/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the
 latest `r<N>` revision, or without `@` for the latest version).
 
-| Flag | Description |
-| --- | --- |
-| `--format <yaml\|cue>` | Config format (`yaml` writes `compose.yaml`, `cue` writes `compose.cue`) |
-| `-t`, `--target <name>[@<op>]` | Target name (default `default`) and optional operator |
-| `-o`, `--operator <op>` | Compose operator (`incus`, `nerdctl`, `podman`, `docker`) |
-| `--cache-dir <dir>` | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`) |
-| `-y`, `--yes` | Skip interactive TOFU signer confirmation prompt |
+| Flag                           | Description                                                              |
+| ------------------------------ | ------------------------------------------------------------------------ |
+| `--format <yaml\|cue>`         | Config format (`yaml` writes `compose.yaml`, `cue` writes `compose.cue`) |
+| `-t`, `--target <name>[@<op>]` | Target name (default `default`) and optional operator                    |
+| `-o`, `--operator <op>`        | Compose operator (`incus`, `nerdctl`, `podman`, `docker`)                |
+| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)      |
+| `-y`, `--yes`                  | Skip interactive TOFU signer confirmation prompt                         |
 
 For Git chart references, `octo init`:
 
@@ -45,8 +45,8 @@ For Git chart references, `octo init`:
    the selected chart version under
    `octocompose/targets/<target>/versions/<repo>/<subpath>`.
 4. Runs the selected operator's `Init` hook (e.g. Incus remote, Podman
-   connection, `nerdctl` namespace, Docker context) and saves target vars
-   under `octocompose/targets/<target>/`.
+   connection, `nerdctl` namespace, Docker context) and saves target vars under
+   `octocompose/targets/<target>/`.
 5. Walks the chart's `values` CUE schema, prompting for required fields and
    emitting defaults as comments.
 6. Runs chart secret generators/prompts (`x-octocompose.generate` / `prompt`)
@@ -57,10 +57,10 @@ For Git chart references, `octo init`:
 
 ## `octoctl octo chart` (authoring)
 
-| Command | Purpose |
-| --- | --- |
-| `octoctl octo chart init --repo <dir>` | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `library/`, `apps/`) |
-| `octoctl octo chart init <dir>` | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default.yaml`) |
+| Command                                           | Purpose                                                                                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `library/`, `apps/`)                                              |
+| `octoctl octo chart init <dir>`                   | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default.yaml`)                  |
 | `octoctl octo chart version <from-dir> <new-ver>` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE |
 
 Use `--module <path>` with `octo chart init` to set the CUE module path
@@ -77,10 +77,10 @@ octoctl octo chart push [--dry-run] [--remote <name>] <version-dir>
 Validates and publishes a new `<semver>/r<N>` directory (under `apps/` or a
 standalone chart repository):
 
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--dry-run` | `false` | Run all validation, immutability, and signer checks without committing or pushing (usable in CI) |
-| `--remote <name>` | `origin` | Git remote to check immutability against and push to |
+| Flag              | Default  | Description                                                                                      |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------------ |
+| `--dry-run`       | `false`  | Run all validation, immutability, and signer checks without committing or pushing (usable in CI) |
+| `--remote <name>` | `origin` | Git remote to check immutability against and push to                                             |
 
 Execution steps:
 
@@ -88,11 +88,11 @@ Execution steps:
    module (`cue.mod/module.cue`).
 2. Loads and validates the CUE package, and renders and validates every
    `examples/*.yaml` against the chart.
-3. Fetches `--remote` and aborts if `<version-dir>` already exists on the
-   remote branch (hinting `octoctl octo chart version`).
-4. Verifies `git config gpg.format` is `ssh` and that `user.signingkey`
-   matches a public key in the repo's root `signers/`.
-5. Unless `--dry-run` is set, stages *only* `<version-dir>`, creates an
+3. Fetches `--remote` and aborts if `<version-dir>` already exists on the remote
+   branch (hinting `octoctl octo chart version`).
+4. Verifies `git config gpg.format` is `ssh` and that `user.signingkey` matches
+   a public key in the repo's root `signers/`.
+5. Unless `--dry-run` is set, stages _only_ `<version-dir>`, creates an
    SSH-signed commit (`git commit -S`), and pushes `HEAD` to `--remote`.
 
 ### `octoctl octo chart merge`
@@ -108,15 +108,15 @@ immutability, CUE packages, examples, and SSH signing keys, creates an
 SSH-signed commit locally, self-verifies it against root `signers/`, and pushes
 to the target base branch.
 
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--repo <host>/<owner>/<repo>` | *(current repo)* | Target chart repository when running outside a local checkout (honors `octoctl.repos.rewrite`) |
-| `--remote <name>` | `origin` | Git remote name when running inside a local checkout |
-| `--base <branch>` | *(PR base or remote HEAD)* | Target branch to merge into |
-| `--strategy <squash\|merge\|ff>` | `squash` | Merge strategy (`squash`: single signed commit; `merge`: `--no-ff -S`; `ff`: `--ff-only` requiring all PR commits to be signed by `signers/`) |
-| `-m`, `--message <msg>` | *(PR title + `(#<id>)`)* | Custom commit message for `squash` or `merge` |
-| `--dry-run` | `false` | Run fetch, merge, immutability, CUE, and signer checks without pushing |
-| `-y`, `--yes` | `false` | Skip interactive summary confirmation prompt |
+| Flag                             | Default                    | Description                                                                                                                                   |
+| -------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--repo <host>/<owner>/<repo>`   | _(current repo)_           | Target chart repository when running outside a local checkout (honors `octoctl.repos.rewrite`)                                                |
+| `--remote <name>`                | `origin`                   | Git remote name when running inside a local checkout                                                                                          |
+| `--base <branch>`                | _(PR base or remote HEAD)_ | Target branch to merge into                                                                                                                   |
+| `--strategy <squash\|merge\|ff>` | `squash`                   | Merge strategy (`squash`: single signed commit; `merge`: `--no-ff -S`; `ff`: `--ff-only` requiring all PR commits to be signed by `signers/`) |
+| `-m`, `--message <msg>`          | _(PR title + `(#<id>)`)_   | Custom commit message for `squash` or `merge`                                                                                                 |
+| `--dry-run`                      | `false`                    | Run fetch, merge, immutability, CUE, and signer checks without pushing                                                                        |
+| `-y`, `--yes`                    | `false`                    | Skip interactive summary confirmation prompt                                                                                                  |
 
 When a PR modifies files under `library/`, `octo chart merge` validates each
 touched `library/<name>/<track>/` CUE package and validates all `apps/` charts

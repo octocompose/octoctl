@@ -41,9 +41,9 @@ None of GitHub's web-UI merge buttons preserve a maintainer's SSH signature on
 
 For GitHub-hosted chart repositories:
 
-1. In a GitHub ruleset (or branch protection rule) on `main`, enable
-   **Require signed commits** (and optionally **Require linear history**) so
-   unsigned web-UI rebases cannot land on `main`.
+1. In a GitHub ruleset (or branch protection rule) on `main`, enable **Require
+   signed commits** (and optionally **Require linear history**) so unsigned
+   web-UI rebases cannot land on `main`.
 2. Publish directly via `octoctl octo chart push`, or merge reviewed PRs locally
    using `octoctl octo chart merge` (GitHub automatically marks the PR as merged
    when its commits reach `main`):
@@ -109,16 +109,16 @@ meta: {
 
 ### `config.cue` and `@init(...)` prompt defaults
 
-Define user-facing parameters under `values:`. Fields with a CUE `*default`
-are optional for users and emitted as comments during `octo init`; fields
-without `*default` are required and prompted interactively.
+Define user-facing parameters under `values:`. Fields with a CUE `*default` are
+optional for users and emitted as comments during `octo init`; fields without
+`*default` are required and prompted interactively.
 
 Use the `@init(...)` field attribute to control `octo init` prompting:
 
 - `@init(default="...")` - keeps a field strictly required in CUE validation,
   while pre-filling a suggested default at the `octo init` prompt.
-- `@init(prompt)` - forces `octo init` to prompt for a field that already has
-  a CUE `*default`, pre-filling that `*default`.
+- `@init(prompt)` - forces `octo init` to prompt for a field that already has a
+  CUE `*default`, pre-filling that `*default`.
 
 ```cue
 package myapp
@@ -137,9 +137,9 @@ values: {
 
 ### `services.cue` and engine-specific files
 
-App charts import shared building blocks from `library/<name>/<track>/`.
-Because the trailing directory segment (`v15`, `v8`, `v18-alpine`) differs from
-the package name, include the `:pkg` qualifier:
+App charts import shared building blocks from `library/<name>/<track>/`. Because
+the trailing directory segment (`v15`, `v8`, `v18-alpine`) differs from the
+package name, include the `:pkg` qualifier:
 
 ```cue
 package myapp
@@ -182,8 +182,8 @@ services: {
 networks: app: {}
 ```
 
-- Supported `x-octocompose.generate` formats: `urlsafe:<len>`,
-  `password:<len>`, and `hex:<len>`.
+- Supported `x-octocompose.generate` formats: `urlsafe:<len>`, `password:<len>`,
+  and `hex:<len>`.
 - For engine-specific overrides, add a sibling file with a CUE build attribute
   before `package`, e.g. `services.incus.cue` starting with `@if(incus)`.
 - For upgrade migrations, attach `x-octocompose.init` hooks to a service:
@@ -237,9 +237,9 @@ octoctl octo chart push --dry-run charts/apps/penpot/v2.19.5/r2
    `examples/*.yaml`.
 2. Fetches `--remote` (default `origin`) and aborts if the version directory
    already exists remotely.
-3. Verifies `git config gpg.format` is `ssh` and that your `user.signingkey`
-   is present in root `signers/`.
-4. Without `--dry-run`, stages *only* the new version directory, creates an
+3. Verifies `git config gpg.format` is `ssh` and that your `user.signingkey` is
+   present in root `signers/`.
+4. Without `--dry-run`, stages _only_ the new version directory, creates an
    SSH-signed commit (`git commit -S`), and pushes `HEAD`.
 
 Publish when ready:

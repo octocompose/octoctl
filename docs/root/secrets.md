@@ -33,16 +33,15 @@ When `octoctl` materializes secrets for a target `<name>@<operator>`:
 1. **Per-target lookup first:** Relative paths under `secrets/` resolve in
    order:
    - `octocompose/targets/<name>@<operator>/secrets/<rel>`
-   - root `secrets/<rel>`
-   This lets `staging@incus` and `prod@incus` hold different secret values
-   without modifying `compose.yaml`.
+   - root `secrets/<rel>` This lets `staging@incus` and `prod@incus` hold
+     different secret values without modifying `compose.yaml`.
 2. **Automatic `.age` detection:**
    - If `file:` ends in `.age`, `octoctl` decrypts it directly.
    - If `file:` has no `.age` suffix, `octoctl` checks both `<path>` and
-     `<path>.age`. If only `<path>.age` exists, it decrypts it; if only
-     `<path>` exists, it uses the plaintext file.
-   - **Ambiguity guard:** If *both* `<path>` and `<path>.age` exist at the
-     same time, `octoctl` fails loudly rather than guessing.
+     `<path>.age`. If only `<path>.age` exists, it decrypts it; if only `<path>`
+     exists, it uses the plaintext file.
+   - **Ambiguity guard:** If _both_ `<path>` and `<path>.age` exist at the same
+     time, `octoctl` fails loudly rather than guessing.
 3. **Runtime output:** Decrypted files are written to
    `builds/<target>/<project>/secrets/<name>` with mode `0600`, and
    `secrets.<name>.file` in the rendered `compose.yaml` is rewritten to
@@ -62,16 +61,16 @@ Store one public key (`age1...`, `age1pq1...`, plugin recipients such as
 - **Per-target:** `octocompose/targets/<target>/recipients/<name>/<key>.pub`
 
 A target secret is encrypted for the union of global + target recipients. For
-example, placing operators in `octocompose/recipients/ops/*.pub` and
-developers in `octocompose/targets/dev@incus/recipients/<dev>/*.pub` lets
-developers and operators decrypt `dev`, while only operators can decrypt
-`prod`.
+example, placing operators in `octocompose/recipients/ops/*.pub` and developers
+in `octocompose/targets/dev@incus/recipients/<dev>/*.pub` lets developers and
+operators decrypt `dev`, while only operators can decrypt `prod`.
 
 Fallback recipient sources (when no repo recipients exist):
 
 - `OCTOCOMPOSE_AGE_RECIPIENTS` environment variable
 - `x-octocompose.octoctl.age.recipients` (deployment or global config)
-- `~/.config/octocompose/recipients/` (one `.pub` file per key, e.g. `default.pub`)
+- `~/.config/octocompose/recipients/` (one `.pub` file per key, e.g.
+  `default.pub`)
 
 If no recipients are found during `octoctl octo init`, `octoctl` offers to
 generate a new post-quantum `age` keypair in
@@ -97,8 +96,8 @@ identities in order:
 ## Hardware keys (`age-plugin-yubikey`)
 
 `octoctl` supports `age` hardware plugins such as
-[`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey) natively
-via `filippo.io/age/plugin` (the plugin binary must be on `$PATH`).
+[`age-plugin-yubikey`](https://github.com/str4d/age-plugin-yubikey) natively via
+`filippo.io/age/plugin` (the plugin binary must be on `$PATH`).
 
 Keep the **public recipient** and the **identity stub** in their separate
 directories:
@@ -113,8 +112,8 @@ chmod 600 ~/.config/octocompose/identities/yubikey.key
 ```
 
 - **Always use `age1yubikey1...` in `recipients/`** (either
-  `~/.config/octocompose/recipients/` or `octocompose/recipients/`). It
-  encrypts completely offline without needing the YubiKey plugged in.
+  `~/.config/octocompose/recipients/` or `octocompose/recipients/`). It encrypts
+  completely offline without needing the YubiKey plugged in.
 - **Do not put `AGE-PLUGIN-YUBIKEY-...` identity stubs in `recipients/`:**
   encrypting through an identity stub requires `age-plugin-yubikey` to open the
   physical YubiKey at encryption time and will prompt for it if unplugged.

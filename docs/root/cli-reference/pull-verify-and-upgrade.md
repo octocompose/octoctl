@@ -25,21 +25,21 @@ octoctl octo pull [--repo <host>/<owner>/<repo>] [--cache-dir <dir>]
 Fetches chart repositories into the local blobless sparse cache and verifies
 their SSH signature chain.
 
-- **Inside a deployment (with `octocompose/sources/`):**
-  Fetches every pinned repo (or only `--repo`), verifies the full
-  `<old-revision>..HEAD` chain of trust against `octocompose/signers/<repo>/`
-  (accepting `signers/` updates only in commits signed by an already-trusted
-  key), updates `octocompose/signers/<repo>/`, and advances
+- **Inside a deployment (with `octocompose/sources/`):** Fetches every pinned
+  repo (or only `--repo`), verifies the full `<old-revision>..HEAD` chain of
+  trust against `octocompose/signers/<repo>/` (accepting `signers/` updates only
+  in commits signed by an already-trusted key), updates
+  `octocompose/signers/<repo>/`, and advances
   `octocompose/sources/<repo>/revision`.
-- **Standalone (`--repo` with no pinned sources):**
-  Clones/fetches `<host>/<owner>/<repo>` into the cache and verifies its
-  branch `HEAD` against the repo's own root `signers/` (self-anchored chain
-  from the first commit introducing `signers/`).
+- **Standalone (`--repo` with no pinned sources):** Clones/fetches
+  `<host>/<owner>/<repo>` into the cache and verifies its branch `HEAD` against
+  the repo's own root `signers/` (self-anchored chain from the first commit
+  introducing `signers/`).
 
-| Flag | Description |
-| --- | --- |
+| Flag                           | Description                                                             |
+| ------------------------------ | ----------------------------------------------------------------------- |
 | `--repo <host>/<owner>/<repo>` | Filter to one pinned source, or pull an arbitrary chart repo standalone |
-| `--cache-dir <dir>` | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`) |
+| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)     |
 
 ---
 
@@ -51,19 +51,18 @@ octoctl octo verify [--repo <host>/<owner>/<repo>] [--cache-dir <dir>]
 
 Verifies SSH signatures and pinned chart paths.
 
-- **Inside a deployment (with `octocompose/sources/`):**
-  Runs **offline** against the local cache: verifies the pinned `revision`
-  commit against `octocompose/signers/<repo>/` and confirms that every
-  per-target version recorded under `octocompose/targets/*/versions/` exists
-  at that revision.
-- **Standalone (`--repo` with no pinned sources):**
-  Syncs `<host>/<owner>/<repo>` into the cache and verifies its branch `HEAD`
-  against its own root `signers/`.
+- **Inside a deployment (with `octocompose/sources/`):** Runs **offline**
+  against the local cache: verifies the pinned `revision` commit against
+  `octocompose/signers/<repo>/` and confirms that every per-target version
+  recorded under `octocompose/targets/*/versions/` exists at that revision.
+- **Standalone (`--repo` with no pinned sources):** Syncs
+  `<host>/<owner>/<repo>` into the cache and verifies its branch `HEAD` against
+  its own root `signers/`.
 
-| Flag | Description |
-| --- | --- |
+| Flag                           | Description                                                               |
+| ------------------------------ | ------------------------------------------------------------------------- |
 | `--repo <host>/<owner>/<repo>` | Filter to one pinned source, or verify an arbitrary chart repo standalone |
-| `--cache-dir <dir>` | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`) |
+| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)       |
 
 ---
 
@@ -76,25 +75,25 @@ octoctl [--target <name>[@<op>]] octo upgrade [--to <ver>] [--dry-run] [--cache-
 Steps a chart-backed deployment safely from its current version in
 `octocompose/targets/<target>/versions/` to a newer `<semver>/r<N>` version.
 
-| Flag | Description |
-| --- | --- |
-| `-t`, `--target <name>[@<op>]` | Target to upgrade |
-| `-o`, `--operator <op>` | Compose operator |
-| `--to <ver>` | Target version (`<semver>` or `<semver>/r<N>`); defaults to latest stable |
-| `--dry-run` | Preflight-render every step and print the upgrade plan without touching containers or pins |
-| `--cache-dir <dir>` | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`) |
+| Flag                           | Description                                                                                |
+| ------------------------------ | ------------------------------------------------------------------------------------------ |
+| `-t`, `--target <name>[@<op>]` | Target to upgrade                                                                          |
+| `-o`, `--operator <op>`        | Compose operator                                                                           |
+| `--to <ver>`                   | Target version (`<semver>` or `<semver>/r<N>`); defaults to latest stable                  |
+| `--dry-run`                    | Preflight-render every step and print the upgrade plan without touching containers or pins |
+| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                        |
 
 ### Upgrade lifecycle
 
 1. Syncs the chart repository and verifies the `<old-revision>..HEAD` SSH
    signature chain against `octocompose/signers/<repo>/`.
-2. Plans the version steps (stepping across intermediate minor/major versions
-   so migrations run in order).
+2. Plans the version steps (stepping across intermediate minor/major versions so
+   migrations run in order).
 3. **Preflight-renders every step** in dry-run mode before touching any
    container or pin. If any step cannot produce a valid `compose.yaml`,
    `octo upgrade` aborts immediately.
-4. With `--dry-run`, prints the plan (`v1.0.0/r1 -> v1.2.0/r1 -> v2.0.0/r1`)
-   and exits.
+4. With `--dry-run`, prints the plan (`v1.0.0/r1 -> v1.2.0/r1 -> v2.0.0/r1`) and
+   exits.
 5. Otherwise, updates `octocompose/sources/` and `octocompose/signers/`, then
    for each step:
    - Updates `octocompose/targets/<target>/versions/`.

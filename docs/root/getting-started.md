@@ -101,13 +101,12 @@ octoctl octo init github.com/octocompose/charts/apps/penpot@v2.19.5/r1 ./my-penp
 
 `octo init` walks you through:
 
-1. Cloning the chart repo into the local blobless sparse cache and verifying
-   its SSH-signed HEAD commit against the repo's root `signers/`.
-2. Prompting (TOFU) to pin those signers under
-   `octocompose/signers/<repo>/`.
+1. Cloning the chart repo into the local blobless sparse cache and verifying its
+   SSH-signed HEAD commit against the repo's root `signers/`.
+2. Prompting (TOFU) to pin those signers under `octocompose/signers/<repo>/`.
 3. Choosing `yaml` (`compose.yaml`, default) or `cue` (`compose.cue`), project
-   name, and Compose operator (running the operator's `Init` prompt, e.g.
-   Incus remote or Docker context).
+   name, and Compose operator (running the operator's `Init` prompt, e.g. Incus
+   remote or Docker context).
 4. Prompting for required `values:` fields from the chart's CUE schema and
    emitting defaults as commented documentation.
 5. Generating or prompting for chart-defined secrets and encrypting them into

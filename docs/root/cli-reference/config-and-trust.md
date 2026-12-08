@@ -19,14 +19,14 @@ leafwiki_last_author_id: system
 ## `octoctl octo config`
 
 Inspect and validate the merged configuration for a target without decrypting
-secrets or invoking the Compose engine. All subcommands accept `-t/--target`
-and `-o/--operator`.
+secrets or invoking the Compose engine. All subcommands accept `-t/--target` and
+`-o/--operator`.
 
 ### `octoctl octo config validate [--json]`
 
 Evaluates your Compose file, engine overlay (or `compose.cue`), chart schema,
-and registry rewrites, and verifies everything is concrete and valid against
-the embedded Compose Specification schema.
+and registry rewrites, and verifies everything is concrete and valid against the
+embedded Compose Specification schema.
 
 With `--json`, emits structured output:
 
@@ -54,9 +54,8 @@ configuration (also in dry mode with secrets unexpanded).
 
 ## `octoctl octo trust`
 
-Manages pinned SSH signing public keys under
-`octocompose/signers/<repo>/`, keeping trust domains isolated per chart
-repository.
+Manages pinned SSH signing public keys under `octocompose/signers/<repo>/`,
+keeping trust domains isolated per chart repository.
 
 ### `octoctl octo trust add <repo> <source>`
 
@@ -69,10 +68,10 @@ Pins one or more SSH public keys for `<repo>` (e.g.
 - A path to a local `.pub` file.
 - A raw OpenSSH public key string.
 
-| Flag | Description |
-| --- | --- |
+| Flag               | Description                                                                    |
+| ------------------ | ------------------------------------------------------------------------------ |
 | `--name <relpath>` | Relative `.pub` path under `octocompose/signers/<repo>/` (file/string sources) |
-| `-y`, `--yes` | Skip interactive fingerprint confirmation prompt (`github:<username>`) |
+| `-y`, `--yes`      | Skip interactive fingerprint confirmation prompt (`github:<username>`)         |
 
 ### `octoctl octo trust remove <repo> <signer>`
 
@@ -94,16 +93,16 @@ octoctl octo chart signers revoke [options] <signer-or-fingerprint>
 
 Maintainer helper for chart repositories: validates `--until` against the
 repository's `signers/` chain of trust, prints an impact summary (valid vs
-invalidated commits and affected `apps/` releases), writes
-`<key>.pub.revoked`, and creates an SSH-signed commit ready for 4-eye PR review.
+invalidated commits and affected `apps/` releases), writes `<key>.pub.revoked`,
+and creates an SSH-signed commit ready for 4-eye PR review.
 
-| Flag | Description |
-| --- | --- |
+| Flag                | Description                                                                   |
+| ------------------- | ----------------------------------------------------------------------------- |
 | `--until <RFC3339>` | Cutoff datetime in RFC 3339 (normalized to UTC); defaults to current UTC time |
-| `--reason <text>` | Optional single-line revocation reason written to line 2 |
-| `--dir <path>` | Chart repository root directory (default: current directory) |
-| `--dry-run` | Run all checks and print impact summary without writing or committing |
-| `--no-commit` | Write `.pub.revoked` file(s) without staging or running `git commit -S` |
+| `--reason <text>`   | Optional single-line revocation reason written to line 2                      |
+| `--dir <path>`      | Chart repository root directory (default: current directory)                  |
+| `--dry-run`         | Run all checks and print impact summary without writing or committing         |
+| `--no-commit`       | Write `.pub.revoked` file(s) without staging or running `git commit -S`       |
 
 ---
 
@@ -117,7 +116,7 @@ Replaces the running `octoctl` binary in place with the latest GitHub release
 from `octocompose/octoctl`. Only registered when the binary's directory is
 writable and the version is not `latest`.
 
-| Flag | Env var | Description |
-| --- | --- | --- |
-| `--draft` | `OCTOCOMPOSE_SELF_UPDATE_DRAFT` | Include draft releases |
-| `--pre-release` | `OCTOCOMPOSE_SELF_UPDATE_PRE_RELEASE` | Include pre-releases |
+| Flag            | Env var                               | Description            |
+| --------------- | ------------------------------------- | ---------------------- |
+| `--draft`       | `OCTOCOMPOSE_SELF_UPDATE_DRAFT`       | Include draft releases |
+| `--pre-release` | `OCTOCOMPOSE_SELF_UPDATE_PRE_RELEASE` | Include pre-releases   |

@@ -38,8 +38,8 @@ x-octocompose:
 octoctl up -d
 ```
 
-A standard Compose file, running unchanged. `octoctl` compiles charts,
-overlays, registry rewrites, and secrets into a self-contained directory at
+A standard Compose file, running unchanged. `octoctl` compiles charts, overlays,
+registry rewrites, and secrets into a self-contained directory at
 `builds/<name>@<operator>/<project>/` and hands the generated `compose.yaml`
 directly to the selected Compose engine.
 
@@ -69,39 +69,37 @@ flowchart LR
 ### Drop-in Compose wrapper
 
 Everything except `octoctl octo ...` and the leading `-t/--target` and
-`-o/--operator` flags reaches your Compose engine verbatim — including
-`up -d`, `down`, `logs -f`, `exec`, `run --rm -- bash`, and top-level
+`-o/--operator` flags reaches your Compose engine verbatim — including `up -d`,
+`down`, `logs -f`, `exec`, `run --rm -- bash`, and top-level
 `--help`/`--version`. See the [CLI Reference](/cli-reference).
 
 ### Standalone or chart-backed
 
-`x-octocompose.chart` is optional. Point `octoctl` at a plain `compose.yaml`
-to get `.age` secrets, per-engine `<stem>.<operator>.yaml` overlays, and
-`registries.rewrite` immediately. Add a signed CUE chart when you want
-versioned vendor stacks with typed `values:` schemas. See
-[Configuration](/configuration).
+`x-octocompose.chart` is optional. Point `octoctl` at a plain `compose.yaml` to
+get `.age` secrets, per-engine `<stem>.<operator>.yaml` overlays, and
+`registries.rewrite` immediately. Add a signed CUE chart when you want versioned
+vendor stacks with typed `values:` schemas. See [Configuration](/configuration).
 
 ### Multi-engine and multi-target
 
 Four Compose engines are compiled directly into `octoctl`: `incus`, `nerdctl`,
 `podman`, and `docker`. Deploy the same repository to `default@podman`,
-`staging@incus`, and `prod@incus` with isolated target state, secrets, and
-chart versions. See [Operators and Targets](/operators-and-targets).
+`staging@incus`, and `prod@incus` with isolated target state, secrets, and chart
+versions. See [Operators and Targets](/operators-and-targets).
 
 ### Encrypted secrets
 
 Drop `<name>.age` files into `secrets/` or
 `octocompose/targets/<target>/secrets/`. `octoctl` auto-detects `.age`
 extensions, decrypts natively in Go via `filippo.io/age`, and never prints
-plaintext in `octo config show` or `octo config diff`. See
-[Secrets](/secrets).
+plaintext in `octo config show` or `octo config diff`. See [Secrets](/secrets).
 
 ### Signed Git charts and stepped upgrades
 
-Charts live in plain Git repositories verified with SSH-signed commits — no
-OCI chart registry and no GPG. `octoctl octo upgrade` walks
-`<semver>/r<N>` releases, preflight-rendering every step before touching a
-single container. See [Charts and Trust](/charts-and-trust).
+Charts live in plain Git repositories verified with SSH-signed commits — no OCI
+chart registry and no GPG. `octoctl octo upgrade` walks `<semver>/r<N>`
+releases, preflight-rendering every step before touching a single container. See
+[Charts and Trust](/charts-and-trust).
 
 ## Quick Start
 
@@ -122,16 +120,16 @@ cd my-penpot && octoctl up -d
 
 ## Documentation map
 
-| Section | What it covers |
-| --- | --- |
-| [Getting Started](/getting-started) | Building `octoctl`, standalone and chart-backed walkthroughs |
-| [CLI Reference](/cli-reference) | Command routing, global flags, and every `octoctl octo` command |
-| [Configuration](/configuration) | File discovery, `x-octocompose`, overlays, `compose.cue`, and rewrites |
-| [Operators and Targets](/operators-and-targets) | Engine drivers, 5-step resolution, target vars, and remote engines |
-| [Secrets](/secrets) | `.age` auto-detection, per-target lookup, recipients, and identities |
-| [Charts and Trust](/charts-and-trust) | Monorepo layout, `<semver>/r<N>` immutability, SSH signers, and cache |
-| [Chart Maintainers](/chart-maintainers) | Authoring, `@init(...)` defaults, versioning, signing, and publishing charts |
-| [Environment Variables](/environment-variables) | Complete reference of `OCTOCOMPOSE_*` and engine env vars |
+| Section                                         | What it covers                                                               |
+| ----------------------------------------------- | ---------------------------------------------------------------------------- |
+| [Getting Started](/getting-started)             | Building `octoctl`, standalone and chart-backed walkthroughs                 |
+| [CLI Reference](/cli-reference)                 | Command routing, global flags, and every `octoctl octo` command              |
+| [Configuration](/configuration)                 | File discovery, `x-octocompose`, overlays, `compose.cue`, and rewrites       |
+| [Operators and Targets](/operators-and-targets) | Engine drivers, 5-step resolution, target vars, and remote engines           |
+| [Secrets](/secrets)                             | `.age` auto-detection, per-target lookup, recipients, and identities         |
+| [Charts and Trust](/charts-and-trust)           | Monorepo layout, `<semver>/r<N>` immutability, SSH signers, and cache        |
+| [Chart Maintainers](/chart-maintainers)         | Authoring, `@init(...)` defaults, versioning, signing, and publishing charts |
+| [Environment Variables](/environment-variables) | Complete reference of `OCTOCOMPOSE_*` and engine env vars                    |
 
 ## Contributing
 

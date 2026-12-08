@@ -89,7 +89,7 @@ octoctl/
 - Root package - No Go code at root level (all in packages)
 - Import direction is one-way: `cmd/octoctl` -> `operator` -> `operator/<name>`
   -> `octo` -> `render` -> `{config, secrets, schema, git, trust}` (`just
-  boundary` enforces it)
+boundary` enforces it)
 
 **Don't create**: deep nesting like `pkg/application/container/`, or abstraction
 layers "for future flexibility".

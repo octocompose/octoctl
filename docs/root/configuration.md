@@ -16,10 +16,10 @@ leafwiki_last_author_id: system
 
 # Configuration
 
-Every `octoctl` deployment uses standard Compose filenames with all
-OctoCompose settings tucked under a top-level `x-octocompose:` block — keeping
-every YAML file 100% valid against the standard Compose Specification JSON
-Schema in editors and YAML LSPs.
+Every `octoctl` deployment uses standard Compose filenames with all OctoCompose
+settings tucked under a top-level `x-octocompose:` block — keeping every YAML
+file 100% valid against the standard Compose Specification JSON Schema in
+editors and YAML LSPs.
 
 ## File discovery
 
@@ -36,18 +36,17 @@ Compose order:
 
 When using YAML, `octoctl` automatically overlays `<stem>.<operator>.<ext>` on
 top of the base file when present — for example `compose.incus.yaml`,
-`compose.podman.yaml`, `docker-compose.docker.yaml`, or
-`compose.nerdctl.yaml`.
+`compose.podman.yaml`, `docker-compose.docker.yaml`, or `compose.nerdctl.yaml`.
 
-Overlay merging uses explicit override semantics: maps merge recursively,
-while scalars and lists replace cleanly (no implicit list concatenation).
+Overlay merging uses explicit override semantics: maps merge recursively, while
+scalars and lists replace cleanly (no implicit list concatenation).
 
 ### Multi-target `compose.cue`
 
 For multi-target fleets where target-specific values (domains, replicas,
-profiles) vary across `dev`, `staging`, and `prod`, choose `--format cue`
-during `octo init` (or write `compose.cue`). `octoctl` loads `compose.cue`
-with CUE build tags `<target-name>` and `<operator>` active so `@if(prod)` and
+profiles) vary across `dev`, `staging`, and `prod`, choose `--format cue` during
+`octo init` (or write `compose.cue`). `octoctl` loads `compose.cue` with CUE
+build tags `<target-name>` and `<operator>` active so `@if(prod)` and
 `@if(incus)` work natively.
 
 ## Top-level `x-octocompose` block
@@ -76,11 +75,11 @@ x-octocompose:
         - ~/.config/octocompose/identities/default.key
 ```
 
-| Field | Purpose |
-| --- | --- |
-| `chart` | Optional chart reference (local path `./...`, `../...`, `/...` or Git chart ref). Omit for standalone mode. |
-| `values` | Map unified against the chart's `values:` CUE schema. |
-| `octoctl` | Per-deployment `octoctl` runtime settings; overrides global `~/.config/octocompose/config.yaml`. |
+| Field     | Purpose                                                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| `chart`   | Optional chart reference (local path `./...`, `../...`, `/...` or Git chart ref). Omit for standalone mode. |
+| `values`  | Map unified against the chart's `values:` CUE schema.                                                       |
+| `octoctl` | Per-deployment `octoctl` runtime settings; overrides global `~/.config/octocompose/config.yaml`.            |
 
 ## Global configuration
 
@@ -97,15 +96,16 @@ Rewrites container image references across all services without requiring root
 access to edit daemon configs:
 
 - **Normalization first:** Shorthand Docker Hub refs normalize before matching
-  (`postgres:15` -> `docker.io/library/postgres:15`,
-  `penpotapp/backend:2.19.5` -> `docker.io/penpotapp/backend:2.19.5`).
-- **Longest-prefix wins:** A rule for `docker.io/penpotapp/backend` overrides
-  a broader `docker.io` rule.
+  (`postgres:15` -> `docker.io/library/postgres:15`, `penpotapp/backend:2.19.5`
+  -> `docker.io/penpotapp/backend:2.19.5`).
+- **Longest-prefix wins:** A rule for `docker.io/penpotapp/backend` overrides a
+  broader `docker.io` rule.
 - **IPv6 and loopback safe:** Bracketed IPv6 registries
   (`[2001:db8::1]:5000/...`) are parsed safely, and loopback registries
   (`localhost`, `127.0.0.1`, `[::1]`) are never rewritten.
-- **Per-service opt-out:** Set `services.<name>.x-octocompose.registry-rewrite: false`
-  to exempt a single service.
+- **Per-service opt-out:** Set
+  `services.<name>.x-octocompose.registry-rewrite: false` to exempt a single
+  service.
 
 Rewritten image references are visible in `octoctl octo config show` and
 `octoctl octo config diff`.
@@ -131,8 +131,8 @@ builds/
 ```
 
 - Relative host bind-mount sources (`services.*.volumes`), `env_file`,
-  `build.context`, and `configs.*.file` are normalized to absolute paths
-  against your deployment root (`cwd`).
+  `build.context`, and `configs.*.file` are normalized to absolute paths against
+  your deployment root (`cwd`).
 - Engine extensions such as `x-incus` are preserved; `x-octocompose`, `meta`,
   and `values` are stripped.
 - `compose.yaml` is written atomically (temp file + rename), and stale sibling

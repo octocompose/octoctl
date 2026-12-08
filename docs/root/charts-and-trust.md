@@ -53,18 +53,18 @@ charts/
         default.yaml                # validated by octo chart push and CI
 ```
 
-- **Two-level `<semver>/r<N>` versioning:** Parent directories are pure
-  SemVer 2.0 (`v2.19.5`, `v2.19.5-beta.1`), ordered with standard
-  `semver.Compare`; `r<N>` tie-breaks on the integer revision (`r1 < r2 < r10`).
+- **Two-level `<semver>/r<N>` versioning:** Parent directories are pure SemVer
+  2.0 (`v2.19.5`, `v2.19.5-beta.1`), ordered with standard `semver.Compare`;
+  `r<N>` tie-breaks on the integer revision (`r1 < r2 < r10`).
 - **Strict immutability:** Already-released directories under `apps/` are never
   modified - always bump to `r<N+1>` (or a new SemVer) using
-  `octoctl octo chart version`. Enforced by `octo chart push`, `octo chart merge`,
-  and CI. Reusable tracks under `library/<name>/<track>/` are updated in place
-  for drop-in patch bumps; deployments remain isolated by their pinned Git
-  commit SHA.
-- **Native CUE imports:** Because the repo root is a standard CUE module,
-  apps import `library/<name>/<track>/` directly, and `cue vet` / CUE LSP work
-  out of the box.
+  `octoctl octo chart version`. Enforced by `octo chart push`,
+  `octo chart merge`, and CI. Reusable tracks under `library/<name>/<track>/`
+  are updated in place for drop-in patch bumps; deployments remain isolated by
+  their pinned Git commit SHA.
+- **Native CUE imports:** Because the repo root is a standard CUE module, apps
+  import `library/<name>/<track>/` directly, and `cue vet` / CUE LSP work out of
+  the box.
 
 ## Pinning and local cache
 
@@ -92,16 +92,16 @@ octocompose/
 ```
 
 Chart repos are cached locally as **blobless sparse clones**
-(`--filter=blob:none --no-checkout --sparse`) under your OS user cache
-directory (`os.UserCacheDir()`):
+(`--filter=blob:none --no-checkout --sparse`) under your OS user cache directory
+(`os.UserCacheDir()`):
 
 - Linux / BSD: `~/.cache/octocompose/repos/<host>/<owner>/<repo>/`
 - macOS: `~/Library/Caches/octocompose/repos/<host>/<owner>/<repo>/`
 - Windows: `%LocalAppData%\octocompose\repos\<host>\<owner>\<repo>\`
 
 Override the cache location with `--cache-dir` or `OCTOCOMPOSE_CACHE_DIR`.
-Keeping full commit headers lets `octoctl` walk `<old-revision>..HEAD` for
-trust verification while downloading only the needed chart blobs.
+Keeping full commit headers lets `octoctl` walk `<old-revision>..HEAD` for trust
+verification while downloading only the needed chart blobs.
 
 ## SSH chain of trust
 
@@ -126,5 +126,5 @@ trust verification while downloading only the needed chart blobs.
 
 ## Authoring and publishing
 
-For scaffolding, `@init(...)` prompt defaults, version bumps, `octo chart push`, and
-managing `signers/`, see [Chart Maintainers](/chart-maintainers).
+For scaffolding, `@init(...)` prompt defaults, version bumps, `octo chart push`,
+and managing `signers/`, see [Chart Maintainers](/chart-maintainers).
