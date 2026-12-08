@@ -283,12 +283,24 @@ func gitCommandSucceeds(ctx context.Context, dir string, args ...string) bool {
 }
 
 func verifyLocalSigningKeyTrusted(ctx context.Context, repoRoot string) error {
-	format := gitConfigValue(ctx, repoRoot, "gpg.format")
+	repoSigners, err := trust.LoadSigners(filepath.Join(repoRoot, "signers"))
+	if err != nil {
+		return err
+	}
+	if len(repoSigners) == 0 {
+		return fmt.Errorf("%w in %s/signers", trust.ErrNoSigners, repoRoot)
+	}
+
+	return verifyLocalSigningKey(ctx, repoRoot, repoSigners)
+}
+
+func verifyLocalSigningKey(ctx context.Context, repoDir string, trusted []trust.Signer) error {
+	format := gitConfigValue(ctx, repoDir, "gpg.format")
 	if format != "ssh" {
 		return fmt.Errorf("git gpg.format must be \"ssh\" (got %q)", format)
 	}
 
-	signingKey := gitConfigValue(ctx, repoRoot, "user.signingkey")
+	signingKey := gitConfigValue(ctx, repoDir, "user.signingkey")
 	pubLine, err := resolveSigningPublicKey(signingKey)
 	if err != nil {
 		return err
@@ -299,21 +311,13 @@ func verifyLocalSigningKeyTrusted(ctx context.Context, repoRoot string) error {
 		return err
 	}
 
-	repoSigners, err := trust.LoadSigners(filepath.Join(repoRoot, "signers"))
-	if err != nil {
-		return err
-	}
-	if len(repoSigners) == 0 {
-		return fmt.Errorf("%w in %s/signers", trust.ErrNoSigners, repoRoot)
-	}
-
-	for _, s := range repoSigners {
+	for _, s := range trusted {
 		if s.Fingerprint == localSigner.Fingerprint {
 			return nil
 		}
 	}
 
-	return fmt.Errorf("%w: local signing key %s is not listed in %s/signers", trust.ErrUntrustedSigner, localSigner.Fingerprint, repoRoot)
+	return fmt.Errorf("%w: local signing key %s is not listed in signers/", trust.ErrUntrustedSigner, localSigner.Fingerprint)
 }
 
 func runGitCLI(ctx context.Context, dir string, args ...string) ([]byte, error) {

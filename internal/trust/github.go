@@ -20,6 +20,68 @@ type GitHubKey struct {
 	Key   string `json:"key"`
 }
 
+// GitHubPR represents pull request metadata returned by GitHub's REST API.
+type GitHubPR struct {
+	Title       string
+	State       string
+	Draft       bool
+	Merged      bool
+	BaseRef     string
+	HeadSHA     string
+	AuthorLogin string
+	AuthorID    int64
+}
+
+// FetchGitHubPullRequest fetches pull request metadata from /repos/{owner}/{repo}/pulls/{id}.
+func FetchGitHubPullRequest(ctx context.Context, apiBase string, ownerRepo string, prID int, token string) (GitHubPR, error) {
+	if apiBase == "" {
+		apiBase = DefaultGitHubAPI
+	}
+	if prID <= 0 {
+		return GitHubPR{}, fmt.Errorf("invalid pull request number %d", prID)
+	}
+	owner, repo, ok := strings.Cut(strings.Trim(ownerRepo, "/"), "/")
+	if !ok || owner == "" || repo == "" {
+		return GitHubPR{}, fmt.Errorf("invalid GitHub repository %q (expected owner/repo)", ownerRepo)
+	}
+
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls/%d",
+		strings.TrimRight(apiBase, "/"), url.PathEscape(owner), url.PathEscape(repo), prID)
+
+	var raw struct {
+		Title  string `json:"title"`
+		State  string `json:"state"`
+		Draft  bool   `json:"draft"`
+		Merged bool   `json:"merged"`
+		Base   struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
+		Head struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+		User struct {
+			Login string `json:"login"`
+			ID    int64  `json:"id"`
+		} `json:"user"`
+	}
+
+	err := fetchGitHubJSON(ctx, endpoint, token, &raw)
+	if err != nil {
+		return GitHubPR{}, fmt.Errorf("fetching PR #%d for %s: %w", prID, ownerRepo, err)
+	}
+
+	return GitHubPR{
+		Title:       strings.TrimSpace(raw.Title),
+		State:       strings.TrimSpace(raw.State),
+		Draft:       raw.Draft,
+		Merged:      raw.Merged,
+		BaseRef:     strings.TrimSpace(raw.Base.Ref),
+		HeadSHA:     strings.TrimSpace(raw.Head.SHA),
+		AuthorLogin: strings.TrimSpace(raw.User.Login),
+		AuthorID:    raw.User.ID,
+	}, nil
+}
+
 // FetchGitHubSigningKeys fetches a user's public SSH signing keys from /users/{u}/ssh_signing_keys.
 func FetchGitHubSigningKeys(ctx context.Context, apiBase string, username string, token string) ([]GitHubKey, error) {
 	if apiBase == "" {

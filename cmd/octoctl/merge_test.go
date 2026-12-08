@@ -1,0 +1,449 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/testutil"
+	"github.com/octocompose/octoctl/internal/trust"
+)
+
+type mergeTestFixture struct {
+	bareOrigin  string
+	maintRepo   string
+	contribRepo string
+	maintPriv   string
+	maintSigner trust.Signer
+}
+
+func setupMergeFixture(t *testing.T) mergeTestFixture {
+	t.Helper()
+
+	keysDir := t.TempDir()
+	maintPriv, maintPub := testutil.GenSSHKeyPair(t, keysDir, "maint")
+	maintSigner, err := trust.ParseSigner("maint/key1.pub", []byte(maintPub))
+	require.NoError(t, err)
+
+	base := t.TempDir()
+	bareOrigin := filepath.Join(base, "origin.git")
+	maintRepo := filepath.Join(base, "maint-charts")
+	contribRepo := filepath.Join(base, "contrib-charts")
+
+	require.NoError(t, os.MkdirAll(bareOrigin, 0o750))
+	testutil.RunGit(t, bareOrigin, "init", "--bare", "-b", "main")
+
+	var out, errBuf bytes.Buffer
+	eng := octo.NewEngine(base, []string{"octo", "chart", "init", "--repo", maintRepo})
+	eng.GlobalConfigPath = ""
+	eng.Out = &out
+	eng.Err = &errBuf
+	require.NoError(t, run(context.Background(), eng))
+
+	testutil.RunGit(t, maintRepo, "init", "-b", "main")
+	testutil.RunGit(t, maintRepo, "config", "user.name", "Maintainer")
+	testutil.RunGit(t, maintRepo, "config", "user.email", "maint@example.com")
+	testutil.RunGit(t, maintRepo, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, maintRepo, "config", "user.signingkey", maintPriv)
+	testutil.RunGit(t, maintRepo, "remote", "add", "origin", bareOrigin)
+	require.NoError(t, trust.WriteSigner(filepath.Join(maintRepo, "signers"), "maint/key1.pub", maintPub))
+
+	// Bootstrap an existing released app v1.0.0/r1 on main.
+	v1r1 := filepath.Join(maintRepo, "apps", "myapp", "v1.0.0", "r1")
+	out.Reset()
+	eng = octo.NewEngine(maintRepo, []string{"octo", "chart", "init", v1r1})
+	eng.GlobalConfigPath = ""
+	eng.Out = &out
+	eng.Err = &errBuf
+	require.NoError(t, run(context.Background(), eng))
+
+	testutil.RunGit(t, maintRepo, "add", "cue.mod", "signers", "apps")
+	testutil.RunGit(t, maintRepo, "commit", "-S", "-m", "chore: bootstrap charts repo")
+	testutil.RunGit(t, maintRepo, "push", "-u", "origin", "main")
+
+	// Set up contributor clone.
+	testutil.RunGit(t, base, "clone", bareOrigin, contribRepo)
+	testutil.RunGit(t, contribRepo, "config", "user.name", "External Contrib")
+	testutil.RunGit(t, contribRepo, "config", "user.email", "contrib@example.com")
+	testutil.RunGit(t, contribRepo, "config", "commit.gpgsign", "false")
+
+	return mergeTestFixture{
+		bareOrigin:  bareOrigin,
+		maintRepo:   maintRepo,
+		contribRepo: contribRepo,
+		maintPriv:   maintPriv,
+		maintSigner: maintSigner,
+	}
+}
+
+func pushPRBranch(t *testing.T, repoDir string, prID int, branch string) string {
+	t.Helper()
+	refspec := fmt.Sprintf("%s:refs/pull/%d/head", branch, prID)
+	testutil.RunGit(t, repoDir, "push", "-f", "origin", refspec)
+	return testutil.RunGit(t, repoDir, "rev-parse", branch)
+}
+
+func runMergeOcto(cwd string, globalCfg string, stdin string, args ...string) (string, error) {
+	var out, errBuf bytes.Buffer
+	eng := octo.NewEngine(cwd, append([]string{"octo"}, args...))
+	eng.GlobalConfigPath = globalCfg
+	eng.Out = &out
+	eng.Err = &errBuf
+	if stdin != "" {
+		eng.In = strings.NewReader(stdin)
+	}
+	err := run(context.Background(), eng)
+	return out.String(), err
+}
+
+func TestParsePRArg(t *testing.T) {
+	tests := []struct {
+		name     string
+		arg      string
+		repoFlag string
+		wantID   int
+		wantRepo string
+		wantErr  bool
+	}{
+		{name: "plain number", arg: "42", wantID: 42},
+		{name: "hash number", arg: "#42", wantID: 42},
+		{name: "number with repo flag", arg: "7", repoFlag: "github.com/octocompose/charts/", wantID: 7, wantRepo: "github.com/octocompose/charts"},
+		{name: "github PR URL", arg: "https://github.com/octocompose/charts/pull/42", wantID: 42, wantRepo: "github.com/octocompose/charts"},
+		{name: "github PR URL with files suffix", arg: "https://github.com/octocompose/charts/pull/42/files", wantID: 42, wantRepo: "github.com/octocompose/charts"},
+		{name: "codeberg pulls URL", arg: "https://codeberg.org/team/charts/pulls/9", wantID: 9, wantRepo: "codeberg.org/team/charts"},
+		{name: "matching repo flag and URL", arg: "https://github.com/octocompose/charts/pull/12", repoFlag: "github.com/octocompose/charts", wantID: 12, wantRepo: "github.com/octocompose/charts"},
+		{name: "conflicting repo flag and URL", arg: "https://github.com/octocompose/charts/pull/12", repoFlag: "github.com/other/charts", wantErr: true},
+		{name: "empty", arg: "", wantErr: true},
+		{name: "zero", arg: "0", wantErr: true},
+		{name: "negative", arg: "-5", wantErr: true},
+		{name: "non-numeric", arg: "abc", wantErr: true},
+		{name: "hash non-numeric", arg: "#abc", wantErr: true},
+		{name: "malformed URL", arg: "https://github.com/octocompose/charts/issues/42", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			id, repo, err := parsePRArg(tc.arg, tc.repoFlag)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantID, id)
+			assert.Equal(t, tc.wantRepo, repo)
+		})
+	}
+}
+
+func TestOctoChartMergeSquashAndVerify(t *testing.T) {
+	f := setupMergeFixture(t)
+
+	// External contributor creates an unsigned PR branch adding apps/myapp/v1.0.0/r2.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-r2")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2")
+	pushPRBranch(t, f.contribRepo, 1, "pr-r2")
+
+	// Dirty the maintainer's working tree to ensure merge does not touch it.
+	dirtyFile := filepath.Join(f.maintRepo, "UNTRACKED.txt")
+	require.NoError(t, os.WriteFile(dirtyFile, []byte("keep me\n"), 0o600))
+	beforeHead := testutil.RunGit(t, f.maintRepo, "rev-parse", "HEAD")
+
+	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "1")
+	require.NoError(t, err)
+	assert.Contains(t, out, "PR #1")
+	assert.Contains(t, out, "apps/myapp/v1.0.0/r2")
+	assert.Contains(t, out, "merged PR #1 into origin/main")
+
+	// Maintainer's local branch and dirty file are untouched.
+	assert.Equal(t, beforeHead, testutil.RunGit(t, f.maintRepo, "rev-parse", "HEAD"))
+	dirtyData, err := os.ReadFile(dirtyFile)
+	require.NoError(t, err)
+	assert.Equal(t, "keep me\n", string(dirtyData))
+
+	// Origin main advanced by 1 signed commit passing trust.VerifyCommit, with Co-authored-by trailer.
+	originHead := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
+	assert.NotEqual(t, beforeHead, originHead)
+
+	parents := strings.Fields(testutil.RunGit(t, f.bareOrigin, "show", "-s", "--format=%P", originHead))
+	require.Len(t, parents, 1)
+	assert.Equal(t, beforeHead, parents[0])
+
+	verified, err := trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner})
+	require.NoError(t, err)
+	assert.Equal(t, f.maintSigner.Fingerprint, verified.Fingerprint)
+
+	commitBody := testutil.RunGit(t, f.bareOrigin, "show", "-s", "--format=%B", originHead)
+	assert.Contains(t, commitBody, "Co-authored-by: External Contrib <contrib@example.com>")
+}
+
+func TestOctoChartMergeStrategyMergeAndFF(t *testing.T) {
+	f := setupMergeFixture(t)
+
+	// 1. Unsigned PR merged with --strategy merge creates a signed 2-parent merge commit.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-merge")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2")
+	prHead := pushPRBranch(t, f.contribRepo, 2, "pr-merge")
+
+	// --strategy ff MUST fail on unsigned commit.
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "--strategy", "ff", "2")
+	require.ErrorIs(t, err, trust.ErrUnsignedCommit)
+
+	// --strategy merge succeeds and produces a 2-parent signed merge commit.
+	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "--strategy", "merge", "-m", "merge pr 2", "2")
+	require.NoError(t, err)
+	assert.Contains(t, out, "merged PR #2 into origin/main")
+
+	originHead := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
+	parents := strings.Fields(testutil.RunGit(t, f.bareOrigin, "show", "-s", "--format=%P", originHead))
+	require.Len(t, parents, 2)
+	assert.Equal(t, prHead, parents[1])
+
+	_, err = trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner})
+	require.NoError(t, err)
+
+	// 2. Signed PR branch on top of current origin/main succeeds with --strategy ff.
+	testutil.RunGit(t, f.contribRepo, "fetch", "origin")
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-ff", "origin/main")
+	testutil.RunGit(t, f.contribRepo, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, f.contribRepo, "config", "user.signingkey", f.maintPriv)
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r3")
+	require.NoError(t, err)
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r3")
+	testutil.RunGit(t, f.contribRepo, "commit", "-S", "-m", "feat(myapp): add r3")
+	ffHead := pushPRBranch(t, f.contribRepo, 3, "pr-ff")
+
+	out, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "--strategy", "ff", "3")
+	require.NoError(t, err)
+	assert.Contains(t, out, "merged PR #3 into origin/main")
+	assert.Equal(t, ffHead, testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main"))
+}
+
+func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
+	f := setupMergeFixture(t)
+
+	// 1. Modifying an existing file under apps/ fails with errImmutabilityViolation.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-modify", "origin/main")
+	chartPath := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1", "chart.cue")
+	orig, err := os.ReadFile(chartPath)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(chartPath, append(orig, []byte("\n// tampered\n")...), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r1/chart.cue")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "tamper r1")
+	pushPRBranch(t, f.contribRepo, 10, "pr-modify")
+
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "10")
+	require.ErrorIs(t, err, errImmutabilityViolation)
+
+	// 2. Adding a file into an already-released r1/ directory fails with errAlreadyPublished.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-add-existing", "origin/main")
+	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1", "extra.txt"), []byte("hi\n"), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r1/extra.txt")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "add file into r1")
+	pushPRBranch(t, f.contribRepo, 11, "pr-add-existing")
+
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "11")
+	require.ErrorIs(t, err, errAlreadyPublished)
+
+	// 3. Invalid CUE in a new version fails validation.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-bad-cue", "origin/main")
+	badDir := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r2")
+	require.NoError(t, os.MkdirAll(badDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(badDir, "chart.cue"), []byte("package myapp\n{{{ broken cue\n"), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "bad cue")
+	pushPRBranch(t, f.contribRepo, 12, "pr-bad-cue")
+
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "12")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "validating CUE")
+
+	// 4. Failing examples/default.yaml in a new version fails validation.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-bad-example", "origin/main")
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	badEx := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r2", "examples", "default.yaml")
+	require.NoError(t, os.WriteFile(badEx, []byte("name: bad\nx-octocompose:\n  chart: github.com/octocompose/charts/apps/myapp\n  values:\n    port: 999999\n"), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "bad example")
+	pushPRBranch(t, f.contribRepo, 13, "pr-bad-example")
+
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "13")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "example default.yaml failed validation")
+}
+
+func TestOctoChartMergePackageUpdatesLibrary(t *testing.T) {
+	f := setupMergeFixture(t)
+
+	// Contributor adds packages/redis/v7.4.0/r1 without updating library/redis/.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-pkg", "origin/main")
+	pkgDir := filepath.Join(f.contribRepo, "packages", "redis", "v7.4.0", "r1")
+	require.NoError(t, os.MkdirAll(pkgDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "redis.cue"), []byte(`package redis
+
+#Service: {
+	image: *"docker.io/library/redis:7.4.0" | string
+	...
+}
+`), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "packages/redis/v7.4.0/r1")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(packages): add redis v7.4.0/r1")
+	pushPRBranch(t, f.contribRepo, 20, "pr-pkg")
+
+	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "20")
+	require.NoError(t, err)
+	assert.Contains(t, out, "library/redis/v7/redis.cue")
+	assert.Contains(t, out, "library/redis/latest/redis.cue")
+
+	libBlob := testutil.RunGit(t, f.bareOrigin, "show", "refs/heads/main:library/redis/v7/redis.cue")
+	assert.Contains(t, libBlob, "packages/redis/v7.4.0/r1:redis")
+}
+
+func TestOctoChartMergeWithRepoFlag(t *testing.T) {
+	f := setupMergeFixture(t)
+
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-remote", "origin/main")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2 via remote")
+	pushPRBranch(t, f.contribRepo, 5, "pr-remote")
+
+	// Configure global git signing config via GIT_CONFIG_GLOBAL so temp clone can sign.
+	gitCfgPath := filepath.Join(t.TempDir(), "gitconfig")
+	gitCfg := fmt.Sprintf("[user]\n\tname = Maintainer\n\temail = maint@example.com\n\tsigningkey = %s\n[gpg]\n\tformat = ssh\n", f.maintPriv)
+	require.NoError(t, os.WriteFile(gitCfgPath, []byte(gitCfg), 0o600))
+	t.Setenv("GIT_CONFIG_GLOBAL", gitCfgPath)
+
+	// Global octoctl config rewrites example.com/team/charts to the local bare repo.
+	globalCfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	globalCfg := fmt.Sprintf("octoctl:\n  repos:\n    rewrite:\n      example.com/team/charts: %s\n", filepath.ToSlash(f.bareOrigin))
+	require.NoError(t, os.WriteFile(globalCfgPath, []byte(globalCfg), 0o600))
+
+	unrelatedDir := t.TempDir()
+	out, err := runMergeOcto(unrelatedDir, globalCfgPath, "", "chart", "merge", "--yes", "--repo", "example.com/team/charts", "5")
+	require.NoError(t, err)
+	assert.Contains(t, out, "merged PR #5 into example.com/team/charts/main")
+
+	originHead := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
+	_, err = trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner})
+	require.NoError(t, err)
+}
+
+func TestOctoChartMergeDryRunAndSignersWarning(t *testing.T) {
+	f := setupMergeFixture(t)
+
+	keysDir := t.TempDir()
+	_, newMaintPub := testutil.GenSSHKeyPair(t, keysDir, "alice")
+	aliceSigner, err := trust.ParseSigner("alice/key1.pub", []byte(newMaintPub))
+	require.NoError(t, err)
+
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-signer", "origin/main")
+	require.NoError(t, trust.WriteSigner(filepath.Join(f.contribRepo, "signers"), "alice/key1.pub", newMaintPub))
+	testutil.RunGit(t, f.contribRepo, "add", "signers/alice/key1.pub")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "chore(signers): add alice")
+	pushPRBranch(t, f.contribRepo, 6, "pr-signer")
+
+	beforeOrigin := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
+
+	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--dry-run", "6")
+	require.NoError(t, err)
+	assert.Contains(t, out, "WARNING: this PR modifies signers/:")
+	assert.Contains(t, out, "signers/alice/key1.pub")
+	assert.Contains(t, out, aliceSigner.Fingerprint)
+	assert.Contains(t, out, "dry-run ok")
+	assert.Equal(t, beforeOrigin, testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main"))
+
+	// Interactive prompt abort when answering "n" also leaves origin untouched.
+	_, err = runMergeOcto(f.maintRepo, "", "n\n", "chart", "merge", "6")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "aborted by user")
+	assert.Equal(t, beforeOrigin, testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main"))
+}
+
+func TestOctoChartMergeGitHubMetadata(t *testing.T) {
+	f := setupMergeFixture(t)
+
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-gh", "origin/main")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2")
+	prHead := pushPRBranch(t, f.contribRepo, 42, "pr-gh")
+
+	var prPayload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/octocompose/charts/pulls/42" {
+			_ = json.NewEncoder(w).Encode(prPayload)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	t.Setenv("OCTOCOMPOSE_GITHUB_API", srv.URL)
+
+	// 1. Draft PR is rejected.
+	prPayload = map[string]any{
+		"number": 42, "title": "Draft PR", "state": "open", "draft": true, "merged": false,
+		"base": map[string]string{"ref": "main"},
+		"head": map[string]string{"sha": prHead},
+	}
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "42")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "draft")
+
+	// 2. Closed PR is rejected.
+	prPayload = map[string]any{
+		"number": 42, "title": "Closed PR", "state": "closed", "draft": false, "merged": false,
+		"base": map[string]string{"ref": "main"},
+		"head": map[string]string{"sha": prHead},
+	}
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "42")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "closed")
+
+	// 3. HeadSHA mismatch is rejected.
+	prPayload = map[string]any{
+		"number": 42, "title": "Force pushed PR", "state": "open", "draft": false, "merged": false,
+		"base": map[string]string{"ref": "main"},
+		"head": map[string]string{"sha": "0000000000000000000000000000000000000000"},
+	}
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "42")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "head SHA mismatch")
+
+	// 4. Open PR with matching HeadSHA merges with PR title and Co-authored-by trailer.
+	prPayload = map[string]any{
+		"number": 42, "title": "feat(myapp): release r2", "state": "open", "draft": false, "merged": false,
+		"base": map[string]string{"ref": "main"},
+		"head": map[string]string{"sha": prHead},
+		"user": map[string]any{"login": "octocat", "id": 12345},
+	}
+	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "42")
+	require.NoError(t, err)
+	assert.Contains(t, out, "PR #42: feat(myapp): release r2")
+	assert.Contains(t, out, "merged PR #42 into origin/main")
+
+	originHead := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
+	commitBody := testutil.RunGit(t, f.bareOrigin, "show", "-s", "--format=%B", originHead)
+	assert.Contains(t, commitBody, "feat(myapp): release r2 (#42)")
+	assert.Contains(t, commitBody, "Co-authored-by: octocat <12345+octocat@users.noreply.github.com>")
+}

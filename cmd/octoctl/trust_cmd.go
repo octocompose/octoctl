@@ -143,6 +143,7 @@ func chartCommand(eng *octo.Engine) *cli.Command {
 			chartInitCommand(eng),
 			chartVersionCommand(eng),
 			pushCommand(eng),
+			mergeCommand(eng),
 			{
 				Name:  "signers",
 				Usage: "Manage a chart repository's root signers/ directory",

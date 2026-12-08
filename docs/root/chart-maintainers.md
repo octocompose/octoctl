@@ -44,20 +44,21 @@ For GitHub-hosted chart repositories:
 1. In a GitHub ruleset (or branch protection rule) on `main`, enable
    **Require signed commits** (and optionally **Require linear history**) so
    unsigned web-UI rebases cannot land on `main`.
-2. Publish directly via `octoctl octo chart push`, or merge reviewed PRs locally and
-   push (GitHub automatically marks the PR as merged when its commits reach
-   `main`):
+2. Publish directly via `octoctl octo chart push`, or merge reviewed PRs locally
+   using `octoctl octo chart merge` (GitHub automatically marks the PR as merged
+   when its commits reach `main`):
 
 ```bash
-# Fast-forward a branch whose commits are already SSH-signed by a maintainer
-git checkout main && git pull --ff-only
-git merge --ff-only <pr-branch>
-git push origin main
+# Squash-merge PR #42 from a local checkout (runs immutability, CUE, and signer checks)
+octoctl octo chart merge 42
 
-# Or create an SSH-signed merge commit (e.g. for external contributor PRs)
-git checkout main && git pull --ff-only
-git merge --no-ff -S <pr-branch>
-git push origin main
+# Or merge from anywhere without a local checkout using --repo or a full PR URL
+octoctl octo chart merge https://github.com/octocompose/charts/pull/42
+octoctl octo chart merge --repo github.com/octocompose/charts 42
+
+# Dry-run all checks before merging, or use --strategy merge / ff
+octoctl octo chart merge --dry-run 42
+octoctl octo chart merge --strategy ff 42
 ```
 
 ## Scaffolding a repository or chart

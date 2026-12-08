@@ -98,3 +98,31 @@ Execution steps:
 6. Unless `--dry-run` is set, stages *only* `<version-dir>` (plus updated
    `library/` files), creates an SSH-signed commit (`git commit -S`), and
    pushes `HEAD` to `--remote`.
+
+### `octoctl octo chart merge`
+
+```bash
+octoctl octo chart merge [options] <pr-id>
+```
+
+Fetches a pull request (`42`, `#42`, or a full PR URL such as
+`https://github.com/octocompose/charts/pull/42`) into an isolated temporary
+worktree (never mutating your current branch or dirty working tree), validates
+immutability, CUE packages, examples, and SSH signing keys, creates an
+SSH-signed commit locally, self-verifies it against root `signers/`, and pushes
+to the target base branch.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--repo <host>/<owner>/<repo>` | *(current repo)* | Target chart repository when running outside a local checkout (honors `octoctl.repos.rewrite`) |
+| `--remote <name>` | `origin` | Git remote name when running inside a local checkout |
+| `--base <branch>` | *(PR base or remote HEAD)* | Target branch to merge into |
+| `--strategy <squash\|merge\|ff>` | `squash` | Merge strategy (`squash`: single signed commit; `merge`: `--no-ff -S`; `ff`: `--ff-only` requiring all PR commits to be signed by `signers/`) |
+| `-m`, `--message <msg>` | *(PR title + `(#<id>)`)* | Custom commit message for `squash` or `merge` |
+| `--dry-run` | `false` | Run fetch, merge, immutability, CUE, and signer checks without pushing |
+| `-y`, `--yes` | `false` | Skip interactive summary confirmation prompt |
+
+When a PR adds a new `packages/<pkg>/<semver>/r<N>/` directory (for `squash` or
+`merge`), `octo chart merge` automatically updates `library/<pkg>/` pointers
+and validates all `apps/`. If the PR touches `signers/`, affected paths and
+SSH key SHA-256 fingerprints are highlighted in the confirmation summary.

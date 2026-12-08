@@ -1054,7 +1054,7 @@ func parseTrailingVersion(dir string) (git.Version, bool) {
 func findChartRepoRoot(dir string) string {
 	cur := filepath.Clean(dir)
 	for {
-		_, err := os.Stat(filepath.Join(cur, "cue.mod", "module.cue"))
+		_, err := os.Stat(filepath.Join(cur, "cue.mod", "module.cue")) //nolint:gosec // walking up from user cwd to locate module root
 		if err == nil {
 			return cur
 		}
@@ -1067,7 +1067,13 @@ func findChartRepoRoot(dir string) string {
 }
 
 func readCueModulePath(repoRoot string) string {
-	data, err := os.ReadFile(filepath.Join(repoRoot, "cue.mod", "module.cue"))
+	root, err := os.OpenRoot(repoRoot)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = root.Close() }()
+
+	data, err := root.ReadFile(filepath.Join("cue.mod", "module.cue"))
 	if err != nil {
 		return ""
 	}
