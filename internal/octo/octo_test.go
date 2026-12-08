@@ -447,4 +447,12 @@ func TestPromptLine(t *testing.T) {
 	val, err = eng.PromptLine("Incus remote", "local")
 	require.NoError(t, err)
 	require.Equal(t, "local", val)
+
+	// Options are shown as (a|b|c) before the default.
+	out.Reset()
+	eng.In = strings.NewReader("vaapi\n")
+	val, err = eng.PromptLine("values.transcoding", "cpu", "cpu", "nvenc", "vaapi")
+	require.NoError(t, err)
+	require.Equal(t, "vaapi", val)
+	require.Equal(t, `values.transcoding ("cpu"|"nvenc"|"vaapi") [cpu]: `, out.String())
 }

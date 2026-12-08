@@ -120,7 +120,7 @@ octoctl octo config show      # rendered compose.yaml, secrets redacted
 Or initialize a deployment from a signed chart:
 
 ```bash
-octoctl octo init octocompose.dev/apps/penpot@v2.5.4/r1 ./my-penpot
+octoctl octo init octocompose.dev/apps/penpot ./my-penpot
 cd my-penpot && octoctl up
 ```
 

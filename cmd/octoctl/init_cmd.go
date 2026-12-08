@@ -13,7 +13,9 @@ import (
 	"strings"
 
 	"cuelang.org/go/cue"
+	"cuelang.org/go/cue/ast"
 	"cuelang.org/go/cue/cuecontext"
+	"cuelang.org/go/cue/token"
 	"github.com/urfave/cli/v3"
 	"go.yaml.in/yaml/v3"
 
@@ -1323,7 +1325,14 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 		}
 
 		label := "values." + strings.Join(childPath, ".")
-		input, promptErr := eng.PromptLine(label, promptDefault)
+		for _, doc := range fv.Doc() {
+			for _, line := range strings.Split(strings.TrimSpace(doc.Text()), "\n") {
+				if t := strings.TrimSpace(line); t != "" {
+					fmt.Fprintf(eng.Out, "# %s\n", t)
+				}
+			}
+		}
+		input, promptErr := eng.PromptLine(label, promptDefault, stringOptions(fv)...)
 		if promptErr != nil {
 			return promptErr
 		}
@@ -1344,6 +1353,51 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 // as a pair of double or single quotes.
 func isExplicitEmpty(input string) bool {
 	return input == `""` || input == "''"
+}
+
+// stringOptions lists the string branches of a disjunction like
+// *"cpu" | "nvenc" | "vaapi", so prompts can show the allowed choices.
+// Returns nil for non-strings and plain (non-disjunction) strings.
+func stringOptions(v cue.Value) []string {
+	if v.IncompleteKind() != cue.StringKind {
+		return nil
+	}
+	var opts []string
+	collectStringOptions(v.Syntax(cue.Raw()), &opts)
+	// A disjunction like *"cpu" | "cpu" | "nvenc" lists the default branch
+	// twice in the AST; dedupe while preserving order.
+	seen := map[string]bool{}
+	uniq := opts[:0]
+	for _, o := range opts {
+		if !seen[o] {
+			seen[o] = true
+			uniq = append(uniq, o)
+		}
+	}
+	if len(uniq) < 2 {
+		return nil
+	}
+	return uniq
+}
+
+func collectStringOptions(n ast.Node, opts *[]string) {
+	switch n := n.(type) {
+	case *ast.BinaryExpr:
+		if n.Op == token.OR {
+			collectStringOptions(n.X, opts)
+			collectStringOptions(n.Y, opts)
+		}
+	case *ast.UnaryExpr:
+		if n.Op == token.MUL { // default marker inside a disjunction
+			collectStringOptions(n.X, opts)
+		}
+	case *ast.BasicLit:
+		if n.Kind == token.STRING {
+			if s, err := strconv.Unquote(n.Value); err == nil {
+				*opts = append(*opts, s)
+			}
+		}
+	}
 }
 
 func initPromptAttr(fv cue.Value) (bool, string) {

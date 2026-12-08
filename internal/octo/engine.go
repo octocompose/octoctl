@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/octocompose/octoctl/internal/config"
@@ -325,17 +326,27 @@ func knownClass(cmd string, overrides map[string]Class) (Class, bool) {
 }
 
 // PromptLine writes a prompt to e.Out and reads one trimmed line from e.In, falling back to defaultVal.
-func (e *Engine) PromptLine(label string, defaultVal string) (string, error) {
+// When options are given (e.g. the branches of a CUE string disjunction), they are shown as (a|b|c).
+func (e *Engine) PromptLine(label string, defaultVal string, options ...string) (string, error) {
+	if _, err := fmt.Fprintf(e.Out, "%s", label); err != nil {
+		return "", err
+	}
+	if len(options) > 0 {
+		quoted := make([]string, len(options))
+		for i, o := range options {
+			quoted[i] = strconv.Quote(o)
+		}
+		if _, err := fmt.Fprintf(e.Out, " (%s)", strings.Join(quoted, "|")); err != nil {
+			return "", err
+		}
+	}
 	if defaultVal != "" {
-		_, err := fmt.Fprintf(e.Out, "%s [%s]: ", label, defaultVal)
-		if err != nil {
+		if _, err := fmt.Fprintf(e.Out, " [%s]", defaultVal); err != nil {
 			return "", err
 		}
-	} else {
-		_, err := fmt.Fprintf(e.Out, "%s: ", label)
-		if err != nil {
-			return "", err
-		}
+	}
+	if _, err := fmt.Fprint(e.Out, ": "); err != nil {
+		return "", err
 	}
 
 	var buf []byte
