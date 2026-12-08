@@ -72,7 +72,8 @@ For Git chart references, `octo init`:
    `octocompose/targets/<target>/`.
 5. When the chart provides `extensions/`, lists available extensions with
    descriptions/defaults and prompts which to enable (or applies `--ext` /
-   `--yes` defaults), writing `x-octocompose.extensions` when non-empty.
+   `--yes` defaults), writing the enabled list as `extensions:` under the
+   chart's `x-octocompose.charts` entry when non-empty.
 6. Walks the effective chart's `values` CUE schema, prompting only for required
    fields of the base chart and enabled extensions, and emitting defaults as
    comments. A blank answer keeps the prompted default; answering `""` or `''`

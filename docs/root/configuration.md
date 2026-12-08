@@ -55,7 +55,8 @@ include:
   - path: ./local-overrides.yaml
 
 x-octocompose:
-  chart: github.com/octocompose/charts/apps/opencloud
+  charts:
+    - chart: github.com/octocompose/charts/apps/opencloud
 ```
 
 - Supports string entries (`- ./extra.yaml`) and object entries with `path:`
@@ -79,16 +80,22 @@ build tags `<target-name>` and `<operator>` active so `@if(prod)` and
 
 ## Top-level `x-octocompose` block
 
+> **Breaking change:** the former single-chart keys `x-octocompose.chart`,
+> `x-octocompose.values`, and `x-octocompose.extensions` were replaced by the
+> `charts:` list below. A deployment still using them fails validation with a
+> message showing the exact rewrite.
+
 ```yaml
 name: my-penpot
 
 x-octocompose:
-  chart: github.com/octocompose/charts/apps/penpot
-  extensions:
-    - collabora
-    - web/drawio
-  values:
-    public_uri: https://penpot.example.com
+  charts:
+    - chart: github.com/octocompose/charts/apps/penpot
+      extensions:
+        - collabora
+        - web/drawio
+      values:
+        public_uri: https://penpot.example.com
   octoctl:
     operator: incus
     registries:
@@ -106,12 +113,24 @@ x-octocompose:
         - ~/.config/octocompose/identities/default.key
 ```
 
-| Field        | Purpose                                                                                                     |
-| ------------ | ----------------------------------------------------------------------------------------------------------- |
-| `chart`      | Optional chart reference (local path `./...`, `../...`, `/...` or Git chart ref). Omit for standalone mode. |
-| `extensions` | Optional list of chart extensions from `<chart>/extensions/` to enable (requires `chart`).                  |
-| `values`     | Map unified against the chart's `values:` CUE schema.                                                       |
-| `octoctl`    | Per-deployment `octoctl` runtime settings; overrides global `~/.config/octocompose/config.yaml`.            |
+| Field     | Purpose                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------ |
+| `charts`  | Ordered list of chart instances (see below). Omit for standalone mode.                           |
+| `octoctl` | Per-deployment `octoctl` runtime settings; overrides global `~/.config/octocompose/config.yaml`. |
+
+Each `charts` entry has:
+
+| Field        | Purpose                                                                        |
+| ------------ | ------------------------------------------------------------------------------ |
+| `chart`      | Chart reference (local path `./...`, `../...`, `/...` or Git chart ref).       |
+| `extensions` | Optional list of chart extensions from `<chart>/extensions/` to enable.        |
+| `values`     | Map unified against that chart's own `values:` CUE schema.                     |
+
+A deployment can list several charts; each is evaluated on its own with its own
+`values`, and their Compose output unifies at the top level. A name defined by
+two chart instances (service, network, volume, secret, ...) is an error that
+names both `charts[i]` entries. Chart authors isolate instances through
+`values.prefix` (every `charts/` app defaults one).
 
 ## Global configuration
 
