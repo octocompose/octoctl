@@ -65,7 +65,7 @@ func initCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 			&cli.BoolFlag{
 				Name:    "yes",
 				Aliases: []string{"y"},
-				Usage:   "Skip interactive confirmation prompts",
+				Usage:   "Skip interactive confirmation and operator prompts",
 			},
 			&cli.BoolFlag{
 				Name:    "force",
@@ -628,9 +628,16 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 	}
 	target := targetName + "@" + op.Name()
 
-	err = op.Init(ctx, target)
+	if !cmd.Bool("yes") {
+		err = op.Init(ctx, target)
+		if err != nil {
+			return err
+		}
+	}
+
+	err = os.MkdirAll(destEng.TargetDir(target), 0o750) //nolint:gosec // user-supplied target name
 	if err != nil {
-		return err
+		return fmt.Errorf("creating target dir %s: %w", destEng.TargetDir(target), err)
 	}
 
 	if pinRepo != "" {

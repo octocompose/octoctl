@@ -34,7 +34,7 @@ latest `r<N>` revision, or without `@` for the latest version).
 | `-o`, `--operator <op>`        | Compose operator (`incus`, `nerdctl`, `podman`, `docker`)                                        |
 | `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                              |
 | `--ext <name,...>`             | Chart extensions to enable (comma-separated or repeated; use `none` to disable defaults)         |
-| `-y`, `--yes`                  | Skip interactive confirmation prompts (selects `default: true` extensions unless `--ext` is set) |
+| `-y`, `--yes`                  | Skip interactive confirmation and operator prompts (selects `default: true` extensions unless `--ext` is set) |
 
 For Git chart references, `octo init`:
 

@@ -75,7 +75,6 @@ func TestOctoInitSemverSubReleaseResolution(t *testing.T) {
 			answers := strings.Join([]string{
 				"demo-stack",
 				"incus",
-				"",
 				"https://demo.example.com",
 			}, "\n") + "\n"
 

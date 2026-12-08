@@ -155,7 +155,6 @@ func TestOctoInitExtensions(t *testing.T) {
 	yesDir := filepath.Join(workDir, "yes-cue")
 	yesStdin := strings.Join([]string{
 		"my-cloud-cue",       // project name
-		"local",              // podman target init
 		"cloud.example.com",  // values.domain
 		"office.example.com", // values.collabora.domain
 	}, "\n") + "\n"
@@ -172,7 +171,6 @@ func TestOctoInitExtensions(t *testing.T) {
 	noneDir := filepath.Join(workDir, "none-yaml")
 	noneStdin := strings.Join([]string{
 		"base-cloud",        // project name
-		"local",             // podman target init
 		"cloud.example.com", // values.domain
 	}, "\n") + "\n"
 	_, err = runInit(noneStdin, "--yes", "--format", "yaml", "--operator", "podman", "--ext", "none", chartDir, noneDir)
@@ -187,7 +185,6 @@ func TestOctoInitExtensions(t *testing.T) {
 	repDir := filepath.Join(workDir, "rep-yaml")
 	repStdin := strings.Join([]string{
 		"rep-cloud",          // project name
-		"local",              // podman target init
 		"cloud.example.com",  // values.domain
 		"mirror.example.com", // values.clamav.mirror
 	}, "\n") + "\n"
@@ -200,7 +197,7 @@ func TestOctoInitExtensions(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(repDir, "secrets", "collabora_key.age"))
 
 	// 5. Invalid --ext combinations fail loudly.
-	errStdin := strings.Join([]string{"err-app", "local"}, "\n") + "\n"
+	errStdin := strings.Join([]string{"err-app"}, "\n") + "\n"
 	_, err = runInit(errStdin, "--yes", "--format", "yaml", "--operator", "podman", "--ext", "none,clamav", chartDir, filepath.Join(workDir, "err1"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "none")

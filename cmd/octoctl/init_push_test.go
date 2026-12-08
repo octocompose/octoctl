@@ -250,7 +250,6 @@ services: web: {
 	cueAnswers := strings.Join([]string{
 		"my-cue-demo",
 		"podman",
-		"",
 		"https://cue.example.com",
 		"",
 	}, "\n") + "\n"
@@ -391,6 +390,7 @@ services: {
 	require.Contains(t, promptOut, "values.public_uri [http://localhost:9001]: ")
 	require.Contains(t, promptOut, "values.port [9001]: ")
 	require.NotContains(t, promptOut, "values.silent")
+	require.DirExists(t, filepath.Join(deployDir, "octocompose", "targets", "default@podman"))
 
 	rendered, err := render.Build(context.Background(), render.Options{
 		Cwd:    deployDir,
