@@ -86,10 +86,10 @@ single `[repo]`.
 
 ---
 
-## `octoctl octo chart sync-signers`
+## `octoctl octo chart signers sync`
 
 ```bash
-octoctl octo chart sync-signers --github <owner>/<repo> [--dir <path>]
+octoctl octo chart signers sync --github <owner>/<repo> [--dir <path>]
 ```
 
 Maintainer helper for chart repositories: queries GitHub push-access

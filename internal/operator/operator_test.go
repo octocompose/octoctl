@@ -150,7 +150,6 @@ exit 0
 		eng := octo.NewEngine(cwd, nil)
 		target, op, err := octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{
 			ProjectHint: "my-penpot",
-			AllowFresh:  true,
 		})
 		require.NoError(t, err)
 		require.Equal(t, "default@docker", target)
@@ -163,7 +162,6 @@ echo '[{"Name":"my-penpot"}]'
 `)
 		_, _, err = octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{
 			ProjectHint: "my-penpot",
-			AllowFresh:  true,
 		})
 		require.ErrorIs(t, err, octo.ErrAmbiguousEngine)
 	})
@@ -176,24 +174,14 @@ echo '[{"Name":"my-penpot"}]'
 		t.Setenv("PATH", binDir)
 
 		eng := octo.NewEngine(cwd, nil)
-		target, op, err := octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{
-			AllowFresh: true,
-		})
+		target, op, err := octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{})
 		require.NoError(t, err)
 		require.Equal(t, "default@nerdctl", target)
 		require.Equal(t, "nerdctl", op.Name())
 
-		// AllowFresh=false fails when no project matched.
-		_, _, err = octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{
-			AllowFresh: false,
-		})
-		require.ErrorIs(t, err, octo.ErrNoOperator)
-
 		// Empty PATH -> ErrNoOperator.
 		t.Setenv("PATH", t.TempDir())
-		_, _, err = octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{
-			AllowFresh: true,
-		})
+		_, _, err = octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{})
 		require.ErrorIs(t, err, octo.ErrNoOperator)
 	})
 }

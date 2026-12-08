@@ -18,14 +18,6 @@ var (
 	ErrNotFound = errors.New("not found")
 )
 
-var knownForges = map[string]bool{
-	"github.com":    true,
-	"gitlab.com":    true,
-	"codeberg.org":  true,
-	"bitbucket.org": true,
-	"git.sr.ht":     true,
-}
-
 // Ref represents a parsed Go-style chart reference (e.g. github.com/octocompose/charts/apps/penpot@v2.5.4/r1).
 type Ref struct {
 	Repo     string
@@ -123,15 +115,10 @@ func splitRepoAndSubpath(parts []string) (string, string, string, error) {
 		return "", "", "", fmt.Errorf("expected <host>/<owner>/<repo> in %q", strings.Join(parts, "/"))
 	}
 
-	// Well-known forges and standard 3-segment hosts resolve <host>/<owner>/<repo> + subpath.
-	if knownForges[strings.ToLower(parts[0])] || len(parts) >= 3 {
-		repo := path.Join(parts[:3]...)
-		subpath := ""
-		if len(parts) > 3 {
-			subpath = path.Join(parts[3:]...)
-		}
-		return repo, "https://" + repo + ".git", subpath, nil
+	repo := path.Join(parts[:3]...)
+	subpath := ""
+	if len(parts) > 3 {
+		subpath = path.Join(parts[3:]...)
 	}
-
-	return "", "", "", fmt.Errorf("cannot split repository path %q", strings.Join(parts, "/"))
+	return repo, "https://" + repo + ".git", subpath, nil
 }

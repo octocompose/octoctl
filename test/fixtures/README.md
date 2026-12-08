@@ -10,9 +10,4 @@ One directory per scenario; the name is the description.
 - `deployments/standalone` - plain compose.yaml, no x-octocompose.
 - `deployments/standalone-overlay` - base compose.yaml plus a
   compose.podman.yaml engine overlay.
-- `deployments/standalone-cue` - compose.cue with @if(<target>) branches.
 - `deployments/chart-backed` - compose.yaml pinned to charts-repo apps/demo.
-- `deployments/secrets` - compose.yaml with a secrets: file: entry (the
-  secrets/ dir and .age files are created per test run).
-- `global-config/config.yaml` - repos.rewrite template; tests substitute the
-  real charts repo path for $CHARTS_REPO.

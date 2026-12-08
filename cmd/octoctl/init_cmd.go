@@ -37,26 +37,10 @@ octocompose/
 func initCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 	return &cli.Command{
 		Name:      "init",
-		Usage:     "Initialize a user deployment or scaffold chart repositories/versions",
-		ArgsUsage: "<chart-ref> [dir] | --charts <dir> | --chart <dir> | --version <from-dir> <new-ver>",
+		Category:  "Deployment",
+		Usage:     "Initialize a user deployment from a local or Git chart",
+		ArgsUsage: "<chart-ref> [dir]",
 		Flags: []cli.Flag{
-			&cli.BoolFlag{
-				Name:  "charts",
-				Usage: "Author: scaffold a charts monorepo root",
-			},
-			&cli.BoolFlag{
-				Name:  "chart",
-				Usage: "Author: scaffold a new chart directory",
-			},
-			&cli.BoolFlag{
-				Name:  "version",
-				Usage: "Author: copy an existing <semver>/r<N> dir to a new revision or version",
-			},
-			&cli.StringFlag{
-				Name:  "module",
-				Usage: "CUE module path for --charts or standalone --chart",
-				Value: "github.com/octocompose/charts",
-			},
 			&cli.StringFlag{
 				Name:  "format",
 				Usage: "User config format (yaml or cue)",
@@ -91,52 +75,80 @@ func initCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			modeCount := 0
-			if cmd.Bool("charts") {
-				modeCount++
+			if cmd.NArg() < 1 || cmd.NArg() > 2 {
+				return fmt.Errorf("usage: octoctl octo init <chart-ref> [dir]")
 			}
-			if cmd.Bool("chart") {
-				modeCount++
-			}
-			if cmd.Bool("version") {
-				modeCount++
-			}
-			if modeCount > 1 {
-				return fmt.Errorf("only one of --charts, --chart, or --version may be set")
-			}
+			return initUserDeployment(ctx, eng, leading, cmd)
+		},
+	}
+}
 
-			force := cmd.Bool("force")
-			dryRun := cmd.Bool("dry-run")
-
-			switch {
-			case cmd.Bool("charts"):
-				if cmd.NArg() != 1 {
-					return fmt.Errorf("usage: octoctl octo init --charts <dir>")
-				}
-				return initChartsRepo(ctx, eng, resolvePath(eng.Cwd, cmd.Args().Get(0)), cmd.String("module"), force, dryRun)
-			case cmd.Bool("chart"):
-				if cmd.NArg() != 1 {
-					return fmt.Errorf("usage: octoctl octo init --chart <dir>")
-				}
-				return initChart(ctx, eng, resolvePath(eng.Cwd, cmd.Args().Get(0)), cmd.String("module"), force, dryRun)
-			case cmd.Bool("version"):
-				if cmd.NArg() != 2 {
-					return fmt.Errorf("usage: octoctl octo init --version <from-dir> <new-ver>")
-				}
-				return initChartVersion(eng, resolvePath(eng.Cwd, cmd.Args().Get(0)), cmd.Args().Get(1), force, dryRun)
-			default:
-				if cmd.NArg() < 1 || cmd.NArg() > 2 {
-					return fmt.Errorf("usage: octoctl octo init <chart-ref> [dir]")
-				}
-				return initUserDeployment(ctx, eng, leading, cmd)
+func chartInitCommand(eng *octo.Engine) *cli.Command {
+	return &cli.Command{
+		Name:      "init",
+		Usage:     "Scaffold a new chart directory (or a charts monorepo root with --repo)",
+		ArgsUsage: "<dir>",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{
+				Name:  "repo",
+				Usage: "Scaffold a charts monorepo root (cue.mod/, signers/, packages/, library/, apps/)",
+			},
+			&cli.StringFlag{
+				Name:  "module",
+				Usage: "CUE module path for --repo or a standalone chart",
+				Value: "github.com/octocompose/charts",
+			},
+			&cli.BoolFlag{
+				Name:    "force",
+				Aliases: []string{"f"},
+				Usage:   "Delete existing destination directory before initializing",
+			},
+			&cli.BoolFlag{
+				Name:  "dry-run",
+				Usage: "Preview initialization without deleting or writing files",
+			},
+		},
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if cmd.NArg() != 1 {
+				return fmt.Errorf("usage: octoctl octo chart init [--repo] <dir>")
 			}
+			dir := resolvePath(eng.Cwd, cmd.Args().Get(0))
+			if cmd.Bool("repo") {
+				return initChartsRepo(ctx, eng, dir, cmd.String("module"), cmd.Bool("force"), cmd.Bool("dry-run"))
+			}
+			return initChart(ctx, eng, dir, cmd.String("module"), cmd.Bool("force"), cmd.Bool("dry-run"))
+		},
+	}
+}
+
+func chartVersionCommand(eng *octo.Engine) *cli.Command {
+	return &cli.Command{
+		Name:      "version",
+		Usage:     "Copy an existing <semver>/r<N> chart dir to a new revision or version",
+		ArgsUsage: "<from-dir> <new-ver>",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{
+				Name:    "force",
+				Aliases: []string{"f"},
+				Usage:   "Delete existing destination directory before copying",
+			},
+			&cli.BoolFlag{
+				Name:  "dry-run",
+				Usage: "Preview version creation without deleting or writing files",
+			},
+		},
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			if cmd.NArg() != 2 {
+				return fmt.Errorf("usage: octoctl octo chart version <from-dir> <new-ver>")
+			}
+			return initChartVersion(eng, resolvePath(eng.Cwd, cmd.Args().Get(0)), cmd.Args().Get(1), cmd.Bool("force"), cmd.Bool("dry-run"))
 		},
 	}
 }
 
 func prepareInitDir(eng *octo.Engine, dir string, force bool, dryRun bool) error {
 	cleanDir := filepath.Clean(dir)
-	info, err := os.Stat(cleanDir)
+	info, err := os.Stat(cleanDir) //nolint:gosec // user-specified init destination dir
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("checking destination %s: %w", cleanDir, err)
@@ -180,7 +192,7 @@ func prepareInitDir(eng *octo.Engine, dir string, force bool, dryRun bool) error
 			return fmt.Errorf("reading destination %s: %w", cleanDir, readErr)
 		}
 		for _, entry := range entries {
-			rmErr := os.RemoveAll(filepath.Join(cleanDir, entry.Name()))
+			rmErr := os.RemoveAll(filepath.Join(cleanDir, entry.Name())) //nolint:gosec // user-specified init destination dir
 			if rmErr != nil {
 				return fmt.Errorf("removing %s: %w", entry.Name(), rmErr)
 			}
@@ -188,7 +200,7 @@ func prepareInitDir(eng *octo.Engine, dir string, force bool, dryRun bool) error
 		return nil
 	}
 
-	err = os.RemoveAll(cleanDir)
+	err = os.RemoveAll(cleanDir) //nolint:gosec // user-specified init destination dir
 	if err != nil {
 		return fmt.Errorf("deleting existing destination %s: %w", cleanDir, err)
 	}
@@ -206,23 +218,37 @@ func initChartsRepo(ctx context.Context, eng *octo.Engine, dir string, module st
 		return err
 	}
 
-	for _, sub := range []string{"cue.mod", "signers", "packages", "library", "apps"} {
+	err = initChartModuleRoot(ctx, dir, module)
+	if err != nil {
+		return err
+	}
+	for _, sub := range []string{"packages", "library", "apps"} {
 		err = os.MkdirAll(filepath.Join(dir, sub), 0o750)
 		if err != nil {
 			return fmt.Errorf("creating %s: %w", sub, err)
 		}
 	}
 
+	_, err = fmt.Fprintf(eng.Out, "initialized charts repository in %s (module: %s)\n", dir, module)
+	return err
+}
+
+func initChartModuleRoot(ctx context.Context, dir string, module string) error {
+	for _, sub := range []string{"cue.mod", "signers"} {
+		err := os.MkdirAll(filepath.Join(dir, sub), 0o750)
+		if err != nil {
+			return fmt.Errorf("creating %s: %w", sub, err)
+		}
+	}
+
 	modContent := fmt.Sprintf("module: %q\nlanguage: {\n\tversion: \"v0.18.0\"\n}\n", module)
-	err = os.WriteFile(filepath.Join(dir, "cue.mod", "module.cue"), []byte(modContent), 0o600)
+	err := os.WriteFile(filepath.Join(dir, "cue.mod", "module.cue"), []byte(modContent), 0o600)
 	if err != nil {
 		return fmt.Errorf("writing cue.mod/module.cue: %w", err)
 	}
 
 	populateGitSigner(ctx, dir)
-
-	_, err = fmt.Fprintf(eng.Out, "initialized charts repository in %s (module: %s)\n", dir, module)
-	return err
+	return nil
 }
 
 func initChart(ctx context.Context, eng *octo.Engine, dir string, module string, force bool, dryRun bool) error {
@@ -251,7 +277,7 @@ func initChart(ctx context.Context, eng *octo.Engine, dir string, module string,
 	repoRoot := findChartRepoRoot(dir)
 	if repoRoot == "" {
 		repoRoot = appDir
-		err = initChartsRepo(ctx, eng, repoRoot, module, false, false)
+		err = initChartModuleRoot(ctx, repoRoot, module)
 		if err != nil {
 			return err
 		}
@@ -471,7 +497,7 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 			return fmt.Errorf("chart repo HEAD is not signed by a key in signers/: %w", verifyErr)
 		}
 
-		_, _ = fmt.Fprintf(eng.Out, "Commit %s signed by %s\n", shortSHA(headRev), inspected.Fingerprint)
+		_, _ = fmt.Fprintf(eng.Out, "Commit %s signed by %s\n", shortRev(headRev), inspected.Fingerprint)
 		if !cmd.Bool("yes") {
 			ans, promptErr := eng.PromptLine(fmt.Sprintf("Trust signers from %s/signers/? (y/N)", ref.Repo), "N")
 			if promptErr != nil {
@@ -1209,14 +1235,6 @@ func copyDir(src string, dst string) error {
 
 		return dstRoot.WriteFile(rel, data, 0o600)
 	})
-}
-
-func shortSHA(sha string) string {
-	if len(sha) > 7 {
-		return sha[:7]
-	}
-
-	return sha
 }
 
 var errAlreadyPublished = errors.New("chart version already exists on remote")

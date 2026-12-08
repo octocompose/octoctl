@@ -122,8 +122,10 @@ func TestVerifyCommitAndChainOfTrust(t *testing.T) {
 	rev3 := commitSigned(t, repoDir, keyB, "publish penpot v2.19.5/r1")
 
 	// VerifyChain from rev1..rev3 follows the alice -> bob handoff and returns bob's updated signer set.
-	updated, err := trust.VerifyChain(context.Background(), repoDir, rev1, rev3, initialTrusted)
+	chainVerified, updated, err := trust.VerifyChain(context.Background(), repoDir, rev1, rev3, initialTrusted)
 	require.NoError(t, err)
+	require.Equal(t, "bob/key1.pub", chainVerified.SignerName)
+	require.Equal(t, keyB.signer.Fingerprint, chainVerified.Fingerprint)
 	require.Len(t, updated, 1)
 	require.Equal(t, keyB.signer.Fingerprint, updated[0].Fingerprint)
 	require.NotEqual(t, rev2, rev3)
@@ -132,10 +134,25 @@ func TestVerifyCommitAndChainOfTrust(t *testing.T) {
 	_, err = trust.VerifyCommit(context.Background(), repoDir, rev3, initialTrusted)
 	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
 
-	// Commit 4: untrusted attacker modifies signers/ to add evil key -> VerifyChain MUST reject!
+	// VerifyRepoAt handles both the single-commit anchor and the self-anchored alice -> bob handoff.
+	anchorVerified, anchorSigners, err := trust.VerifyRepoAt(context.Background(), repoDir, rev1)
+	require.NoError(t, err)
+	require.Equal(t, "alice/yubikey.pub", anchorVerified.SignerName)
+	require.Len(t, anchorSigners, 1)
+
+	repoVerified, repoSigners, err := trust.VerifyRepoAt(context.Background(), repoDir, rev3)
+	require.NoError(t, err)
+	require.Equal(t, "bob/key1.pub", repoVerified.SignerName)
+	require.Equal(t, keyB.signer.Fingerprint, repoVerified.Fingerprint)
+	require.Len(t, repoSigners, 1)
+	require.Equal(t, keyB.signer.Fingerprint, repoSigners[0].Fingerprint)
+
+	// Commit 4: untrusted attacker modifies signers/ to add evil key -> both VerifyChain and VerifyRepoAt MUST reject!
 	require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "evil/key.pub", keyEvil.pubLine))
 	revEvil := commitSigned(t, repoDir, keyEvil, "hijack signers")
-	_, err = trust.VerifyChain(context.Background(), repoDir, rev1, revEvil, initialTrusted)
+	_, _, err = trust.VerifyChain(context.Background(), repoDir, rev1, revEvil, initialTrusted)
+	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
+	_, _, err = trust.VerifyRepoAt(context.Background(), repoDir, revEvil)
 	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
 
 	// Unsigned commit fails with ErrUnsignedCommit.

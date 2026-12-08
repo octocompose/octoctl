@@ -17,8 +17,9 @@ import (
 
 func pullCommand(eng *octo.Engine) *cli.Command {
 	return &cli.Command{
-		Name:  "pull",
-		Usage: "Fetch chart sources, verify SSH-signed commits, and advance octocompose/sources pins (or sync any repo via --repo)",
+		Name:     "pull",
+		Category: "Deployment",
+		Usage:    "Fetch chart sources, verify SSH-signed commits, and advance octocompose/sources pins (or sync any repo via --repo)",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "cache-dir",
@@ -87,15 +88,7 @@ func syncVerifyRemote(ctx context.Context, cacheDir string, repo string, repoRew
 		return "", "", trust.VerifiedCommit{}, 0, fmt.Errorf("pulling %s from %s (check the repo exists and repos.rewrite mirrors): %w", repo, cloneURL, err)
 	}
 
-	signers, err := trust.LoadSignersFromGitTree(ctx, repoDir, headRev)
-	if err != nil {
-		return "", "", trust.VerifiedCommit{}, 0, err
-	}
-	if len(signers) == 0 {
-		return "", "", trust.VerifiedCommit{}, 0, fmt.Errorf("%w: %s has no root signers/ at %s", trust.ErrNoSigners, repo, shortRev(headRev))
-	}
-
-	verified, err := trust.VerifyRepoAt(ctx, repoDir, headRev, signers)
+	verified, signers, err := trust.VerifyRepoAt(ctx, repoDir, headRev)
 	if err != nil {
 		return "", "", trust.VerifiedCommit{}, 0, fmt.Errorf("verifying %s@%s: %w", repo, shortRev(headRev), err)
 	}
@@ -113,20 +106,18 @@ func pullSource(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 		return fmt.Errorf("%w for %s (run `octoctl octo trust` first)", trust.ErrNoSigners, repo)
 	}
 
-	cloneURL := git.ResolveCloneURL(repo, repoRewrites)
+	cloneURL := pin.URL
+	if cloneURL == "" || config.RewriteRepo(repo, repoRewrites) != repo {
+		cloneURL = git.ResolveCloneURL(repo, repoRewrites)
+	}
 	repoDir, branch, newRev, err := git.Sync(ctx, cacheDir, repo, cloneURL, pin.Branch)
 	if err != nil {
 		return err
 	}
 
-	updated, err := trust.VerifyChain(ctx, repoDir, pin.Revision, newRev, trusted)
+	verified, updated, err := trust.VerifyChain(ctx, repoDir, pin.Revision, newRev, trusted)
 	if err != nil {
 		return fmt.Errorf("verifying %s %s..%s: %w", repo, shortRev(pin.Revision), shortRev(newRev), err)
-	}
-
-	verified, err := trust.VerifyCommit(ctx, repoDir, newRev, updated)
-	if err != nil {
-		return err
 	}
 
 	if newRev == pin.Revision {

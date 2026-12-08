@@ -106,6 +106,7 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 	if composeFile != "" {
 		argv = append(argv, "-f", composeFile)
 	}
+	// incus-compose only exposes version as a subcommand and rejects --version/-v.
 	if class == octo.ClassVersion && len(o.eng.Args) == 1 && (o.eng.Args[0] == "--version" || o.eng.Args[0] == "-v") {
 		argv = append(argv, "version")
 	} else {

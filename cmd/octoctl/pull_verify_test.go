@@ -146,9 +146,7 @@ func TestOctoPullAndVerify(t *testing.T) {
 	require.Contains(t, err.Error(), "--repo")
 
 	// A commit signed by an untrusted key is rejected during pull.
-	_, untrustedPub := testutil.GenSSHKeyPair(t, t.TempDir(), "attacker")
-	_ = untrustedPub
-	attackerPriv, _ := testutil.GenSSHKeyPair(t, t.TempDir(), "attacker2")
+	attackerPriv, _ := testutil.GenSSHKeyPair(t, t.TempDir(), "attacker")
 	testutil.RunGit(t, remoteDir, "config", "user.signingkey", attackerPriv)
 	commitChartVersion(t, remoteDir, "apps", "demo", "v9.9.9", "r1", "9.9.9")
 	testutil.RunGit(t, remoteDir, "add", "-A")
@@ -183,4 +181,21 @@ func TestOctoPullAndVerify(t *testing.T) {
 	_, err = runOctoCmd(t, deployDir, globalCfg, "verify", "--cache-dir", cacheDir)
 	require.ErrorIs(t, err, git.ErrNotFound)
 	require.Contains(t, err.Error(), "apps/demo")
+}
+
+func TestOctoPullHonorsPinURLWithoutRewrite(t *testing.T) {
+	remoteDir, _, pubLine := setupSignedChartsRemote(t)
+	rev1 := testutil.RunGit(t, remoteDir, "rev-parse", "HEAD")
+
+	deployDir := t.TempDir()
+	require.NoError(t, git.WriteSourcePin(deployDir, testChartsRepo, git.SourcePin{
+		URL:      "file://" + filepath.ToSlash(remoteDir),
+		Branch:   "main",
+		Revision: rev1,
+	}))
+	require.NoError(t, trust.WriteSigner(trust.SignersDir(deployDir, testChartsRepo), "maint/key1.pub", pubLine))
+
+	out, err := runOctoCmd(t, deployDir, "", "pull", "--cache-dir", t.TempDir())
+	require.NoError(t, err)
+	require.Contains(t, out, "up to date at "+rev1[:12])
 }

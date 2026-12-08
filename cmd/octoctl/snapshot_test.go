@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/bradleyjkemp/cupaloy/v2"
@@ -34,7 +33,7 @@ func runCmdAt(t *testing.T, cwd string, globalCfg string, args ...string) (strin
 
 // normalizeCLI replaces absolute paths and revision SHAs with placeholders.
 func normalizeCLI(s string, cwd string, extra map[string]string) string {
-	repl := map[string]string{"$CWD": cwd}
+	repl := map[string]string{cwd: "$CWD"}
 	for k, v := range extra {
 		repl[k] = v
 	}
@@ -136,11 +135,10 @@ func TestSnapshotConfigShowChartBacked(t *testing.T) {
 	require.NoError(t, err)
 	out := outBuf.String()
 	snap := normalizeCLI(out, cwd, map[string]string{
-		"$REPO":     repoDir,
-		"$CACHE":    cacheDir,
-		headRev:     "$REV",
-		"$REPO_URL": "https://example.com/team/charts.git",
+		repoDir:                               "$REPO",
+		cacheDir:                              "$CACHE",
+		headRev:                               "$REV",
+		"https://example.com/team/charts.git": "$REPO_URL",
 	})
-	snap = strings.ReplaceAll(snap, "https://example.com/team/charts.git", "$REPO_URL")
 	cliSnapshotter.SnapshotT(t, snap)
 }

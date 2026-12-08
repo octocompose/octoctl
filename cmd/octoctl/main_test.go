@@ -315,9 +315,9 @@ func TestOctoTrustAndChartSyncSigners(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, listedAfter)
 
-	// chart sync-signers syncs root signers/ directory in a chart repo.
+	// chart signers sync syncs root signers/ directory in a chart repo.
 	chartRepo := t.TempDir()
-	out, err = runCmd("", "octo", "chart", "sync-signers", "--github", "octocompose/charts", "--dir", chartRepo)
+	out, err = runCmd("", "octo", "chart", "signers", "sync", "--github", "octocompose/charts", "--dir", chartRepo)
 	require.NoError(t, err)
 	require.Contains(t, out, "synced 1 signing key(s)")
 	require.FileExists(t, filepath.Join(chartRepo, "signers", "jochumdev", "key-1.pub"))
@@ -380,9 +380,12 @@ func TestOctoUnknownSubcommandReturnsError(t *testing.T) {
 		expected string
 	}{
 		{[]string{"octo", "bogus"}, `unknown command "bogus" for "octoctl octo"`},
+		{[]string{"octo", "push"}, `unknown command "push" for "octoctl octo"`},
 		{[]string{"octo", "config", "bogus"}, `unknown command "bogus" for "octoctl octo config"`},
 		{[]string{"octo", "trust", "bogus"}, `unknown command "bogus" for "octoctl octo trust"`},
 		{[]string{"octo", "chart", "bogus"}, `unknown command "bogus" for "octoctl octo chart"`},
+		{[]string{"octo", "chart", "sync-signers"}, `unknown command "sync-signers" for "octoctl octo chart"`},
+		{[]string{"octo", "chart", "signers", "bogus"}, `unknown command "bogus" for "octoctl octo chart signers"`},
 	}
 
 	for _, tc := range cases {

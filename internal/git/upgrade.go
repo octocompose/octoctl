@@ -18,7 +18,7 @@ func PlanUpgrade(current Version, available []Version, goal Version) ([]Version,
 	slices.SortFunc(sorted, CompareVersion)
 
 	allowPrerelease := semver.Prerelease(current.Semver) != ""
-	var target GoalBound
+	var target Version
 	if goal.Semver != "" {
 		if semver.Prerelease(goal.Semver) != "" {
 			allowPrerelease = true
@@ -27,16 +27,16 @@ func PlanUpgrade(current Version, available []Version, goal Version) ([]Version,
 			if !slices.Contains(sorted, goal) {
 				return nil, fmt.Errorf("%w: target version %s not available", ErrNotFound, goal.String())
 			}
-			target = GoalBound{hasGoal: true, version: goal}
+			target = goal
 		} else {
 			resolved, ok := LatestRevision(sorted, goal.Semver)
 			if !ok {
 				return nil, fmt.Errorf("%w: target version %s not available", ErrNotFound, goal.Semver)
 			}
-			target = GoalBound{hasGoal: true, version: resolved}
+			target = resolved
 		}
-		if CompareVersion(target.version, current) < 0 {
-			return nil, fmt.Errorf("%w: target %s is older than current %s", ErrInvalidVersion, target.version.String(), current.String())
+		if CompareVersion(target, current) < 0 {
+			return nil, fmt.Errorf("%w: target %s is older than current %s", ErrInvalidVersion, target.String(), current.String())
 		}
 	}
 
@@ -45,7 +45,7 @@ func PlanUpgrade(current Version, available []Version, goal Version) ([]Version,
 		if CompareVersion(v, current) <= 0 {
 			continue
 		}
-		if target.hasGoal && CompareVersion(v, target.version) > 0 {
+		if target.Semver != "" && CompareVersion(v, target) > 0 {
 			continue
 		}
 		if !allowPrerelease && semver.Prerelease(v.Semver) != "" {
@@ -78,10 +78,4 @@ func PlanUpgrade(current Version, available []Version, goal Version) ([]Version,
 	steps = append(steps, final)
 
 	return steps, nil
-}
-
-// GoalBound tracks an optional resolved target version bound.
-type GoalBound struct {
-	hasGoal bool
-	version Version
 }

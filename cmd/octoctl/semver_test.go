@@ -243,7 +243,7 @@ func TestOctoPushPackageSubReleaseLibraryTracks(t *testing.T) {
 		return out.String(), runErr
 	}
 
-	_, err := runOcto(base, "init", "--charts", repoDir)
+	_, err := runOcto(base, "chart", "init", "--repo", repoDir)
 	require.NoError(t, err)
 
 	testutil.RunGit(t, repoDir, "init", "-b", "main")
@@ -281,7 +281,7 @@ func TestOctoPushPackageSubReleaseLibraryTracks(t *testing.T) {
 		{ver: "v15.8.0/r10", tag: "15.8-r10"},
 	} {
 		dir := writePkg(step.ver, step.tag)
-		_, pushErr := runOcto(repoDir, "push", dir)
+		_, pushErr := runOcto(repoDir, "chart", "push", dir)
 		require.NoError(t, pushErr)
 
 		libV15, readErr := os.ReadFile(filepath.Join(repoDir, "library", "postgres", "v15", "postgres.cue"))
@@ -295,7 +295,7 @@ func TestOctoPushPackageSubReleaseLibraryTracks(t *testing.T) {
 
 	// Publishing an older major sub-release (v14.13.0/r2) updates v14 only, leaving latest on v15.8.0/r10.
 	dirV14 := writePkg("v14.13.0/r2", "14.13-r2")
-	_, err = runOcto(repoDir, "push", dirV14)
+	_, err = runOcto(repoDir, "chart", "push", dirV14)
 	require.NoError(t, err)
 
 	libV14, err := os.ReadFile(filepath.Join(repoDir, "library", "postgres", "v14", "postgres.cue"))

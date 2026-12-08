@@ -41,9 +41,10 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 
 	commands := []*cli.Command{
 		{
-			Name:  "config",
-			Usage: "Validate, inspect, and diff rendered Compose configurations",
-			Flags: targetFlags(),
+			Name:     "config",
+			Category: "Deployment",
+			Usage:    "Validate, inspect, and diff rendered Compose configurations",
+			Flags:    targetFlags(),
 			Commands: []*cli.Command{
 				{
 					Name:  "validate",
@@ -153,17 +154,18 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 			},
 		},
 		trustCommand(eng),
-		chartCommand(eng),
 		initCommand(eng, leading),
-		pushCommand(eng),
 		pullCommand(eng),
 		verifyCommand(eng),
 		upgradeCommand(eng, leading),
 		secretsCommand(eng, leading),
+		chartCommand(eng),
 	}
 
 	if version != "latest" && selfUpdateWritable() {
-		commands = append(commands, selfUpdateCommand(eng))
+		su := selfUpdateCommand(eng)
+		su.Category = "CLI"
+		commands = append(commands, su)
 	}
 
 	app := &cli.Command{

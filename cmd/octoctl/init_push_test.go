@@ -41,7 +41,7 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	}
 
 	// 1. Scaffold charts monorepo root.
-	out, err := runOcto(base, "init", "--charts", repoDir)
+	out, err := runOcto(base, "chart", "init", "--repo", repoDir)
 	require.NoError(t, err)
 	require.Contains(t, out, "initialized charts repository")
 	require.FileExists(t, filepath.Join(repoDir, "cue.mod", "module.cue"))
@@ -60,16 +60,16 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 
 	// 2. Scaffold a new chart and bump revision + version.
 	v1r1 := filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r1")
-	out, err = runOcto(repoDir, "init", "--chart", v1r1)
+	out, err = runOcto(repoDir, "chart", "init", v1r1)
 	require.NoError(t, err)
 	require.Contains(t, out, "initialized chart myapp (v1.0.0/r1)")
 
-	out, err = runOcto(repoDir, "init", "--version", v1r1, "r2")
+	out, err = runOcto(repoDir, "chart", "version", v1r1, "r2")
 	require.NoError(t, err)
 	require.Contains(t, out, "v1.0.0/r2")
 	require.FileExists(t, filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r2", "chart.cue"))
 
-	out, err = runOcto(repoDir, "init", "--version", v1r1, "v1.1.0/r1")
+	out, err = runOcto(repoDir, "chart", "version", v1r1, "v1.1.0/r1")
 	require.NoError(t, err)
 	require.Contains(t, out, "v1.1.0/r1")
 	chartCue, err := os.ReadFile(filepath.Join(repoDir, "apps", "myapp", "v1.1.0", "r1", "chart.cue"))
@@ -77,11 +77,11 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	require.Contains(t, string(chartCue), `"1.1.0"`)
 
 	// 3. Dry-run push validates without committing; real push signs and pushes to origin.
-	out, err = runOcto(repoDir, "push", "--dry-run", v1r1)
+	out, err = runOcto(repoDir, "chart", "push", "--dry-run", v1r1)
 	require.NoError(t, err)
 	require.Contains(t, out, "dry-run ok")
 
-	out, err = runOcto(repoDir, "push", v1r1)
+	out, err = runOcto(repoDir, "chart", "push", v1r1)
 	require.NoError(t, err)
 	require.Contains(t, out, "published apps/myapp/v1.0.0/r1")
 
@@ -93,12 +93,12 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	require.NoError(t, err)
 
 	// 4. Re-pushing the same immutable version dir fails with errAlreadyPublished.
-	_, err = runOcto(repoDir, "push", v1r1)
+	_, err = runOcto(repoDir, "chart", "push", v1r1)
 	require.ErrorIs(t, err, errAlreadyPublished)
 
 	// 5. Pushing with an untrusted signing key fails with trust.ErrUntrustedSigner.
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", untrustedPriv)
-	_, err = runOcto(repoDir, "push", "--dry-run", filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r2"))
+	_, err = runOcto(repoDir, "chart", "push", "--dry-run", filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r2"))
 	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
 
@@ -113,7 +113,7 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 }
 `), 0o600))
 
-	out, err = runOcto(repoDir, "push", pkgV1)
+	out, err = runOcto(repoDir, "chart", "push", pkgV1)
 	require.NoError(t, err)
 	require.Contains(t, out, "published packages/redis/v7.4.0/r1")
 
@@ -135,7 +135,7 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 }
 `), 0o600))
 
-	_, err = runOcto(repoDir, "push", pkgV2)
+	_, err = runOcto(repoDir, "chart", "push", pkgV2)
 	require.NoError(t, err)
 	libV7, err = os.ReadFile(filepath.Join(repoDir, "library", "redis", "v7", "redis.cue"))
 	require.NoError(t, err)
@@ -593,4 +593,26 @@ func TestOctoInitForceAndDryRun(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "dry-run: would initialize deployment")
 	require.NoDirExists(t, freshDir)
+}
+
+func TestStandaloneInitChart(t *testing.T) {
+	base := t.TempDir()
+	chartRoot := filepath.Join(base, "mychart")
+	verDir := filepath.Join(chartRoot, "v1.0.0", "r1")
+
+	var out, errBuf bytes.Buffer
+	eng := octo.NewEngine(base, []string{"octo", "chart", "init", "--module", "example.com/alice/mychart", verDir})
+	eng.GlobalConfigPath = ""
+	eng.Out = &out
+	eng.Err = &errBuf
+
+	require.NoError(t, run(context.Background(), eng))
+	require.Contains(t, out.String(), "initialized chart mychart (v1.0.0/r1)")
+	require.FileExists(t, filepath.Join(chartRoot, "cue.mod", "module.cue"))
+	require.DirExists(t, filepath.Join(chartRoot, "signers"))
+	require.FileExists(t, filepath.Join(verDir, "chart.cue"))
+	require.FileExists(t, filepath.Join(verDir, "examples", "default.yaml"))
+	require.NoDirExists(t, filepath.Join(chartRoot, "packages"))
+	require.NoDirExists(t, filepath.Join(chartRoot, "library"))
+	require.NoDirExists(t, filepath.Join(chartRoot, "apps"))
 }

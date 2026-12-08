@@ -175,7 +175,7 @@ func writeLocalChartsGlobalConfig(t *testing.T) string {
 	}
 
 	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
-	content := fmt.Sprintf("repos:\n  rewrite:\n    github.com/octocompose/charts: %s\n", filepath.ToSlash(chartsRepo))
+	content := fmt.Sprintf("octoctl:\n  repos:\n    rewrite:\n      github.com/octocompose/charts: %s\n", filepath.ToSlash(chartsRepo))
 	err = os.WriteFile(cfgPath, []byte(content), 0o600)
 	require.NoError(t, err)
 	return cfgPath

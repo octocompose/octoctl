@@ -37,17 +37,14 @@ boundary:
         fi
     }
 
-    for pkg in ./internal/schema/... ./internal/config/... ./internal/secrets/...; do
+    for pkg in ./internal/schema/... ./internal/config/... ./internal/secrets/... ./internal/git/... ./internal/trust/...; do
         check "$pkg" "^${mod}/(internal/(render|octo|operator)|cmd)(/|$)" "internal render, octo, operator, or cmd"
     done
 
     check ./internal/render/... "^${mod}/(internal/(octo|operator)|cmd)(/|$)" "internal octo, operator, or cmd"
     check ./internal/octo/... "^${mod}/(internal/operator|cmd)(/|$)" "internal operator or cmd"
     check ./internal/operator/... "^${mod}/cmd(/|$)" "cmd"
-
-    for pkg in ./internal/git/... ./internal/trust/... ./internal/tools/...; do
-        check "$pkg" "^${mod}/cmd(/|$)" "cmd"
-    done
+    check ./internal/tools/... "^${mod}/cmd(/|$)" "cmd"
 
     if [ ${#failed[@]} -gt 0 ]; then
         echo "boundary violated in: ${failed[*]}" >&2

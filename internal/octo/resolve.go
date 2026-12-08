@@ -21,7 +21,6 @@ type ResolveOptions struct {
 	ConfiguredOp string
 	ProjectHint  string
 	Projectless  bool
-	AllowFresh   bool
 }
 
 // ResolveExistingTarget resolves targetArg (and optional operatorArg) against existing
@@ -142,10 +141,6 @@ func Resolve(ctx context.Context, cwd string, ops []Operator, opts ResolveOption
 			}
 			return "", nil, fmt.Errorf("%w (%s): %s", ErrAmbiguousEngine, opts.ProjectHint, strings.Join(names, ", "))
 		}
-	}
-
-	if !opts.AllowFresh && !opts.Projectless {
-		return "", nil, ErrNoOperator
 	}
 
 	for i, op := range ops {

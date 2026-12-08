@@ -53,7 +53,7 @@ charts/
       services.cue                  # services, secrets, networks, volumes
       services.incus.cue            # optional engine file (@if(incus))
       examples/
-        default.yaml                # validated by octo push and CI
+        default.yaml                # validated by octo chart push and CI
 ```
 
 - **Two-level `<semver>/r<N>` versioning:** Parent directories are pure
@@ -61,7 +61,7 @@ charts/
   `semver.Compare`; `r<N>` tie-breaks on the integer revision (`r1 < r2 < r10`).
 - **Strict immutability:** Already-released directories under `packages/` and
   `apps/` are never modified — always bump to `r<N+1>` (or a new SemVer) using
-  `octoctl octo init --version`. Enforced by `octo push` and CI.
+  `octoctl octo chart version`. Enforced by `octo chart push` and CI.
 - **Native CUE imports:** Because the repo root is a standard CUE module,
   apps import `library/` or `packages/` directly, and `cue vet` / CUE LSP work
   out of the box.
@@ -113,5 +113,5 @@ trust verification while downloading only the needed chart blobs.
 
 ## Authoring and publishing
 
-For scaffolding, `@init(...)` prompt defaults, version bumps, `octo push`, and
+For scaffolding, `@init(...)` prompt defaults, version bumps, `octo chart push`, and
 managing `signers/`, see [Chart Maintainers](/chart-maintainers).

@@ -20,8 +20,9 @@ import (
 
 func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 	return &cli.Command{
-		Name:  "upgrade",
-		Usage: "Safely step a deployment across chart versions with preflight rendering and upgrade hooks",
+		Name:     "upgrade",
+		Category: "Deployment",
+		Usage:    "Safely step a deployment across chart versions with preflight rendering and upgrade hooks",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:    "target",
@@ -134,7 +135,7 @@ func runUpgrade(
 		return err
 	}
 
-	updatedSigners, err := trust.VerifyChain(ctx, repoDir, oldPin.Revision, newRev, trustedSigners)
+	_, updatedSigners, err := trust.VerifyChain(ctx, repoDir, oldPin.Revision, newRev, trustedSigners)
 	if err != nil {
 		return fmt.Errorf("verifying upgrade trust chain for %s: %w", ref.Repo, err)
 	}

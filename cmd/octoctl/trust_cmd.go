@@ -15,8 +15,9 @@ import (
 
 func trustCommand(eng *octo.Engine) *cli.Command {
 	return &cli.Command{
-		Name:  "trust",
-		Usage: "Manage trusted SSH signers per chart repository",
+		Name:     "trust",
+		Category: "Deployment",
+		Usage:    "Manage trusted SSH signers per chart repository",
 		Commands: []*cli.Command{
 			{
 				Name:      "add",
@@ -135,61 +136,71 @@ func trustCommand(eng *octo.Engine) *cli.Command {
 
 func chartCommand(eng *octo.Engine) *cli.Command {
 	return &cli.Command{
-		Name:  "chart",
-		Usage: "Chart repository maintenance commands",
+		Name:     "chart",
+		Category: "Chart authoring",
+		Usage:    "Chart authoring and repository maintenance commands",
 		Commands: []*cli.Command{
+			chartInitCommand(eng),
+			chartVersionCommand(eng),
+			pushCommand(eng),
 			{
-				Name:  "sync-signers",
-				Usage: "Sync root signers/ directory from GitHub push collaborators' SSH signing keys",
-				Flags: []cli.Flag{
-					&cli.StringFlag{
-						Name:     "github",
-						Usage:    "GitHub repository in owner/repo format",
-						Required: true,
-					},
-					&cli.StringFlag{
-						Name:  "dir",
-						Usage: "Chart repository root directory (default: current directory)",
-					},
-				},
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					repoRoot := cmd.String("dir")
-					if repoRoot == "" {
-						repoRoot = eng.Cwd
-					}
-					ownerRepo := cmd.String("github")
-					apiBase, _ := os.LookupEnv("OCTOCOMPOSE_GITHUB_API")
-					token, _ := os.LookupEnv("GITHUB_TOKEN")
-
-					users, err := trust.FetchGitHubPushCollaborators(ctx, apiBase, ownerRepo, token)
-					if err != nil {
-						return err
-					}
-
-					var synced []trust.Signer
-					for _, user := range users {
-						keys, keyErr := trust.FetchGitHubSigningKeys(ctx, apiBase, user, token)
-						if keyErr != nil {
-							return keyErr
-						}
-						for _, k := range keys {
-							name := fmt.Sprintf("%s/key-%d.pub", user, k.ID)
-							s, parseErr := trust.ParseSigner(name, []byte(k.Key))
-							if parseErr != nil {
-								return parseErr
+				Name:  "signers",
+				Usage: "Manage a chart repository's root signers/ directory",
+				Commands: []*cli.Command{
+					{
+						Name:  "sync",
+						Usage: "Sync root signers/ directory from GitHub push collaborators' SSH signing keys",
+						Flags: []cli.Flag{
+							&cli.StringFlag{
+								Name:     "github",
+								Usage:    "GitHub repository in owner/repo format",
+								Required: true,
+							},
+							&cli.StringFlag{
+								Name:  "dir",
+								Usage: "Chart repository root directory (default: current directory)",
+							},
+						},
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							repoRoot := cmd.String("dir")
+							if repoRoot == "" {
+								repoRoot = eng.Cwd
 							}
-							synced = append(synced, s)
-						}
-					}
+							ownerRepo := cmd.String("github")
+							apiBase, _ := os.LookupEnv("OCTOCOMPOSE_GITHUB_API")
+							token, _ := os.LookupEnv("GITHUB_TOKEN")
 
-					signersDir := filepath.Join(repoRoot, "signers")
-					err = trust.ReplaceSigners(signersDir, synced)
-					if err != nil {
-						return err
-					}
+							users, err := trust.FetchGitHubPushCollaborators(ctx, apiBase, ownerRepo, token)
+							if err != nil {
+								return err
+							}
 
-					_, err = fmt.Fprintf(eng.Out, "synced %d signing key(s) into %s\n", len(synced), signersDir)
-					return err
+							var synced []trust.Signer
+							for _, user := range users {
+								keys, keyErr := trust.FetchGitHubSigningKeys(ctx, apiBase, user, token)
+								if keyErr != nil {
+									return keyErr
+								}
+								for _, k := range keys {
+									name := fmt.Sprintf("%s/key-%d.pub", user, k.ID)
+									s, parseErr := trust.ParseSigner(name, []byte(k.Key))
+									if parseErr != nil {
+										return parseErr
+									}
+									synced = append(synced, s)
+								}
+							}
+
+							signersDir := filepath.Join(repoRoot, "signers")
+							err = trust.ReplaceSigners(signersDir, synced)
+							if err != nil {
+								return err
+							}
+
+							_, err = fmt.Fprintf(eng.Out, "synced %d signing key(s) into %s\n", len(synced), signersDir)
+							return err
+						},
+					},
 				},
 			},
 		},

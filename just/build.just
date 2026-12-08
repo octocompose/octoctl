@@ -2,9 +2,6 @@
 
 # Build the octoctl binary into dist/octoctl, stamped with VERSION.
 build:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    mkdir -p dist
     go install -ldflags "-X main.version={{ VERSION }}" ./cmd/octoctl
 
 # Run octoctl from source with the same version stamp as `just build`.

@@ -58,7 +58,6 @@ type Engine struct {
 	In               io.Reader
 	Out              io.Writer
 	Err              io.Writer
-	Interactive      bool
 	GlobalConfigPath string
 	CacheDir         string
 
@@ -76,7 +75,6 @@ func NewEngine(cwd string, args []string) *Engine {
 		In:               os.Stdin,
 		Out:              os.Stdout,
 		Err:              os.Stderr,
-		Interactive:      isTerminal(os.Stdin),
 		GlobalConfigPath: globalPath,
 		before:           make(map[Class]HookFunc),
 		after:            make(map[Class]HookFunc),
@@ -282,19 +280,6 @@ func knownClass(cmd string, overrides map[string]Class) (Class, bool) {
 	default:
 		return "", false
 	}
-}
-
-func isTerminal(r io.Reader) bool {
-	f, ok := r.(*os.File)
-	if !ok {
-		return false
-	}
-	info, err := f.Stat()
-	if err != nil {
-		return false
-	}
-
-	return info.Mode()&os.ModeCharDevice != 0
 }
 
 // PromptLine writes a prompt to e.Out and reads one trimmed line from e.In, falling back to defaultVal.

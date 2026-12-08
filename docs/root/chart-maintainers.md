@@ -44,7 +44,7 @@ For GitHub-hosted chart repositories:
 1. In a GitHub ruleset (or branch protection rule) on `main`, enable
    **Require signed commits** (and optionally **Require linear history**) so
    unsigned web-UI rebases cannot land on `main`.
-2. Publish directly via `octoctl octo push`, or merge reviewed PRs locally and
+2. Publish directly via `octoctl octo chart push`, or merge reviewed PRs locally and
    push (GitHub automatically marks the PR as merged when its commits reach
    `main`):
 
@@ -65,7 +65,7 @@ git push origin main
 ### New charts monorepo
 
 ```bash
-octoctl octo init --charts ./charts --module github.com/myorg/charts
+octoctl octo chart init --repo ./charts --module github.com/myorg/charts
 ```
 
 This creates:
@@ -80,7 +80,7 @@ This creates:
 ### New app or package chart
 
 ```bash
-octoctl octo init --chart charts/apps/myapp/v1.0.0/r1
+octoctl octo chart init charts/apps/myapp/v1.0.0/r1
 ```
 
 Creates `chart.cue`, `config.cue`, `services.cue`, and `examples/default.yaml`,
@@ -201,13 +201,13 @@ services: web: "x-octocompose": init: [
 ### `examples/default.yaml`
 
 Every app version directory should include at least one sample user file under
-`examples/*.yaml`. `octoctl octo push` renders and validates every example
+`examples/*.yaml`. `octoctl octo chart push` renders and validates every example
 against the chart before publishing.
 
 ## Versioning and immutability
 
 Released directories under `packages/` and `apps/` are **strictly immutable**
-(enforced by `octo push` and the repository's CI immutability workflow). Never
+(enforced by `octo chart push` and the repository's CI immutability workflow). Never
 edit an already-published `<semver>/r<N>/` directory.
 
 To create a new packaging revision (`r2`) or a new upstream version
@@ -215,23 +215,23 @@ To create a new packaging revision (`r2`) or a new upstream version
 
 ```bash
 # Packaging fix under the same upstream version
-octoctl octo init --version charts/apps/penpot/v2.19.5/r1 r2
+octoctl octo chart version charts/apps/penpot/v2.19.5/r1 r2
 
 # New upstream SemVer (also updates appVersion and image version strings)
-octoctl octo init --version charts/apps/penpot/v2.19.5/r2 v2.20.0/r1
+octoctl octo chart version charts/apps/penpot/v2.19.5/r2 v2.20.0/r1
 ```
 
 Edit the new directory, then validate and publish.
 
-## Validating and publishing (`octo push`)
+## Validating and publishing (`octo chart push`)
 
 Run a dry run first (also usable in CI):
 
 ```bash
-octoctl octo push --dry-run charts/apps/penpot/v2.19.5/r2
+octoctl octo chart push --dry-run charts/apps/penpot/v2.19.5/r2
 ```
 
-`octo push` performs five checks in order:
+`octo chart push` performs five checks in order:
 
 1. Validates the `<semver>/r<N>` path and CUE package, plus every
    `examples/*.yaml` for `apps/`.
@@ -249,7 +249,7 @@ octoctl octo push --dry-run charts/apps/penpot/v2.19.5/r2
 Publish when ready:
 
 ```bash
-octoctl octo push charts/apps/penpot/v2.19.5/r2
+octoctl octo chart push charts/apps/penpot/v2.19.5/r2
 ```
 
 ## Managing `signers/`
@@ -266,7 +266,7 @@ Each authorized release key lives in its own `.pub` file under root `signers/`
 - **Syncing from GitHub collaborators:**
 
 ```bash
-GITHUB_TOKEN=... octoctl octo chart sync-signers --github myorg/charts --dir ./charts
+GITHUB_TOKEN=... octoctl octo chart signers sync --github myorg/charts --dir ./charts
 git -C ./charts add signers/
 git -C ./charts commit -S -m "chore(signers): sync GitHub collaborators"
 git -C ./charts push

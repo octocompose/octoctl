@@ -112,11 +112,6 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 		}
 	}
 
-	_, err = octo.ExecOutput(ctx, o.eng.Cwd, nil, binName, "compose", "version")
-	if err != nil {
-		return octo.ErrNoOperator
-	}
-
 	argv := make([]string, 0, len(o.eng.Args)+3)
 	argv = append(argv, "compose")
 	if composeFile != "" {

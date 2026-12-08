@@ -16,7 +16,6 @@ import (
 // Signer represents one trusted SSH public key loaded from a .pub file under signers/.
 type Signer struct {
 	Name        string
-	PublicKey   ssh.PublicKey
 	Fingerprint string
 	Raw         string
 }
@@ -113,7 +112,6 @@ func ParseSigner(name string, raw []byte) (Signer, error) {
 
 	return Signer{
 		Name:        name,
-		PublicKey:   pubKey,
 		Fingerprint: ssh.FingerprintSHA256(pubKey),
 		Raw:         trimmed,
 	}, nil

@@ -36,7 +36,7 @@ func pushCommand(eng *octo.Engine) *cli.Command {
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.NArg() != 1 {
-				return fmt.Errorf("usage: octoctl octo push [--dry-run] <version-dir>")
+				return fmt.Errorf("usage: octoctl octo chart push [--dry-run] <version-dir>")
 			}
 
 			versionDir := resolvePath(eng.Cwd, cmd.Args().Get(0))
@@ -270,7 +270,7 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remote string
 		return fmt.Errorf("checking immutability on %s: %w", remoteRef, err)
 	}
 	if len(bytes.TrimSpace(out)) > 0 {
-		return fmt.Errorf("%w: %s already exists on %s/%s (use `octoctl octo init --version` to bump revision)",
+		return fmt.Errorf("%w: %s already exists on %s/%s (use `octoctl octo chart version` to bump revision)",
 			errAlreadyPublished, relDir, remote, branch)
 	}
 

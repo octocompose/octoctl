@@ -1,4 +1,0 @@
-octoctl:
-  repos:
-    rewrite:
-      example.com/team/charts: $CHARTS_REPO

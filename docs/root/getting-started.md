@@ -24,7 +24,7 @@ leafwiki_last_author_id: system
   - `podman` (`podman compose`)
   - `docker` (`docker compose`)
 - `git` on `$PATH` (required for Git chart repos, `octo pull`, `octo verify`,
-  `octo push`, and `octo upgrade`)
+  `octo chart push`, and `octo upgrade`)
 - Go (to build from source until prebuilt releases are published)
 
 ## Install

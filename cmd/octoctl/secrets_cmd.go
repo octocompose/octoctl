@@ -14,8 +14,9 @@ import (
 
 func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 	return &cli.Command{
-		Name:  "secrets",
-		Usage: "Manage age-encrypted deployment secrets",
+		Name:     "secrets",
+		Category: "Deployment",
+		Usage:    "Manage age-encrypted deployment secrets",
 		Commands: []*cli.Command{
 			{
 				Name:      "rekey",

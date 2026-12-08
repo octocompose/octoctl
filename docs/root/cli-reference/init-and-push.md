@@ -14,14 +14,9 @@ leafwiki_creator_id: system
 leafwiki_last_author_id: system
 ---
 
-# `octo init` and `octo push`
+# `octo init` and `octo chart`
 
 ## `octoctl octo init`
-
-`octo init` has four mutually exclusive modes: one for end users and three for
-chart authors.
-
-### User deployment
 
 ```bash
 octoctl octo init <chart-ref> [dir]
@@ -58,25 +53,25 @@ For Git chart references, `octo init`:
    and writes encrypted `secrets/<name>.age` files.
 7. Writes `.gitignore` ignoring `builds/` and `octocompose/`.
 
-### Author modes
+---
+
+## `octoctl octo chart` (authoring)
 
 | Command | Purpose |
 | --- | --- |
-| `octoctl octo init --charts <dir>` | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `packages/`, `library/`, `apps/`) |
-| `octoctl octo init --chart <dir>` | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default.yaml`) |
-| `octoctl octo init --version <from-dir> <new-ver>` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE |
+| `octoctl octo chart init --repo <dir>` | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `packages/`, `library/`, `apps/`) |
+| `octoctl octo chart init <dir>` | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default.yaml`) |
+| `octoctl octo chart version <from-dir> <new-ver>` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE |
 
-Use `--module <path>` with `--charts` or standalone `--chart` to set the CUE
-module path (default: `github.com/octocompose/charts`). Local Git config
-(`user.name`, `user.signingkey`) is used to populate maintainer metadata and
-the initial signer key under `signers/`.
+Use `--module <path>` with `octo chart init` to set the CUE module path
+(default: `github.com/octocompose/charts`). Local Git config (`user.name`,
+`user.signingkey`) is used to populate maintainer metadata and the initial
+signer key under `signers/`.
 
----
-
-## `octoctl octo push`
+### `octoctl octo chart push`
 
 ```bash
-octoctl octo push [--dry-run] [--remote <name>] <version-dir>
+octoctl octo chart push [--dry-run] [--remote <name>] <version-dir>
 ```
 
 Validates and publishes a new `<semver>/r<N>` directory under `apps/` or
@@ -97,7 +92,7 @@ Execution steps:
    `library/<pkg>/latest/` when it is the highest overall version) re-export
    files and validates every app under `apps/` against the updated library.
 4. Fetches `--remote` and aborts if `<version-dir>` already exists on the
-   remote branch (hinting `octoctl octo init --version`).
+   remote branch (hinting `octoctl octo chart version`).
 5. Verifies `git config gpg.format` is `ssh` and that `user.signingkey`
    matches a public key in the repo's root `signers/`.
 6. Unless `--dry-run` is set, stages *only* `<version-dir>` (plus updated

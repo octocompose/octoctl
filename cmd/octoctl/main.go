@@ -184,7 +184,6 @@ func resolveForEngine(
 		ConfiguredOp: configuredOp,
 		ProjectHint:  projectHint,
 		Projectless:  projectless,
-		AllowFresh:   true,
 	})
 }
 
@@ -209,17 +208,19 @@ the selected Compose engine (to pass an engine flag spelled like a global
 option, put it after the subcommand: octoctl up --target x).
 
 OctoCompose commands:
-  octoctl octo init <chart-ref> [dir]     Initialize a deployment (or --charts/--chart/--version)
-  octoctl octo push <version-dir>         Validate, SSH-sign, and publish a chart version
-  octoctl octo pull [--repo <repo>]       Fetch+verify pinned sources, or any repo via --repo
-  octoctl octo verify [--repo <repo>]     Verify pinned sources, or any repo against its root signers/
-  octoctl octo upgrade [--dry-run]        Safely step deployment across chart versions
-  octoctl octo config validate [--json]   Validate compose file and chart schema
-  octoctl octo config show                Render merged compose.yaml (secrets redacted)
-  octoctl octo config diff                Diff rendered compose.yaml against last build
-  octoctl octo trust add|remove|list      Manage trusted SSH signers per chart repo
-  octoctl octo chart sync-signers         Sync chart repo signers/ from GitHub collaborators
-  octoctl octo secrets rekey [--dry-run]  Re-encrypt .age secrets for current recipients
+  octoctl octo init <chart-ref> [dir]          Initialize a deployment from a chart
+  octoctl octo pull [--repo <repo>]            Fetch+verify pinned sources, or any repo via --repo
+  octoctl octo verify [--repo <repo>]          Verify pinned sources, or any repo against its root signers/
+  octoctl octo upgrade [--dry-run]             Safely step deployment across chart versions
+  octoctl octo config validate [--json]        Validate compose file and chart schema
+  octoctl octo config show                     Render merged compose.yaml (secrets redacted)
+  octoctl octo config diff                     Diff rendered compose.yaml against last build
+  octoctl octo secrets rekey [--dry-run]       Re-encrypt .age secrets for current recipients
+  octoctl octo trust add|remove|list           Manage trusted SSH signers per chart repo
+  octoctl octo chart init [--repo] <dir>       Scaffold a new chart (or charts monorepo root)
+  octoctl octo chart version <from> <new-ver>  Copy an existing chart version to a new revision/version
+  octoctl octo chart push <version-dir>        Validate, SSH-sign, and publish a chart version
+  octoctl octo chart signers sync              Sync chart repo signers/ from GitHub collaborators
 
 `, version)
 	return err

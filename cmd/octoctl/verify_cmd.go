@@ -15,8 +15,9 @@ import (
 
 func verifyCommand(eng *octo.Engine) *cli.Command {
 	return &cli.Command{
-		Name:  "verify",
-		Usage: "Verify pinned chart sources, or an arbitrary chart repo (--repo) against its own root signers/",
+		Name:     "verify",
+		Category: "Deployment",
+		Usage:    "Verify pinned chart sources, or an arbitrary chart repo (--repo) against its own root signers/",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "cache-dir",

@@ -27,10 +27,8 @@ var (
 
 // VerifiedCommit describes the signer of a verified Git commit.
 type VerifiedCommit struct {
-	Revision    string
 	Fingerprint string
 	SignerName  string
-	PublicKey   ssh.PublicKey
 }
 
 type sshSigBlob struct {
@@ -69,10 +67,8 @@ func VerifyCommit(ctx context.Context, repoDir string, rev string, trusted []Sig
 	for _, s := range trusted {
 		if s.Fingerprint == fp {
 			return VerifiedCommit{
-				Revision:    rev,
 				Fingerprint: fp,
 				SignerName:  s.Name,
-				PublicKey:   pubKey,
 			}, nil
 		}
 	}
@@ -94,9 +90,7 @@ func InspectCommitSignature(ctx context.Context, repoDir string, rev string) (Ve
 	}
 
 	return VerifiedCommit{
-		Revision:    rev,
 		Fingerprint: ssh.FingerprintSHA256(pubKey),
-		PublicKey:   pubKey,
 	}, nil
 }
 
