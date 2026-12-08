@@ -149,6 +149,10 @@ just incus <args>   # incus CLI against $INCUS_REMOTE
 Fixes and new features are greatly appreciated. Make sure to read our
 [contributing guidelines](CONTRIBUTING.md) first!
 
+This project uses AI tools as development aids (drafting, iteration, reviews,
+tests, and documentation). Everything done by these tools has been manually
+reviewed.
+
 ## License
 
 [Apache License 2.0](LICENSE)
