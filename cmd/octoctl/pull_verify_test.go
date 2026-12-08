@@ -48,9 +48,9 @@ func setupSignedChartsRemote(t *testing.T) (string, string, string) {
 func commitChartVersion(t *testing.T, repoDir string, parts ...string) {
 	t.Helper()
 
-	dir := filepath.Join(append([]string{repoDir}, parts...)...)
+	appVersion := parts[len(parts)-1]
+	dir := filepath.Join(append([]string{repoDir}, parts[:len(parts)-1]...)...)
 	require.NoError(t, os.MkdirAll(dir, 0o750))
-	appVersion := parts[len(parts)-3]
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "chart.cue"),
 		[]byte("package "+parts[len(parts)-4]+"\nmeta: {name: \""+parts[len(parts)-4]+"\", appVersion: \""+appVersion+"\"}\n"), 0o600))
 }
@@ -122,11 +122,12 @@ func TestOctoPullAndVerify(t *testing.T) {
 	require.Contains(t, out, "default@incus: apps/demo/v1.0.0/r1 present")
 
 	// Standalone: verify an arbitrary repo by --repo, with no deployment pins at all.
+	// Whole-repo mode: every commit on every ref, plus tip chart validation.
 	standaloneCache := t.TempDir()
 	out, err = runOctoCmd(t, t.TempDir(), globalCfg, "verify", "--repo", testChartsRepo, "--cache-dir", standaloneCache)
 	require.NoError(t, err)
-	require.Contains(t, out, testChartsRepo+": "+rev2[:12]+" (main) verified")
-	require.Contains(t, out, "maint/key1.pub")
+	require.Contains(t, out, testChartsRepo+": 2 commits across 2 refs verified, 1 active signer(s), tip "+rev2[:12]+" (main) signed by maint/key1.pub")
+	require.Contains(t, out, "2 chart versions valid at "+rev2[:12])
 
 	// Standalone without --repo and without pins asks for --repo.
 	_, err = runOctoCmd(t, t.TempDir(), globalCfg, "verify")
@@ -198,4 +199,38 @@ func TestOctoPullHonorsPinURLWithoutRewrite(t *testing.T) {
 	out, err := runOctoCmd(t, deployDir, "", "pull", "--cache-dir", t.TempDir())
 	require.NoError(t, err)
 	require.Contains(t, out, "up to date at "+rev1[:12])
+}
+
+func TestOctoVerifyRepoWholeRepo(t *testing.T) {
+	remoteDir, _, _ := setupSignedChartsRemote(t)
+	rev1 := testutil.RunGit(t, remoteDir, "rev-parse", "HEAD")
+
+	// A side branch with one extra signed commit and a tag on the first commit.
+	testutil.RunGit(t, remoteDir, "checkout", "-b", "feature")
+	commitChartVersion(t, remoteDir, "apps", "demo", "v1.0.1", "r1", "1.0.1")
+	testutil.RunGit(t, remoteDir, "add", "-A")
+	testutil.RunGit(t, remoteDir, "commit", "-S", "-m", "feature release")
+	testutil.RunGit(t, remoteDir, "checkout", "main")
+	testutil.RunGit(t, remoteDir, "-c", "tag.gpgsign=false", "tag", "v1.0.0", rev1)
+
+	globalCfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      "+testChartsRepo+": "+remoteDir+"\n"), 0o600))
+
+	cacheDir := t.TempDir()
+	out, err := runOctoCmd(t, t.TempDir(), globalCfg, "verify", "--repo", testChartsRepo, "--cache-dir", cacheDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "2 commits across 4 refs verified")
+	require.Contains(t, out, "1 chart versions valid at ")
+
+	// An unsigned commit buried on the side branch fails the whole run, naming the SHA.
+	testutil.RunGit(t, remoteDir, "checkout", "feature")
+	require.NoError(t, os.WriteFile(filepath.Join(remoteDir, "stray.txt"), []byte("x\n"), 0o600))
+	testutil.RunGit(t, remoteDir, "add", "-A")
+	testutil.RunGit(t, remoteDir, "-c", "commit.gpgsign=false", "commit", "-m", "unsigned stray")
+	revUnsigned := testutil.RunGit(t, remoteDir, "rev-parse", "HEAD")
+	testutil.RunGit(t, remoteDir, "checkout", "main")
+
+	_, err = runOctoCmd(t, t.TempDir(), globalCfg, "verify", "--repo", testChartsRepo, "--cache-dir", cacheDir)
+	require.ErrorIs(t, err, trust.ErrUnsignedCommit)
+	require.ErrorContains(t, err, revUnsigned)
 }

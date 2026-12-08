@@ -56,8 +56,14 @@ Verifies SSH signatures and pinned chart paths.
   `octocompose/signers/<repo>/` and confirms that every per-target version
   recorded under `octocompose/targets/*/versions/` exists at that revision.
 - **Standalone (`--repo` with no pinned sources):** Syncs
-  `<host>/<owner>/<repo>` into the cache and verifies its branch `HEAD` against
-  its own root `signers/`.
+  `<host>/<owner>/<repo>` into the cache **with all refs (branches and tags)**
+  and verifies **every commit reachable from every ref** against the signer
+  set active at that commit (revocation-cutoff-aware). Any unsigned,
+  untrusted, or post-revocation commit fails the run and is named by SHA.
+  Afterwards, every `<semver>/r<N>` chart version at the default-branch tip is
+  CUE-validated. Output:
+  `<repo>: N commits across M refs verified, K active signer(s), tip <sha> (<branch>) signed by <name> <fp>`
+  followed by `K chart versions valid at <sha>`.
 
 | Flag                           | Description                                                               |
 | ------------------------------ | ------------------------------------------------------------------------- |

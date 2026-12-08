@@ -89,6 +89,15 @@ func HasCommit(ctx context.Context, repoDir string, revision string) bool {
 
 // Sync clones (blobless sparse) or fetches repo from cloneURL and returns its cache dir, branch, and HEAD SHA.
 func Sync(ctx context.Context, cacheDir string, repo string, cloneURL string, branch string) (string, string, string, error) {
+	return syncRepo(ctx, cacheDir, repo, cloneURL, branch, false)
+}
+
+// SyncWithTags is Sync but also fetches all tags, for whole-repo verification.
+func SyncWithTags(ctx context.Context, cacheDir string, repo string, cloneURL string, branch string) (string, string, string, error) {
+	return syncRepo(ctx, cacheDir, repo, cloneURL, branch, true)
+}
+
+func syncRepo(ctx context.Context, cacheDir string, repo string, cloneURL string, branch string, withTags bool) (string, string, string, error) {
 	repoDir := RepoCacheDir(cacheDir, repo)
 	gitDir := filepath.Join(repoDir, ".git")
 
@@ -116,6 +125,9 @@ func Sync(ctx context.Context, cacheDir string, repo string, cloneURL string, br
 		}
 
 		fetchArgs := []string{"fetch", "--filter=blob:none", "origin"}
+		if withTags {
+			fetchArgs = append(fetchArgs, "--tags")
+		}
 		if branch != "" {
 			fetchArgs = append(fetchArgs, branch)
 		}

@@ -210,7 +210,7 @@ option, put it after the subcommand: octoctl up --target x).
 OctoCompose commands:
   octoctl octo init [<chart-ref> [dir]]          Initialize a deployment, or add a target
   octoctl octo pull [--repo <repo>]            Fetch+verify pinned sources, or any repo via --repo
-  octoctl octo verify [--repo <repo>]          Verify pinned sources, or any repo against its root signers/
+  octoctl octo verify [--repo <repo>]          Verify pinned sources, or a whole repo (all refs, every commit) via --repo
   octoctl octo upgrade [--dry-run]             Safely step deployment across chart versions
   octoctl octo config validate [--json]        Validate compose file and chart schema
   octoctl octo config show                     Render merged compose.yaml (secrets redacted)
