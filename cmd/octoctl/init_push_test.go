@@ -557,6 +557,50 @@ func TestOctoInitForceAndDryRun(t *testing.T) {
 	require.NoDirExists(t, freshDir)
 }
 
+func TestOctoInitTargetOperatorFlags(t *testing.T) {
+	workDir := t.TempDir()
+	chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
+	require.NoError(t, os.MkdirAll(chartDir, 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, "charts", "cue.mod"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "charts", "cue.mod", "module.cue"),
+		[]byte("module: \"example.com/demo/charts\"\nlanguage: {\n\tversion: \"v0.18.0\"\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "chart.cue"),
+		[]byte("package demo\n\nmeta: {\n\tname: \"demo\"\n\tappVersion: \"1.0.0\"\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "services.cue"),
+		[]byte("package demo\n\nservices: app: image: *\"docker.io/library/nginx:1.27\" | string\n"), 0o600))
+
+	runInit := func(args ...string) error {
+		var out bytes.Buffer
+		eng := octo.NewEngine(workDir, append([]string{"octo", "init"}, args...))
+		eng.GlobalConfigPath = ""
+		eng.In = strings.NewReader("demo-app\n")
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+		return run(context.Background(), eng)
+	}
+
+	// -t <name>@<op> alone works and names the target.
+	err := runInit("--yes", "--format", "yaml", "-t", "staging@docker", chartDir, filepath.Join(workDir, "staging"))
+	require.NoError(t, err)
+	require.DirExists(t, filepath.Join(workDir, "staging", "octocompose", "targets", "staging@docker"))
+
+	// -t and -o cannot be combined, whatever side of @ the operator sits on.
+	err = runInit("--yes", "--format", "yaml", "-t", "staging", "-o", "docker", chartDir, filepath.Join(workDir, "c1"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "cannot combine --target and --operator")
+	err = runInit("--yes", "--format", "yaml", "-t", "staging@docker", "-o", "docker", chartDir, filepath.Join(workDir, "c2"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "cannot combine --target and --operator")
+
+	// Malformed -t values are rejected instead of silently dropping a side.
+	err = runInit("--yes", "--format", "yaml", "-t", "@docker", chartDir, filepath.Join(workDir, "c3"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "invalid target")
+	err = runInit("--yes", "--format", "yaml", "-t", "prod@", chartDir, filepath.Join(workDir, "c4"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "invalid target")
+}
+
 func TestStandaloneInitChart(t *testing.T) {
 	base := t.TempDir()
 	chartRoot := filepath.Join(base, "mychart")

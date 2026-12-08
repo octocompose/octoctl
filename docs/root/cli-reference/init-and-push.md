@@ -30,8 +30,8 @@ latest `r<N>` revision, or without `@` for the latest version).
 | Flag                           | Description                                                                                      |
 | ------------------------------ | ------------------------------------------------------------------------------------------------ |
 | `--format <yaml\|cue>`         | Config format (`yaml` writes `compose.yaml`, `cue` writes `compose.cue`)                         |
-| `-t`, `--target <name>[@<op>]` | Target name (default `default`) and optional operator                                            |
-| `-o`, `--operator <op>`        | Compose operator (`incus`, `nerdctl`, `podman`, `docker`)                                        |
+| `-t`, `--target <name>[@<op>]` | Target name (default `default`) and optional operator; cannot be combined with `--operator`                |
+| `-o`, `--operator <op>`        | Compose operator (`incus`, `nerdctl`, `podman`, `docker`) for the default target name; cannot be combined with `--target` |
 | `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                              |
 | `--ext <name,...>`             | Chart extensions to enable (comma-separated or repeated; use `none` to disable defaults)         |
 | `-y`, `--yes`                  | Skip interactive confirmation and operator prompts (selects `default: true` extensions unless `--ext` is set) |

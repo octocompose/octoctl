@@ -26,7 +26,7 @@ type ResolveOptions struct {
 // ResolveExistingTarget resolves targetArg (and optional operatorArg) against existing
 // octocompose/targets/<name>@<operator> directories without probing Compose engines.
 func ResolveExistingTarget(cwd string, targetArg string, operatorArg string) (string, string, error) {
-	name, explicitOp, err := parseTargetArg(targetArg, operatorArg)
+	name, explicitOp, err := ParseTargetArg(targetArg, operatorArg)
 	if err != nil {
 		return "", "", err
 	}
@@ -60,7 +60,7 @@ func ResolveExistingTarget(cwd string, targetArg string, operatorArg string) (st
 
 // Resolve selects the target "<name>@<operator>" and matching Operator using the 5-step algorithm.
 func Resolve(ctx context.Context, cwd string, ops []Operator, opts ResolveOptions) (string, Operator, error) {
-	name, explicitOp, err := parseTargetArg(opts.TargetArg, opts.OperatorArg)
+	name, explicitOp, err := ParseTargetArg(opts.TargetArg, opts.OperatorArg)
 	if err != nil {
 		return "", nil, err
 	}
@@ -152,7 +152,8 @@ func Resolve(ctx context.Context, cwd string, ops []Operator, opts ResolveOption
 	return "", nil, ErrNoOperator
 }
 
-func parseTargetArg(targetArg string, operatorArg string) (string, string, error) {
+// ParseTargetArg resolves --target and --operator flag values into a target name and optional operator.
+func ParseTargetArg(targetArg string, operatorArg string) (string, string, error) {
 	if targetArg == "" {
 		return "default", operatorArg, nil
 	}

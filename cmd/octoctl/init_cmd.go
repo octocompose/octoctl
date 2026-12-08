@@ -412,10 +412,15 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 		destDir = resolvePath(eng.Cwd, cmd.Args().Get(1))
 	}
 
+	targetName, explicitOp, err := parseInitTargetFlags(leading, cmd)
+	if err != nil {
+		return err
+	}
+
 	force := cmd.Bool("force")
 	dryRun := cmd.Bool("dry-run")
 
-	err := prepareInitDir(eng, destDir, force, dryRun)
+	err = prepareInitDir(eng, destDir, force, dryRun)
 	if err != nil {
 		return err
 	}
@@ -575,23 +580,6 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 		return err
 	}
 
-	targetArg, operatorArg, err := mergeOctoFlags(leading, cmd)
-	if err != nil {
-		return err
-	}
-
-	targetName := "default"
-	explicitOp := operatorArg
-	if targetArg != "" {
-		n, o, hasAt := strings.Cut(targetArg, "@")
-		if n != "" {
-			targetName = n
-		}
-		if hasAt && o != "" {
-			explicitOp = o
-		}
-	}
-
 	destEng := octo.NewEngine(workDir, nil)
 	destEng.In = eng.In
 	destEng.Out = eng.Out
@@ -744,6 +732,21 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 
 	_, err = fmt.Fprintf(eng.Out, "initialized deployment in %s (target: %s)\n", destDir, target)
 	return err
+}
+
+// parseInitTargetFlags resolves the merged --target/--operator flags for octo
+// init. A named target carries its operator as --target <name>@<op>; --operator
+// serves the default name only, so giving both is an error.
+func parseInitTargetFlags(leading globalFlags, cmd *cli.Command) (string, string, error) {
+	targetArg, operatorArg, err := mergeOctoFlags(leading, cmd)
+	if err != nil {
+		return "", "", err
+	}
+	if targetArg != "" && operatorArg != "" {
+		return "", "", fmt.Errorf("cannot combine --target and --operator (use --target <name>@<operator>)")
+	}
+
+	return octo.ParseTargetArg(targetArg, operatorArg)
 }
 
 func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, format string, lines *[]string) error {
