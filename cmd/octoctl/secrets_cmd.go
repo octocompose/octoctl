@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/urfave/cli/v3"
+
+	"github.com/octocompose/octoctl/internal/config"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/secrets"
+)
+
+func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
+	return &cli.Command{
+		Name:  "secrets",
+		Usage: "Manage age-encrypted deployment secrets",
+		Commands: []*cli.Command{
+			{
+				Name:      "rekey",
+				Usage:     "Re-encrypt .age secrets for current recipients",
+				ArgsUsage: "[path...]",
+				Flags: []cli.Flag{
+					&cli.StringFlag{
+						Name:    "target",
+						Aliases: []string{"t"},
+						Usage:   "Restrict rekeying to one target's secrets directory (<name>[@<op>])",
+					},
+					&cli.StringFlag{
+						Name:    "operator",
+						Aliases: []string{"o"},
+						Usage:   "Compose operator qualifier when --target omits @<op>",
+					},
+					&cli.BoolFlag{
+						Name:  "root-only",
+						Usage: "Restrict rekeying to root secrets/ only",
+					},
+					&cli.StringSliceFlag{
+						Name:    "identity",
+						Aliases: []string{"i"},
+						Usage:   "Additional identity file(s) for decryption (repeatable)",
+					},
+					&cli.BoolFlag{
+						Name:  "dry-run",
+						Usage: "Decrypt and re-encrypt in memory without modifying files on disk",
+					},
+					&cli.BoolFlag{
+						Name:  "verify",
+						Usage: "Verify each re-encrypted secret decrypts with current identities before writing",
+					},
+					&cli.BoolFlag{
+						Name:  "json",
+						Usage: "Emit structured JSON summary",
+					},
+				},
+				Action: func(_ context.Context, cmd *cli.Command) error {
+					targetArg, operatorArg, err := mergeOctoFlags(leading, cmd)
+					if err != nil {
+						return err
+					}
+
+					targetExplicit := leading.targetExplicit || cmd.IsSet("target")
+					rootOnly := cmd.Bool("root-only")
+					paths := cmd.Args().Slice()
+
+					if targetExplicit && rootOnly {
+						return fmt.Errorf("--target and --root-only are mutually exclusive")
+					}
+					if len(paths) > 0 && (targetExplicit || rootOnly) {
+						return fmt.Errorf("explicit paths cannot be combined with --target or --root-only")
+					}
+
+					// Explicit --root-only or positional paths override an ambient OCTOCOMPOSE_TARGET.
+					var resolvedTarget string
+					var opName string
+					if !rootOnly && len(paths) == 0 && targetArg != "" {
+						resolvedTarget, opName, err = octo.ResolveExistingTarget(eng.Cwd, targetArg, operatorArg)
+						if err != nil {
+							return err
+						}
+					} else if operatorArg != "" {
+						opName = operatorArg
+					}
+
+					globalCfg, err := config.LoadGlobal(eng.GlobalConfigPath)
+					if err != nil {
+						return err
+					}
+					deployCfg, err := config.LoadDeploymentOctoctl(eng.Cwd, opName)
+					if err != nil {
+						return err
+					}
+					merged := config.MergeOctoctl(globalCfg, deployCfg)
+
+					res, err := secrets.Rekey(secrets.RekeyOptions{
+						Cwd:              eng.Cwd,
+						Target:           resolvedTarget,
+						RootOnly:         rootOnly,
+						Paths:            paths,
+						IdentityOptions:  secrets.DefaultIdentityOptions(merged.Age.Identities),
+						ExtraIdentities:  cmd.StringSlice("identity"),
+						ConfigRecipients: merged.Age.Recipients,
+						DryRun:           cmd.Bool("dry-run"),
+						Verify:           cmd.Bool("verify"),
+					})
+					if err != nil {
+						return err
+					}
+
+					if cmd.Bool("json") {
+						enc := json.NewEncoder(eng.Out)
+						enc.SetIndent("", "  ")
+						return enc.Encode(res)
+					}
+
+					if len(res.Files) == 0 {
+						_, err = fmt.Fprintln(eng.Out, "no .age secrets found")
+						return err
+					}
+
+					prefix := "rekeyed"
+					if res.DryRun {
+						prefix = "dry-run"
+					}
+					for _, f := range res.Files {
+						_, err = fmt.Fprintf(eng.Out, "%s %s (scope: %s, recipients: %d)\n", prefix, f.Path, f.Scope, f.RecipientCount)
+						if err != nil {
+							return err
+						}
+					}
+
+					return nil
+				},
+			},
+		},
+	}
+}

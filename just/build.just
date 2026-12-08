@@ -5,7 +5,7 @@ build:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p dist
-    go build -ldflags "-X main.version={{ VERSION }}" -o dist/octoctl ./cmd/octoctl
+    go install -ldflags "-X main.version={{ VERSION }}" ./cmd/octoctl
 
 # Run octoctl from source with the same version stamp as `just build`.
 [doc("Run octoctl from source: just run --help")]

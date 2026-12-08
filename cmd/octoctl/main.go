@@ -219,6 +219,7 @@ OctoCompose commands:
   octoctl octo config diff                Diff rendered compose.yaml against last build
   octoctl octo trust add|remove|list      Manage trusted SSH signers per chart repo
   octoctl octo chart sync-signers         Sync chart repo signers/ from GitHub collaborators
+  octoctl octo secrets rekey [--dry-run]  Re-encrypt .age secrets for current recipients
 
 `, version)
 	return err

@@ -445,3 +445,48 @@ func TestRewriteRepo(t *testing.T) {
 	require.Equal(t, "github.com/octocompose-extra/repo",
 		config.RewriteRepo("github.com/octocompose-extra/repo", rules))
 }
+
+func TestLoadDeploymentOctoctl(t *testing.T) {
+	// Missing compose file returns empty Octoctl without error.
+	empty, err := config.LoadDeploymentOctoctl(t.TempDir(), "")
+	require.NoError(t, err)
+	require.Equal(t, config.Octoctl{}, empty)
+
+	// YAML base + operator overlay merges x-octocompose.octoctl.
+	yamlDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(yamlDir, "compose.yaml"), []byte(`
+name: demo
+x-octocompose:
+  octoctl:
+    operator: incus
+    age:
+      recipients: ["age1base"]
+      identities: ["~/base.key"]
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(yamlDir, "compose.podman.yaml"), []byte(`
+x-octocompose:
+  octoctl:
+    age:
+      recipients: ["age1overlay"]
+`), 0o600))
+
+	gotYAML, err := config.LoadDeploymentOctoctl(yamlDir, "podman")
+	require.NoError(t, err)
+	require.Equal(t, "incus", gotYAML.Operator)
+	require.Equal(t, []string{"age1overlay"}, gotYAML.Age.Recipients)
+	require.Equal(t, []string{"~/base.key"}, gotYAML.Age.Identities)
+
+	// CUE compose.cue loads concrete x-octocompose.octoctl.
+	cueDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cueDir, "compose.cue"), []byte(`
+package deploy
+"x-octocompose": octoctl: {
+	operator: "podman"
+	age: recipients: ["age1cue"]
+}
+`), 0o600))
+	gotCUE, err := config.LoadDeploymentOctoctl(cueDir, "")
+	require.NoError(t, err)
+	require.Equal(t, "podman", gotCUE.Operator)
+	require.Equal(t, []string{"age1cue"}, gotCUE.Age.Recipients)
+}

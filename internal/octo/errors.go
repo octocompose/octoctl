@@ -17,4 +17,6 @@ var (
 	ErrConflictingOperator = errors.New("conflicting operator specification")
 	// ErrConflictingTarget reports mismatched target names between leading and subcommand --target flags.
 	ErrConflictingTarget = errors.New("conflicting target specification")
+	// ErrTargetNotFound reports that no matching directory exists under octocompose/targets/.
+	ErrTargetNotFound = errors.New("target not found")
 )

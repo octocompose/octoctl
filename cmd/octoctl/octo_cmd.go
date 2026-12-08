@@ -159,6 +159,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 		pullCommand(eng),
 		verifyCommand(eng),
 		upgradeCommand(eng, leading),
+		secretsCommand(eng, leading),
 	}
 
 	if version != "latest" && selfUpdateWritable() {

@@ -24,6 +24,41 @@ type ResolveOptions struct {
 	AllowFresh   bool
 }
 
+// ResolveExistingTarget resolves targetArg (and optional operatorArg) against existing
+// octocompose/targets/<name>@<operator> directories without probing Compose engines.
+func ResolveExistingTarget(cwd string, targetArg string, operatorArg string) (string, string, error) {
+	name, explicitOp, err := parseTargetArg(targetArg, operatorArg)
+	if err != nil {
+		return "", "", err
+	}
+
+	existingTargets, err := listTargetDirs(cwd)
+	if err != nil {
+		return "", "", err
+	}
+
+	if explicitOp != "" {
+		candidate := name + "@" + explicitOp
+		for _, t := range existingTargets {
+			if t == candidate {
+				return candidate, explicitOp, nil
+			}
+		}
+		return "", "", fmt.Errorf("%w: %q under octocompose/targets/", ErrTargetNotFound, candidate)
+	}
+
+	matches := filterTargetPrefix(existingTargets, name+"@")
+	switch len(matches) {
+	case 0:
+		return "", "", fmt.Errorf("%w: %q under octocompose/targets/", ErrTargetNotFound, name)
+	case 1:
+		_, opName, _ := strings.Cut(matches[0], "@")
+		return matches[0], opName, nil
+	default:
+		return "", "", fmt.Errorf("%w for %q: %s", ErrAmbiguousTarget, name, strings.Join(matches, ", "))
+	}
+}
+
 // Resolve selects the target "<name>@<operator>" and matching Operator using the 5-step algorithm.
 func Resolve(ctx context.Context, cwd string, ops []Operator, opts ResolveOptions) (string, Operator, error) {
 	name, explicitOp, err := parseTargetArg(opts.TargetArg, opts.OperatorArg)

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -177,6 +178,81 @@ func MergeOctoctl(base Octoctl, override Octoctl) Octoctl {
 	}
 
 	return out
+}
+
+// LoadDeploymentOctoctl reads x-octocompose.octoctl from compose.yaml (with optional overlay)
+// or compose.cue in dir without requiring a chart checkout. Missing compose files return an empty Octoctl.
+func LoadDeploymentOctoctl(dir string, operator string) (Octoctl, error) {
+	in, err := Discover(dir, operator)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return Octoctl{}, nil
+		}
+		return Octoctl{}, err
+	}
+
+	if in.Format == FormatCUE {
+		return loadDeploymentOctoctlCUE(in.BaseFile)
+	}
+
+	data, err := os.ReadFile(in.BaseFile)
+	if err != nil {
+		return Octoctl{}, fmt.Errorf("reading %s: %w", in.BaseFile, err)
+	}
+	if in.OverlayFile != "" {
+		overlayData, readErr := os.ReadFile(in.OverlayFile)
+		if readErr != nil {
+			return Octoctl{}, fmt.Errorf("reading %s: %w", in.OverlayFile, readErr)
+		}
+		data, err = MergeYAML(data, overlayData)
+		if err != nil {
+			return Octoctl{}, fmt.Errorf("merging %s over %s: %w", in.OverlayFile, in.BaseFile, err)
+		}
+	}
+
+	var doc struct {
+		Octo struct {
+			Octoctl Octoctl `yaml:"octoctl"`
+		} `yaml:"x-octocompose"`
+	}
+	err = yaml.Unmarshal(data, &doc)
+	if err != nil {
+		return Octoctl{}, fmt.Errorf("parsing %s: %w", in.BaseFile, err)
+	}
+
+	return doc.Octo.Octoctl, nil
+}
+
+func loadDeploymentOctoctlCUE(path string) (Octoctl, error) {
+	file, err := parser.ParseFile(path, nil)
+	if err != nil {
+		return Octoctl{}, fmt.Errorf("parsing %s: %w", path, err)
+	}
+
+	val := cuecontext.New().BuildFile(file)
+	octVal := val.LookupPath(cue.MakePath(cue.Str("x-octocompose"), cue.Str("octoctl")))
+	if !octVal.Exists() {
+		return Octoctl{}, nil
+	}
+
+	// compose.cue may leave fields non-concrete when @if(...) build tags are inactive; skip those gracefully.
+	validateErr := octVal.Validate(cue.Concrete(true))
+	if validateErr != nil {
+		return Octoctl{}, nil //nolint:nilerr // non-concrete CUE fields outside active build tags are optional here
+	}
+
+	raw, err := octVal.MarshalJSON()
+	if err != nil {
+		return Octoctl{}, fmt.Errorf("encoding x-octocompose.octoctl from %s: %w", path, err)
+	}
+
+	var out Octoctl
+	err = json.Unmarshal(raw, &out)
+	if err != nil {
+		return Octoctl{}, fmt.Errorf("decoding x-octocompose.octoctl from %s: %w", path, err)
+	}
+
+	return out, nil
 }
 
 // Peek reads best-effort project name and configured operator from compose.yaml or compose.cue in dir.

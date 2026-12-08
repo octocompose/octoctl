@@ -121,6 +121,35 @@ chmod 600 ~/.config/octocompose/identities/yubikey.key
 - Put `AGE-PLUGIN-YUBIKEY-...` only in `~/.config/octocompose/identities/`,
   where it is used solely during decryption (`octoctl up`).
 
+## Rotating keys and re-encrypting secrets
+
+When you add or revoke a recipient key, rotate identities, or migrate to
+post-quantum `age` / hardware keys, re-encrypt existing `.age` files in place
+with `octoctl octo secrets rekey`:
+
+```bash
+# Preview what would be re-encrypted (decrypts and re-encrypts in memory only):
+octoctl octo secrets rekey --dry-run
+
+# Rotate from an old key to new configured identities and verify round-trip:
+octoctl octo secrets rekey --verify --identity ~/.config/octocompose/identities/old.key
+
+# Scope to one target or root secrets only:
+octoctl octo secrets rekey --target dev@incus
+octoctl octo secrets rekey --root-only
+octoctl octo secrets rekey secrets/db_password.age
+```
+
+- **Per-scope isolation:** Root `secrets/**/*.age` files are re-encrypted for
+  global recipients only, while `octocompose/targets/<target>/secrets/**/*.age`
+  files are re-encrypted for global + that target's recipients.
+- **All-or-nothing preflight:** Every secret in scope is decrypted and
+  re-encrypted in memory before any file on disk is atomically replaced
+  (`0600`). If any file fails to decrypt or verify, zero files are modified.
+- **`--verify`:** Decrypts each newly encrypted ciphertext in memory using your
+  current configured identities (excluding `--identity` rotation keys when base
+  identities are present) to catch accidental lockouts before writing.
+
 ## Chart secret generators and prompts
 
 Charts can declare secret generation or interactive prompts under
