@@ -55,8 +55,7 @@ include:
   - path: ./local-overrides.yaml
 
 x-octocompose:
-  charts:
-    - chart: github.com/octocompose/charts/apps/opencloud
+  chart: github.com/octocompose/charts/apps/opencloud
 ```
 
 - Supports string entries (`- ./extra.yaml`) and object entries with `path:`
@@ -80,22 +79,16 @@ build tags `<target-name>` and `<operator>` active so `@if(prod)` and
 
 ## Top-level `x-octocompose` block
 
-> **Breaking change:** the former single-chart keys `x-octocompose.chart`,
-> `x-octocompose.values`, and `x-octocompose.extensions` were replaced by the
-> `charts:` list below. A deployment still using them fails validation with a
-> message showing the exact rewrite.
-
 ```yaml
 name: my-penpot
 
 x-octocompose:
-  charts:
-    - chart: github.com/octocompose/charts/apps/penpot
-      extensions:
-        - collabora
-        - web/drawio
-      values:
-        public_uri: https://penpot.example.com
+  chart: github.com/octocompose/charts/apps/penpot
+  extensions:
+    - collabora
+    - web/drawio
+  values:
+    public_uri: https://penpot.example.com
   octoctl:
     operator: incus
     registries:
@@ -113,24 +106,12 @@ x-octocompose:
         - ~/.config/octocompose/identities/default.key
 ```
 
-| Field     | Purpose                                                                                          |
-| --------- | ------------------------------------------------------------------------------------------------ |
-| `charts`  | Ordered list of chart instances (see below). Omit for standalone mode.                           |
-| `octoctl` | Per-deployment `octoctl` runtime settings; overrides global `~/.config/octocompose/config.yaml`. |
-
-Each `charts` entry has:
-
-| Field        | Purpose                                                                        |
-| ------------ | ------------------------------------------------------------------------------ |
-| `chart`      | Chart reference (local path `./...`, `../...`, `/...` or Git chart ref).       |
-| `extensions` | Optional list of chart extensions from `<chart>/extensions/` to enable.        |
-| `values`     | Map unified against that chart's own `values:` CUE schema.                     |
-
-A deployment can list several charts; each is evaluated on its own with its own
-`values`, and their Compose output unifies at the top level. A name defined by
-two chart instances (service, network, volume, secret, ...) is an error that
-names both `charts[i]` entries. Chart authors isolate instances through
-`values.prefix` (every `charts/` app defaults one).
+| Field        | Purpose                                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------------------------- |
+| `chart`      | Optional chart reference (local path `./...`, `../...`, `/...` or Git chart ref). Omit for standalone mode. |
+| `extensions` | Optional list of chart extensions from `<chart>/extensions/` to enable (requires `chart`).                  |
+| `values`     | Map unified against the chart's `values:` CUE schema.                                                       |
+| `octoctl`    | Per-deployment `octoctl` runtime settings; overrides global `~/.config/octocompose/config.yaml`.            |
 
 ## Global configuration
 
@@ -160,6 +141,38 @@ access to edit daemon configs:
 
 Rewritten image references are visible in `octoctl octo config show` and
 `octoctl octo config diff`.
+
+### Mirrors and pull-through caches
+
+A rewrite rule is a literal prefix swap on the normalized reference, so the
+mirror either serves the identical repository path or each path is mapped:
+
+```yaml
+registries:
+  rewrite:
+    # Path-preserving mirror (Harbor project proxy, registry:2 pull-through):
+    docker.io: harbor.example.com/dockerhub-proxy
+    # -> harbor.example.com/dockerhub-proxy/library/postgres:15.20
+
+    # Per-path mirror (a project republishing under its own namespace):
+    docker.io/library/postgres: ghcr.io/myorg/postgres
+    docker.io/library/redis:    ghcr.io/myorg/redis
+```
+
+- **Docker Hub official images are `docker.io/library/<image>`.** A bare
+  `docker.io: ghcr.io` rule asks for `ghcr.io/library/postgres:...`, which only
+  resolves if that namespace is really republished there.
+- **Nothing is verified.** Rules are a string map: tags are not checked against
+  the mirror, so a stale or partial mirror fails at pull time. Pinning by digest
+  in `values.image` / chart image refs is the only guarantee the mirror serves
+  identical content.
+- **Charts need no change.** Rewriting applies to `services.*.image` of the
+  merged deployment, so chart- and `library/`-pinned references are covered.
+  Baking a mirror into charts instead means editing mutable `library/<pkg>/<track>`
+  tracks in place, or a new `<semver>/r<N>` for immutable `apps/` charts.
+- **Local caches are not exempt from being a target.** Only loopback *sources*
+  are skipped, so rewriting `docker.io` to a local pull-through registry caches
+  every pull while upstream tags stay unrewritten.
 
 ### `octoctl.repos.rewrite`
 
