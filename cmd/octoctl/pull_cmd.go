@@ -141,6 +141,7 @@ func pullSource(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 			Branch:      branch,
 			Revision:    newRev,
 			SignersHash: newSignersHash,
+			Aliases:     pin.Aliases,
 		})
 		if err != nil {
 			return err

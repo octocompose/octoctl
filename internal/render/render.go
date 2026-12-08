@@ -484,7 +484,7 @@ func loadCharts(
 			continue
 		}
 
-		ref, err := git.ParseRef(spec.Ref)
+		ref, err := git.ResolveRef(ctx, spec.Ref, repoRewrites)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrRemoteChart, err)
 		}

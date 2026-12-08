@@ -19,11 +19,13 @@ var (
 )
 
 // Ref represents a parsed Go-style chart reference (e.g. github.com/octocompose/charts/apps/penpot@v2.5.4/r1).
+// Alias is the vanity prefix a ref was resolved through (e.g. octocompose.dev), empty for canonical refs.
 type Ref struct {
 	Repo     string
 	CloneURL string
 	Subpath  string
 	Version  Version
+	Alias    string
 }
 
 // ParseRef parses a Go-style chart reference with optional @<semver>[/r<N>] version suffix.

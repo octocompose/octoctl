@@ -135,7 +135,7 @@ func runUpgrade(
 	var plans []*chartPlan
 	seen := make(map[string]bool)
 	for _, ch := range curRes.Charts {
-		ref, err := git.ParseRef(ch.Ref)
+		ref, err := git.ResolveRef(ctx, ch.Ref, curRes.Octoctl.Repos.Rewrite)
 		if err != nil {
 			return fmt.Errorf("upgrade requires a Git chart reference: %w", err)
 		}
@@ -411,6 +411,7 @@ func runUpgrade(
 				Branch:      rp.branch,
 				Revision:    rp.newRev,
 				SignersHash: newSignersHash,
+				Aliases:     rp.pin.Aliases,
 			})
 			if err != nil {
 				rollbackAll()

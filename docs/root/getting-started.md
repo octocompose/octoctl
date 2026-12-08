@@ -136,6 +136,11 @@ octoctl octo init github.com/immich-app/immich/octo@v3.4.2/r1 ./my-immich
 octoctl octo init github.com/immich-app/immich@v3.4.2 ./my-immich
 ```
 
+Hosts that are not known forges can advertise a vanity spelling with a
+`?octo-get=1` meta tag (Go-style), e.g. `octocompose.dev/apps/immich@v3.4.2/r1`
+resolves to the canonical repo and shares its pins and signers — see
+[Charts and Trust](/charts-and-trust#vanity-refs-octo-get1).
+
 To author a chart inside your own repository, scaffold the `octo/` module root
 with `octoctl octo chart init --vendor .` and publish versions with
 `octoctl octo chart push octo/v3.4.2/r1` - see

@@ -934,7 +934,7 @@ func localChartRefForConfig(destDir string, chartArg string, chartDir string) st
 // fetchGitChartSource syncs and verifies a Git chart ref, records its signers
 // under workDir, and resolves the version to pin.
 func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, cmd *cli.Command, chartArg string, globalCfg config.Octoctl) (gitChartPin, error) {
-	ref, err := git.ParseRef(chartArg)
+	ref, err := git.ResolveRef(ctx, chartArg, globalCfg.Repos.Rewrite)
 	if err != nil {
 		return gitChartPin{}, err
 	}
@@ -1020,10 +1020,15 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 		return gitChartPin{}, err
 	}
 
+	var aliases []string
+	if ref.Alias != "" {
+		aliases = []string{ref.Alias}
+	}
+
 	return gitChartPin{
 		repo:      ref.Repo,
 		subpath:   subpath,
-		source:    git.SourcePin{URL: ref.CloneURL, Branch: branch, Revision: headRev, SignersHash: signersHash},
+		source:    git.SourcePin{URL: ref.CloneURL, Branch: branch, Revision: headRev, SignersHash: signersHash, Aliases: aliases},
 		version:   ver,
 		chartDir:  filepath.Join(repoDir, filepath.FromSlash(chartRel)),
 		refForCfg: ref.Repo + "/" + subpath,

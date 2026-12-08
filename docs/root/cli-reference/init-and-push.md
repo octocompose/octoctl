@@ -28,7 +28,10 @@ local path (`./`, `../`, or absolute) or a Git chart reference such as
 `github.com/octocompose/charts/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the
 latest `r<N>` revision, or without `@` for the latest version). A reference
 without a subpath (e.g. `github.com/immich-app/immich@v3.4.2`) resolves into
-the repo's `octo/` vendor namespace, i.e. `octo/v3.4.2/r1`.
+the repo's `octo/` vendor namespace, i.e. `octo/v3.4.2/r1`. Hosts outside the
+known forges are resolved via `?octo-get=1` vanity meta discovery (HTTPS only,
+loopback excepted); the canonical repo from the meta tag becomes the pin,
+signer, and cache identity.
 
 Without `<chart-ref>`, `octo init` instead adds one target
 `octocompose/targets/<name>@<operator>/` to the deployment in the current

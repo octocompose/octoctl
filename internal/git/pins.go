@@ -11,11 +11,13 @@ import (
 )
 
 // SourcePin records a pinned Git repository under octocompose/sources/<repo>/{url,branch,revision,signers-hash}.
+// Aliases lists vanity prefixes (e.g. octocompose.dev) that resolve to this repo.
 type SourcePin struct {
 	URL         string
 	Branch      string
 	Revision    string
 	SignersHash string
+	Aliases     []string
 }
 
 // ReadSourcePin reads octocompose/sources/<repo>/{url,branch,revision,signers-hash} under cwd.
@@ -38,12 +40,17 @@ func ReadSourcePin(cwd string, repo string) (SourcePin, error) {
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return SourcePin{}, err
 	}
+	aliases, err := readAliasesFile(filepath.Join(dir, "aliases"))
+	if err != nil {
+		return SourcePin{}, err
+	}
 
 	return SourcePin{
 		URL:         urlVal,
 		Branch:      branchVal,
 		Revision:    revVal,
 		SignersHash: signersHash,
+		Aliases:     aliases,
 	}, nil
 }
 
@@ -78,6 +85,19 @@ func WriteSourcePin(cwd string, repo string, pin SourcePin) error {
 		}
 	} else {
 		rmErr := os.Remove(hashPath)
+		if rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return rmErr
+		}
+	}
+
+	aliasesPath := filepath.Join(dir, "aliases")
+	if len(pin.Aliases) > 0 {
+		err = writePinFile(aliasesPath, strings.Join(pin.Aliases, "\n"))
+		if err != nil {
+			return err
+		}
+	} else {
+		rmErr := os.Remove(aliasesPath)
 		if rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			return rmErr
 		}
@@ -121,6 +141,10 @@ func ListSourcePins(cwd string) (map[string]SourcePin, error) {
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
+		aliases, err := readAliasesFile(filepath.Join(p, "aliases"))
+		if err != nil {
+			return err
+		}
 
 		repo, err := filepath.Rel(sourcesDir, p)
 		if err != nil {
@@ -131,6 +155,7 @@ func ListSourcePins(cwd string) (map[string]SourcePin, error) {
 			Branch:      branchVal,
 			Revision:    revVal,
 			SignersHash: signersHash,
+			Aliases:     aliases,
 		}
 		return nil
 	})
@@ -248,6 +273,24 @@ func targetVersionPath(cwd string, target string, repo string, subpath string) s
 	}
 
 	return filepath.Join(base, filepath.FromSlash(subpath))
+}
+
+// readAliasesFile reads a newline-separated aliases file; missing file means no aliases.
+func readAliasesFile(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	var out []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out, nil
 }
 
 func readPinFile(path string) (string, error) {
