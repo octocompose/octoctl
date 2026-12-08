@@ -41,6 +41,30 @@ func Recipients(loaded []LoadedRecipient) []age.Recipient {
 	return out
 }
 
+// ErrMixedRecipients reports a recipient set that mixes post-quantum and classic age keys.
+var ErrMixedRecipients = errors.New("recipients mix post-quantum and classic age keys")
+
+// CheckRecipientMix returns ErrMixedRecipients naming the post-quantum and classic
+// recipients when both kinds are present: age refuses to encrypt a file for a mixed
+// set, since it would only be as strong as the classic recipient.
+func CheckRecipientMix(loaded []LoadedRecipient) error {
+	var postQuantum []string
+	var classic []string
+	for _, lr := range loaded {
+		if _, ok := lr.Recipient.(*age.HybridRecipient); ok {
+			postQuantum = append(postQuantum, lr.Name)
+			continue
+		}
+		classic = append(classic, lr.Name)
+	}
+	if len(postQuantum) == 0 || len(classic) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("%w (post-quantum: %s, classic: %s); rotate the classic recipients to post-quantum or remove them",
+		ErrMixedRecipients, strings.Join(postQuantum, ", "), strings.Join(classic, ", "))
+}
+
 // PinRecipient writes a public recipient key into <destDir>/octocompose/recipients/<lr.Name>
 // and returns the relative path written.
 func PinRecipient(destDir string, lr LoadedRecipient) (string, error) {
@@ -144,10 +168,14 @@ func LoadRecipients(opts RecipientOptions) ([]LoadedRecipient, error) {
 	return recipients, nil
 }
 
-// GenerateDefaultIdentity generates a new post-quantum age identity in
-// <configDir>/octocompose/identities/default.key (0600) and saves its public key to
-// <configDir>/octocompose/recipients/default.pub (0644).
-func GenerateDefaultIdentity(configDir string) (age.Recipient, string, string, error) {
+// GenerateIdentity generates a new age identity in
+// <configDir>/octocompose/identities/<name>.key (0600) and saves its public key to
+// <configDir>/octocompose/recipients/<name>.pub (0644). With classic it generates a
+// legacy X25519 identity instead of the default post-quantum hybrid.
+func GenerateIdentity(configDir string, name string, classic bool) (age.Recipient, string, string, error) {
+	if name == "" || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
+		return nil, "", "", fmt.Errorf("invalid identity name %q", name)
+	}
 	if configDir == "" {
 		var err error
 		configDir, err = os.UserConfigDir()
@@ -168,15 +196,34 @@ func GenerateDefaultIdentity(configDir string) (age.Recipient, string, string, e
 		return nil, "", "", fmt.Errorf("creating recipients dir %s: %w", recipientsDir, err)
 	}
 
-	id, err := age.GenerateHybridIdentity()
-	if err != nil {
-		return nil, "", "", fmt.Errorf("generating age identity: %w", err)
+	identitiesPath := filepath.Join(identitiesDir, name+".key")
+	if _, err := os.Stat(identitiesPath); err == nil {
+		return nil, "", "", fmt.Errorf("identity %s already exists (%s)", name, identitiesPath)
+	}
+	recipientsPath := filepath.Join(recipientsDir, name+".pub")
+	if _, err := os.Stat(recipientsPath); err == nil {
+		return nil, "", "", fmt.Errorf("recipient %s already exists (%s)", name, recipientsPath)
 	}
 
-	pub := id.Recipient().String()
-	identitiesPath := filepath.Join(identitiesDir, "default.key")
-	recipientsPath := filepath.Join(recipientsDir, "default.pub")
+	var id interface{ String() string }
+	var rec age.Recipient
+	if classic {
+		xid, genErr := age.GenerateX25519Identity() //nolint:staticcheck // --classic intentionally generates a non-post-quantum identity
+		id = xid
+		rec = xid.Recipient()
+		if genErr != nil {
+			return nil, "", "", fmt.Errorf("generating age identity: %w", genErr)
+		}
+	} else {
+		hid, genErr := age.GenerateHybridIdentity()
+		id = hid
+		rec = hid.Recipient()
+		if genErr != nil {
+			return nil, "", "", fmt.Errorf("generating age identity: %w", genErr)
+		}
+	}
 
+	pub := fmt.Sprint(rec)
 	idContent := fmt.Sprintf("# created by octoctl\n# public key: %s\n%s\n", pub, id.String())
 	err = appendFile(identitiesPath, []byte(idContent), 0o600)
 	if err != nil {
@@ -188,7 +235,7 @@ func GenerateDefaultIdentity(configDir string) (age.Recipient, string, string, e
 		return nil, "", "", fmt.Errorf("writing recipient file %s: %w", recipientsPath, err)
 	}
 
-	return id.Recipient(), identitiesPath, recipientsPath, nil
+	return rec, identitiesPath, recipientsPath, nil
 }
 
 func appendFile(path string, data []byte, perm os.FileMode) error {

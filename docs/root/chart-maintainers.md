@@ -120,6 +120,9 @@ Use the `@init(...)` field attribute to control `octo init` prompting:
 - `@init(prompt)` - forces `octo init` to prompt for a field that already has a
   CUE `*default`, pre-filling that `*default`.
 
+A blank answer keeps the pre-filled default. To clear a string default, answer
+`""` or `''`; string fields only, since other kinds have no empty value.
+
 ```cue
 package myapp
 

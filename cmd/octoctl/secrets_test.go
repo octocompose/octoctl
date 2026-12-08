@@ -251,3 +251,131 @@ services:
 	_, _, err = runSecretsCLI(t, cwd, "", "octo", "secrets", "rekey", "-t", "dev")
 	require.ErrorIs(t, err, octo.ErrAmbiguousTarget)
 }
+
+func TestOctoSecretsGenerateIdentity(t *testing.T) {
+	cfgHome := isolateCLIAgeEnv(t)
+	cwd := t.TempDir()
+
+	runCmd := func(cwd string, stdin string, args ...string) (string, error) {
+		var out, errBuf bytes.Buffer
+		eng := octo.NewEngine(cwd, args)
+		eng.GlobalConfigPath = ""
+		eng.In = strings.NewReader(stdin)
+		eng.Out = &out
+		eng.Err = &errBuf
+		err := run(context.Background(), eng)
+		return out.String(), err
+	}
+
+	// An explicit identity generates without prompting.
+	out, err := runCmd(cwd, "", "octo", "secrets", "generate-identity", "work")
+	require.NoError(t, err)
+	require.NotContains(t, out, "Identity [")
+
+	idPath := filepath.Join(cfgHome, "octocompose", "identities", "work.key")
+	recPath := filepath.Join(cfgHome, "octocompose", "recipients", "work.pub")
+	require.Contains(t, out, "created age identity in "+idPath+" (mode 0600, keep private)")
+	require.Contains(t, out, "saved public recipient in "+recPath)
+	require.NotContains(t, out, "pinned recipient")
+
+	idInfo, err := os.Stat(idPath)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), idInfo.Mode().Perm())
+	recInfo, err := os.Stat(recPath)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o644), recInfo.Mode().Perm())
+
+	// The generated recipient and identity load through the default host-local options.
+	recBytes, err := os.ReadFile(recPath)
+	require.NoError(t, err)
+	recOpts := secrets.DefaultRecipientOptions(cwd, "default@incus", nil)
+	loadedRecs, err := secrets.LoadRecipients(recOpts)
+	require.NoError(t, err)
+	require.Len(t, loadedRecs, 1)
+	require.Equal(t, strings.TrimSpace(string(recBytes)), loadedRecs[0].Raw)
+
+	loadedIDs, err := secrets.LoadIdentities(secrets.IdentityOptions{DefaultDir: filepath.Join(cfgHome, "octocompose", "identities")})
+	require.NoError(t, err)
+	require.NotEmpty(t, loadedIDs)
+
+	// Without an identity it prompts, and an empty answer takes the default.
+	promptOut, err := runCmd(cwd, "laptop\n", "octo", "secrets", "generate-identity")
+	require.NoError(t, err)
+	require.Contains(t, promptOut, "Identity [default]: ")
+	require.Contains(t, promptOut, "created age identity in "+filepath.Join(cfgHome, "octocompose", "identities", "laptop.key"))
+	require.FileExists(t, filepath.Join(cfgHome, "octocompose", "recipients", "laptop.pub"))
+
+	defaultOut, err := runCmd(cwd, "\n", "octo", "secrets", "generate-identity")
+	require.NoError(t, err)
+	require.Contains(t, defaultOut, "Identity [default]: ")
+	require.Contains(t, defaultOut, "created age identity in "+filepath.Join(cfgHome, "octocompose", "identities", "default.key"))
+	require.FileExists(t, filepath.Join(cfgHome, "octocompose", "recipients", "default.pub"))
+
+	// In a deployment the recipient is also pinned to octocompose/recipients/<name>.pub.
+	deployDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"),
+		[]byte("name: plain\nservices:\n  app:\n    image: docker.io/library/nginx:1.27\n"), 0o600))
+
+	pinOut, err := runCmd(deployDir, "", "octo", "secrets", "generate-identity", "pinned")
+	require.NoError(t, err)
+	require.Contains(t, pinOut, "pinned recipient to octocompose/recipients/pinned.pub")
+
+	pinnedBytes, err := os.ReadFile(filepath.Join(deployDir, "octocompose", "recipients", "pinned.pub"))
+	require.NoError(t, err)
+	hostPub, err := os.ReadFile(filepath.Join(cfgHome, "octocompose", "recipients", "pinned.pub"))
+	require.NoError(t, err)
+	require.Equal(t, strings.TrimSpace(string(hostPub))+"\n", string(pinnedBytes))
+
+	// -P from elsewhere pins to that deployment and never writes next to the caller.
+	elsewhere := t.TempDir()
+	ppOut, err := runCmd(elsewhere, "", "-P", deployDir, "octo", "secrets", "generate-identity", "remote")
+	require.NoError(t, err)
+	require.Contains(t, ppOut, "pinned recipient to octocompose/recipients/remote.pub")
+	require.FileExists(t, filepath.Join(deployDir, "octocompose", "recipients", "remote.pub"))
+	require.NoDirExists(t, filepath.Join(elsewhere, "octocompose"))
+
+	// Pinning next to classic recipients warns: age cannot encrypt for a mixed set.
+	classicID, err := age.GenerateX25519Identity() //nolint:staticcheck // classic recipient for the mix test
+	require.NoError(t, err)
+	mixDeploy := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(mixDeploy, "compose.yaml"),
+		[]byte("name: plain\nservices:\n  app:\n    image: docker.io/library/nginx:1.27\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(mixDeploy, "octocompose", "recipients"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(mixDeploy, "octocompose", "recipients", "yubi.pub"),
+		[]byte(classicID.Recipient().String()+"\n"), 0o600))
+
+	mixOut, err := runCmd(mixDeploy, "", "octo", "secrets", "generate-identity", "mix")
+	require.NoError(t, err)
+	require.Contains(t, mixOut, "note: recipients mix post-quantum and classic age keys")
+	require.Contains(t, mixOut, "post-quantum: mix.pub")
+	require.Contains(t, mixOut, "classic: yubi.pub")
+
+	// --classic generates an X25519 identity that joins a classic (hardware) deployment
+	// without triggering the mix note.
+	classicDeploy := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(classicDeploy, "compose.yaml"),
+		[]byte("name: plain\nservices:\n  app:\n    image: docker.io/library/nginx:1.27\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(classicDeploy, "octocompose", "recipients"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(classicDeploy, "octocompose", "recipients", "yubi.pub"),
+		[]byte(classicID.Recipient().String()+"\n"), 0o600))
+
+	classicOut, err := runCmd(classicDeploy, "", "octo", "secrets", "generate-identity", "--classic", "member")
+	require.NoError(t, err)
+	require.Contains(t, classicOut, "pinned recipient to octocompose/recipients/member.pub")
+	require.NotContains(t, classicOut, "note:")
+
+	memberPub, err := os.ReadFile(filepath.Join(classicDeploy, "octocompose", "recipients", "member.pub"))
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(strings.TrimSpace(string(memberPub)), "age1"))
+	require.False(t, strings.Contains(string(memberPub), "age1pq1"), "expected a classic age1 recipient")
+
+	// An existing identity and an invalid name are rejected.
+	_, err = runCmd(cwd, "", "octo", "secrets", "generate-identity", "work")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "identity work already exists")
+
+	_, err = runCmd(cwd, "", "octo", "secrets", "generate-identity", "a/b")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "invalid identity name")
+	require.NoFileExists(t, filepath.Join(cfgHome, "octocompose", "identities", "a.key"))
+}

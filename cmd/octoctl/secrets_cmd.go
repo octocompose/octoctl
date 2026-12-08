@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/urfave/cli/v3"
 
@@ -132,6 +133,68 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 					}
 
 					return nil
+				},
+			},
+			{
+				Name:      "generate-identity",
+				Usage:     "Generate an age identity and pin its public recipient to the deployment",
+				ArgsUsage: "[identity]",
+				Flags: []cli.Flag{
+					&cli.BoolFlag{
+						Name:  "classic",
+						Usage: "Generate a classic X25519 identity (for deployments with classic recipients such as YubiKeys)",
+					},
+				},
+				Action: func(_ context.Context, cmd *cli.Command) error {
+					name := strings.TrimSpace(cmd.Args().Get(0))
+					if name == "" {
+						var err error
+						name, err = eng.PromptLine("Identity", "default")
+						if err != nil {
+							return err
+						}
+						name = strings.TrimSpace(name)
+					}
+
+					rec, idPath, recPath, err := secrets.GenerateIdentity("", name, cmd.Bool("classic"))
+					if err != nil {
+						return err
+					}
+
+					_, err = fmt.Fprintf(eng.Out, "created age identity in %s (mode 0600, keep private)\n", idPath)
+					if err != nil {
+						return err
+					}
+					_, err = fmt.Fprintf(eng.Out, "saved public recipient in %s\n", recPath)
+					if err != nil {
+						return err
+					}
+
+					if _, discErr := config.Discover(eng.Cwd, ""); discErr == nil {
+						rel, pinErr := secrets.PinRecipient(eng.Cwd, secrets.LoadedRecipient{
+							Recipient: rec,
+							Name:      name + ".pub",
+							Raw:       fmt.Sprint(rec),
+							Source:    recPath,
+						})
+						if pinErr != nil {
+							return pinErr
+						}
+						_, err = fmt.Fprintf(eng.Out, "pinned recipient to %s\n", rel)
+						if err != nil {
+							return err
+						}
+
+						// A load failure here is not fatal: the pin already happened.
+						warnLoaded, warnErr := secrets.LoadRecipients(secrets.DefaultRecipientOptions(eng.Cwd, "", nil))
+						if warnErr == nil {
+							if mixErr := secrets.CheckRecipientMix(warnLoaded); mixErr != nil {
+								_, err = fmt.Fprintf(eng.Out, "note: %v\n", mixErr)
+							}
+						}
+					}
+
+					return err
 				},
 			},
 		},

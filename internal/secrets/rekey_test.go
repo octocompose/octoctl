@@ -233,6 +233,34 @@ func TestRekeyKeyTypeMigrations(t *testing.T) {
 		_, err = readAndDecrypt(t, secPath, pqID)
 		require.Error(t, err)
 	})
+
+	t.Run("mixed post-quantum and classic recipients fail preflight", func(t *testing.T) {
+		legacyID, err := age.GenerateX25519Identity() //nolint:staticcheck // testing legacy X25519 migration
+		require.NoError(t, err)
+		pqID, err := age.GenerateHybridIdentity()
+		require.NoError(t, err)
+
+		cwd := t.TempDir()
+		secPath := filepath.Join(cwd, "secrets", "db.age")
+		require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("pg-pass"), []age.Recipient{legacyID.Recipient()}))
+		writePub(t, filepath.Join(cwd, "octocompose", "recipients", "ops", "pq.pub"), pqID.Recipient().String())
+		writePub(t, filepath.Join(cwd, "octocompose", "recipients", "ops", "classic.pub"), legacyID.Recipient().String())
+
+		res, err := secrets.Rekey(secrets.RekeyOptions{
+			Cwd:             cwd,
+			IdentityOptions: secrets.IdentityOptions{InlineKey: legacyID.String()},
+		})
+		require.ErrorIs(t, err, secrets.ErrMixedRecipients)
+		require.Contains(t, err.Error(), "ops/pq.pub")
+		require.Contains(t, err.Error(), "ops/classic.pub")
+		require.Contains(t, err.Error(), "rotate the classic recipients to post-quantum or remove them")
+		require.Empty(t, res.Files)
+
+		// Nothing was written: the original file still decrypts with the classic identity.
+		got, err := readAndDecrypt(t, secPath, legacyID)
+		require.NoError(t, err)
+		require.Equal(t, []byte("pg-pass"), got)
+	})
 }
 
 func TestRekeyMultiRecipientAddAndRevoke(t *testing.T) {

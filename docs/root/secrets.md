@@ -93,6 +93,30 @@ identities in order:
 5. Standard SSH private keys (`~/.ssh/id_ed25519`, `~/.ssh/id_rsa`) via
    `filippo.io/age/agessh`
 
+Generate a new identity (and its public recipient) with:
+
+```bash
+octoctl octo secrets generate-identity           # prompts (default: default)
+octoctl octo secrets generate-identity laptop
+```
+
+This is the same generation `octoctl octo init` offers when it finds no
+recipients: a post-quantum `age` keypair in
+`~/.config/octocompose/identities/<name>.key` (`0600`) with its public key in
+`~/.config/octocompose/recipients/<name>.pub` (`0644`). An existing identity
+is never overwritten.
+
+Pass `--classic` to generate a legacy X25519 identity instead - for
+deployments whose recipients stay classic, such as YubiKey hardware keys
+(PIV and FIDO2 have no post-quantum operation). Generation refuses when
+either file of the pair already exists, so a leftover `.pub` without its
+identity never collects a second key line.
+
+When the working directory (or `-P <dir>`) is a deployment, the public key is
+also pinned to `octocompose/recipients/<name>.pub` in that deployment, so its
+secrets are encrypted for the new identity; run
+`octoctl octo secrets rekey` afterwards to re-encrypt existing secrets.
+
 ## Hardware keys (`age-plugin-yubikey`)
 
 `octoctl` supports `age` hardware plugins such as
@@ -142,6 +166,12 @@ octoctl octo secrets rekey secrets/db_password.age
 - **Per-scope isolation:** Root `secrets/**/*.age` files are re-encrypted for
   global recipients only, while `octocompose/targets/<target>/secrets/**/*.age`
   files are re-encrypted for global + that target's recipients.
+- **All-or-nothing recipient kinds:** One `age` file holds either an
+  all-post-quantum (`age1pq1...`) or an all-classic (`age1...`, `ssh-...`,
+  `age1yubikey1...`) recipient set - mixing is refused, because the file would
+  only be as strong as the classic recipient. Hardware recipients such as
+  YubiKeys are classic (PIV has no post-quantum operation), so rotate or remove
+  them before pinning a post-quantum recipient into the deployment.
 - **All-or-nothing preflight:** Every secret in scope is decrypted and
   re-encrypted in memory before any file on disk is atomically replaced
   (`0600`). If any file fails to decrypt or verify, zero files are modified.

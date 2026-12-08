@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"filippo.io/age"
@@ -404,15 +405,42 @@ func TestRecipientsEncryptAndGenerateSecret(t *testing.T) {
 	_, err = secrets.GenerateSecret("hex:0")
 	require.Error(t, err)
 
-	// GenerateDefaultIdentity creates identities/default.key and recipients/default.pub and round-trips.
+	// GenerateIdentity creates identities/<name>.key and recipients/<name>.pub and round-trips.
 	cfgHome := t.TempDir()
-	rec, idPath, recPath, err := secrets.GenerateDefaultIdentity(cfgHome)
+	rec, idPath, recPath, err := secrets.GenerateIdentity(cfgHome, "default", false)
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(cfgHome, "octocompose", "identities", "default.key"), idPath)
 	require.Equal(t, filepath.Join(cfgHome, "octocompose", "recipients", "default.pub"), recPath)
 	require.FileExists(t, idPath)
 	require.FileExists(t, recPath)
 	require.NotNil(t, rec)
+
+	// With classic it generates a legacy X25519 recipient instead of a hybrid one.
+	classicHome := t.TempDir()
+	_, classicIDPath, classicRecPath, err := secrets.GenerateIdentity(classicHome, "legacy", true)
+	require.NoError(t, err)
+	classicPub, err := os.ReadFile(classicRecPath)
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(strings.TrimSpace(string(classicPub)), "age1"))
+	require.False(t, strings.Contains(string(classicPub), "age1pq1"), "expected a classic age1 recipient")
+	require.FileExists(t, classicIDPath)
+
+	// An existing identity is never overwritten, and invalid names are rejected.
+	_, _, _, err = secrets.GenerateIdentity(cfgHome, "default", false) //nolint:dogsled // only the error matters
+	require.ErrorContains(t, err, "identity default already exists")
+	for _, name := range []string{"", ".", "..", "a/b", `a\b`, "/abs"} {
+		_, _, _, err = secrets.GenerateIdentity(cfgHome, name, false) //nolint:dogsled // only the error matters
+		require.ErrorContains(t, err, "invalid identity name", "name %q", name)
+	}
+
+	// A leftover recipient file without its identity blocks regeneration instead
+	// of stacking a second key line into it.
+	orphanHome := t.TempDir()
+	orphanRecDir := filepath.Join(orphanHome, "octocompose", "recipients")
+	require.NoError(t, os.MkdirAll(orphanRecDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(orphanRecDir, "orphan.pub"), []byte("age1stub-never-parsed\n"), 0o644))
+	_, _, _, err = secrets.GenerateIdentity(orphanHome, "orphan", false) //nolint:dogsled // only the error matters
+	require.ErrorContains(t, err, "recipient orphan already exists")
 
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	t.Setenv("OCTOCOMPOSE_AGE_RECIPIENTS", "")

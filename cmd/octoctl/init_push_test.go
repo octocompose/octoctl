@@ -404,6 +404,67 @@ services: {
 	require.Contains(t, string(rendered.YAML), "SILENT: keep-commented")
 }
 
+func TestIsExplicitEmpty(t *testing.T) {
+	require.True(t, isExplicitEmpty(`""`))
+	require.True(t, isExplicitEmpty("''"))
+	require.False(t, isExplicitEmpty(""))
+	require.False(t, isExplicitEmpty("prod-"))
+	require.False(t, isExplicitEmpty(`"`))
+}
+
+func TestOctoInitPromptClearsStringDefault(t *testing.T) {
+	for _, answer := range []string{"''", `""`} {
+		t.Run(answer, func(t *testing.T) {
+			workDir := t.TempDir()
+			chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
+			require.NoError(t, os.MkdirAll(chartDir, 0o750))
+			require.NoError(t, os.MkdirAll(filepath.Join(workDir, "charts", "cue.mod"), 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(workDir, "charts", "cue.mod", "module.cue"),
+				[]byte("module: \"example.com/demo/charts\"\nlanguage: {\n\tversion: \"v0.18.0\"\n}\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(chartDir, "chart.cue"),
+				[]byte("package demo\n\nmeta: {\n\tname: \"demo\"\n\tappVersion: \"1.0.0\"\n}\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(chartDir, "config.cue"), []byte(`package demo
+
+values: {
+	prefix: *"demo-" | string @init(prompt)
+}
+`), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(chartDir, "services.cue"), []byte(`package demo
+
+services: "\(values.prefix)app": {
+	image: *"docker.io/library/nginx:1.27" | string
+}
+`), 0o600))
+
+			deployDir := filepath.Join(workDir, "deploy")
+			// Format, project, operator, podman connection, then the cleared prefix.
+			answers := strings.Join([]string{"yaml", "clear-demo", "podman", "local", answer}, "\n") + "\n"
+
+			var out bytes.Buffer
+			eng := octo.NewEngine(workDir, []string{"octo", "init", "./charts/demo/v1.0.0/r1", deployDir})
+			eng.GlobalConfigPath = ""
+			eng.In = strings.NewReader(answers)
+			eng.Out = &out
+			eng.Err = &bytes.Buffer{}
+
+			require.NoError(t, run(context.Background(), eng))
+			require.Contains(t, out.String(), "values.prefix [demo-]: ")
+
+			composeBytes, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
+			require.NoError(t, err)
+			require.Contains(t, string(composeBytes), "prefix: \"\"")
+
+			rendered, err := render.Build(context.Background(), render.Options{
+				Cwd:    deployDir,
+				Target: "default@podman",
+				DryRun: true,
+			})
+			require.NoError(t, err)
+			require.Contains(t, string(rendered.YAML), "\n  app:\n")
+		})
+	}
+}
+
 func TestOctoInitGuidesOrCreatesAgeIdentity(t *testing.T) {
 	makeChart := func(t *testing.T) (string, string) {
 		t.Helper()
@@ -495,6 +556,40 @@ services: {
 		require.Contains(t, out.String(), "Skipped secret encryption")
 		require.FileExists(t, filepath.Join(deployDir, "compose.yaml"))
 		require.FileExists(t, filepath.Join(deployDir, ".gitignore"))
+		require.NoFileExists(t, filepath.Join(deployDir, "secrets", "api_token.age"))
+	})
+
+	t.Run("mixed recipients fail before pinning", func(t *testing.T) {
+		cfgHome := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", cfgHome)
+		t.Setenv("OCTOCOMPOSE_AGE_RECIPIENTS", "")
+		t.Setenv("OCTOCOMPOSE_AGE_KEY", "")
+		t.Setenv("OCTOCOMPOSE_AGE_KEY_FILE", "")
+
+		pqID, err := age.GenerateHybridIdentity()
+		require.NoError(t, err)
+		classicID, err := age.GenerateX25519Identity() //nolint:staticcheck // classic recipient for the mix test
+		require.NoError(t, err)
+		recDir := filepath.Join(cfgHome, "octocompose", "recipients")
+		require.NoError(t, os.MkdirAll(recDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(recDir, "pq.pub"), []byte(pqID.Recipient().String()+"\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(recDir, "yubi.pub"), []byte(classicID.Recipient().String()+"\n"), 0o644))
+
+		workDir, chartRef := makeChart(t)
+		deployDir := filepath.Join(workDir, "deploy")
+
+		var out bytes.Buffer
+		eng := octo.NewEngine(workDir, []string{"octo", "init", "--yes", "--format", "yaml", "-o", "podman", chartRef, deployDir})
+		eng.GlobalConfigPath = ""
+		eng.In = strings.NewReader("sec-demo\n")
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+
+		err = run(context.Background(), eng)
+		require.ErrorIs(t, err, secrets.ErrMixedRecipients)
+		require.Contains(t, err.Error(), "pq.pub")
+		require.Contains(t, err.Error(), "yubi.pub")
+		require.NoDirExists(t, filepath.Join(deployDir, "octocompose", "recipients"))
 		require.NoFileExists(t, filepath.Join(deployDir, "secrets", "api_token.age"))
 	})
 }

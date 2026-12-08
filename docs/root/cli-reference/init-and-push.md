@@ -60,7 +60,8 @@ For Git chart references, `octo init`:
    `--yes` defaults), writing `x-octocompose.extensions` when non-empty.
 6. Walks the effective chart's `values` CUE schema, prompting only for required
    fields of the base chart and enabled extensions, and emitting defaults as
-   comments.
+   comments. A blank answer keeps the prompted default; answering `""` or `''`
+   sets an explicitly empty string.
 7. Runs chart secret generators/prompts (`x-octocompose.generate` / `prompt`)
    for the base chart and enabled extensions, writing encrypted
    `secrets/<name>.age` files.

@@ -1026,11 +1026,23 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, format 
 		if promptErr != nil {
 			return promptErr
 		}
+		// PromptLine returns the default for a blank line, so "" and '' are the
+		// escape hatches for clearing a pre-filled string default.
+		if kind == cue.StringKind && isExplicitEmpty(input) {
+			input = ""
+		}
 		formatted := formatPromptedValue(input, kind, format)
 		*lines = append(*lines, fmt.Sprintf("%s%s: %s", indent, name, formatted))
 	}
 
 	return nil
+}
+
+// isExplicitEmpty reports whether a prompt answer asks for an explicitly empty
+// string. A blank line keeps the default, so an explicit empty value is entered
+// as a pair of double or single quotes.
+func isExplicitEmpty(input string) bool {
+	return input == `""` || input == "''"
 }
 
 func initPromptAttr(fv cue.Value) (bool, string) {
@@ -1224,7 +1236,7 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 			return nil
 		}
 
-		rec, createdIDPath, createdRecPath, genErr := secrets.GenerateDefaultIdentity("")
+		rec, createdIDPath, createdRecPath, genErr := secrets.GenerateIdentity("", "default", false)
 		if genErr != nil {
 			return genErr
 		}
@@ -1236,6 +1248,10 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 			Raw:       fmt.Sprint(rec),
 			Source:    createdRecPath,
 		})
+	}
+
+	if err := secrets.CheckRecipientMix(loadedRecs); err != nil {
+		return err
 	}
 
 	_, _ = fmt.Fprintf(eng.Out, "Encrypting secrets for %d recipient(s):\n", len(loadedRecs))
