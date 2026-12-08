@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -24,7 +25,13 @@ func (e *Engine) Exec(ctx context.Context, dir string, extraEnv []string, name s
 	cmd.Stdin = e.In
 	cmd.Stdout = e.Out
 	cmd.Stderr = e.Err
-	cmd.Env = mergeEnv(os.Environ(), extraEnv)
+	// envSecrets were filtered against os.Environ by SetEnvSecrets, so they
+	// only fill variables the user has not set themselves.
+	extra := extraEnv
+	if len(e.envSecrets) > 0 {
+		extra = append(slices.Clone(e.envSecrets), extraEnv...)
+	}
+	cmd.Env = mergeEnv(os.Environ(), extra)
 
 	err := cmd.Start()
 	if err != nil {
@@ -99,6 +106,36 @@ func ProjectExistsInJSON(data []byte, project string) (bool, error) {
 			return false, fmt.Errorf("parsing compose ls JSON stream: %w", err)
 		}
 		if entry.Name == project {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+// HasEnvSecrets reports whether composeFile declares top-level secrets with an environment: source.
+func HasEnvSecrets(composeFile string) (bool, error) {
+	data, err := os.ReadFile(composeFile)
+	if err != nil {
+		return false, fmt.Errorf("reading %s: %w", composeFile, err)
+	}
+
+	var doc yaml.Node
+	err = yaml.Unmarshal(data, &doc)
+	if err != nil {
+		return false, fmt.Errorf("parsing %s: %w", composeFile, err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return false, nil
+	}
+
+	secrets := yamlMapVal(doc.Content[0], "secrets")
+	if secrets == nil || secrets.Kind != yaml.MappingNode {
+		return false, nil
+	}
+	for i := 0; i+1 < len(secrets.Content); i += 2 {
+		env := yamlMapVal(secrets.Content[i+1], "environment")
+		if env != nil && env.Kind == yaml.ScalarNode && strings.TrimSpace(env.Value) != "" {
 			return true, nil
 		}
 	}

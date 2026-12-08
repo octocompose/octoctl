@@ -50,6 +50,32 @@ When `octoctl` materializes secrets for a target `<name>@<operator>`:
 `octoctl octo config show` and `octoctl octo config diff` run in dry mode and
 **never** decrypt or print secret values.
 
+## Environment secrets (`environment:`)
+
+For apps that cannot read a secret file, a managed secret can be injected as an
+environment variable instead:
+
+```yaml
+secrets:
+  db_password:
+    environment: "DB_PASSWORD"
+    x-octocompose:
+      generate: "urlsafe:32"
+```
+
+At deploy time (`up`, `down`, `exec`, ...), `octoctl` decrypts
+`secrets/db_password.age` (same per-target lookup rules as `file:`) and passes
+`DB_PASSWORD` in the operator process environment, so `${DB_PASSWORD}`
+interpolation in the rendered `compose.yaml` resolves inside the operator. The
+plaintext never lands in `builds/<target>/<project>/compose.yaml`. If the
+variable is already set in your shell, `octoctl` keeps your value and prints a
+warning.
+
+Caveat: environment variables are visible via `/proc/<pid>/environ` to the
+same user and to root. Prefer `file:` secrets with a `*_FILE` variable where
+the app supports it. `external: true` and unmanaged `environment:` secrets
+(those without `x-octocompose`) are left to your shell.
+
 ## Recipients (public keys, in-repo)
 
 Recipients determine who can decrypt secrets encrypted by `octoctl octo init`.

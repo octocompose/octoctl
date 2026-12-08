@@ -795,6 +795,90 @@ secrets:
 	require.ErrorIs(t, err, secrets.ErrNoIdentities)
 }
 
+func TestBuildEnvironmentSecrets(t *testing.T) {
+	id, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+
+	cwd := t.TempDir()
+	writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: envsec
+services:
+  app:
+    image: nginx:1.27
+    environment:
+      DB_PASSWORD: "${DB_PASSWORD}"
+    secrets: [db_password]
+secrets:
+  db_password:
+    environment: "DB_PASSWORD"
+    x-octocompose:
+      generate: "urlsafe:32"
+  shell_provided:
+    environment: "SHELL_PROVIDED"
+  ext_secret:
+    environment: "EXT_SECRET"
+    external: true
+`)
+
+	secretPath := filepath.Join(cwd, "secrets", "db_password.age")
+	require.NoError(t, os.MkdirAll(filepath.Dir(secretPath), 0o750))
+	require.NoError(t, os.WriteFile(secretPath, encryptSecret(t, []byte("s3cr3t-value"), id.Recipient()), 0o600))
+
+	idOpts := &secrets.IdentityOptions{InlineKey: id.String()}
+
+	// Dry-run decrypts nothing.
+	dryRes, err := render.Build(context.Background(), render.Options{
+		Cwd:             cwd,
+		Target:          "default@incus",
+		DryRun:          true,
+		IdentityOptions: idOpts,
+	})
+	require.NoError(t, err)
+	require.Empty(t, dryRes.EnvSecrets)
+
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:             cwd,
+		Target:          "default@incus",
+		IdentityOptions: idOpts,
+	})
+	require.NoError(t, err)
+
+	// Only the managed environment: secret is decrypted; unmanaged and
+	// external ones stay untouched.
+	require.Equal(t, map[string]string{"DB_PASSWORD": "s3cr3t-value"}, res.EnvSecrets)
+
+	// ${DB_PASSWORD} stays in the YAML for operator-side interpolation and
+	// the plaintext appears neither in memory output nor on disk.
+	require.Contains(t, string(res.YAML), "${DB_PASSWORD}")
+	require.NotContains(t, string(res.YAML), "s3cr3t-value")
+	buildYAML, err := os.ReadFile(res.ComposeFile)
+	require.NoError(t, err)
+	require.Contains(t, string(buildYAML), "${DB_PASSWORD}")
+	require.NotContains(t, string(buildYAML), "s3cr3t-value")
+	require.NoFileExists(t, filepath.Join(filepath.Dir(res.ComposeFile), "secrets", "db_password"))
+}
+
+func TestBuildSecretFileAndEnvironmentConflict(t *testing.T) {
+	cwd := t.TempDir()
+	writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: conflict
+services:
+  app:
+    image: nginx:1.27
+    secrets: [db_password]
+secrets:
+  db_password:
+    file: ./secrets/db_password
+    environment: "DB_PASSWORD"
+`)
+
+	_, err := render.Build(context.Background(), render.Options{
+		Cwd:    cwd,
+		Target: "default@incus",
+	})
+	require.ErrorIs(t, err, render.ErrSecretSourceConflict)
+}
+
 func TestBuildRelativeChartInvariantAndNegatedTag(t *testing.T) {
 	base := t.TempDir()
 	chartRepo := filepath.Join(base, "charts")

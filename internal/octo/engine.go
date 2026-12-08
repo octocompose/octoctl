@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/octocompose/octoctl/internal/config"
@@ -60,6 +62,10 @@ type Engine struct {
 	Err              io.Writer
 	GlobalConfigPath string
 	CacheDir         string
+
+	// envSecrets holds decrypted environment: secrets as KEY=VAL entries,
+	// filtered against the process environment by SetEnvSecrets.
+	envSecrets []string
 
 	before map[Class]HookFunc
 	after  map[Class]HookFunc
@@ -150,6 +156,32 @@ func (e *Engine) TargetDir(target string) string {
 	return filepath.Join(e.Cwd, "octocompose", "targets", target)
 }
 
+// SetEnvSecrets records decrypted environment: secrets as KEY=VAL entries for
+// operator execs. A variable already present in the process environment keeps
+// its value; a warning is written to e.Err.
+func (e *Engine) SetEnvSecrets(envSecrets map[string]string) {
+	e.envSecrets = nil
+	if len(envSecrets) == 0 {
+		return
+	}
+
+	present := make(map[string]bool)
+	for _, kv := range os.Environ() {
+		name, _, ok := strings.Cut(kv, "=")
+		if ok {
+			present[name] = true
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(envSecrets)) {
+		if present[name] {
+			_, _ = fmt.Fprintf(e.Err, "warning: %s is already set; keeping the environment value instead of the managed secret\n", name)
+			continue
+		}
+		e.envSecrets = append(e.envSecrets, name+"="+envSecrets[name])
+	}
+}
+
 // Render evaluates config, chart, and secrets for target and writes builds/<target>/<project>/compose.yaml.
 func (e *Engine) Render(ctx context.Context, target string) (string, error) {
 	res, err := render.Build(ctx, render.Options{
@@ -161,6 +193,8 @@ func (e *Engine) Render(ctx context.Context, target string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+
+	e.SetEnvSecrets(res.EnvSecrets)
 
 	return res.ComposeFile, nil
 }
@@ -187,7 +221,15 @@ func (e *Engine) EnsureRendered(ctx context.Context, target string) (string, err
 				}
 			}
 			if found != "" {
-				return found, nil
+				hasEnv, scanErr := HasEnvSecrets(found)
+				if scanErr != nil {
+					return "", scanErr
+				}
+				if !hasEnv {
+					return found, nil
+				}
+				// environment: secrets are decrypted per invocation, so fall
+				// through to a fresh render instead of reusing the build.
 			}
 		}
 	}

@@ -10,9 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
 	"github.com/stretchr/testify/require"
 
 	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/secrets"
 )
 
 func TestEngineHooksOrderAndAbort(t *testing.T) {
@@ -136,6 +138,70 @@ services:
 	require.Contains(t, string(data), "image: nginx:1.27")
 }
 
+func TestEnsureRenderedRerendersEnvSecrets(t *testing.T) {
+	id, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+
+	t.Setenv("OCTOCOMPOSE_AGE_KEY", id.String())
+	t.Setenv("OCTOCOMPOSE_AGE_KEY_FILE", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	cwd := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yaml"), []byte(`
+name: demo
+services:
+  app:
+    image: nginx:1.27
+    environment:
+      DB_PASSWORD: "${DB_PASSWORD}"
+secrets:
+  db_password:
+    environment: "DB_PASSWORD"
+    x-octocompose:
+      generate: "urlsafe:32"
+`), 0o600))
+
+	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "secrets"), 0o750))
+	err = secrets.WriteEncryptedSecret(
+		filepath.Join(cwd, "secrets", "db_password.age"),
+		[]byte("managed-secret"),
+		[]age.Recipient{id.Recipient()},
+	)
+	require.NoError(t, err)
+
+	eng := octo.NewEngine(cwd, nil)
+	eng.GlobalConfigPath = ""
+	var stderr bytes.Buffer
+	eng.Err = &stderr
+
+	composePath, err := eng.EnsureRendered(context.Background(), "default@incus")
+	require.NoError(t, err)
+
+	// The decrypted secret reaches the operator process env; the rendered
+	// compose keeps the ${DB_PASSWORD} interpolation placeholder.
+	var stdout bytes.Buffer
+	eng.Out = &stdout
+	err = eng.Exec(context.Background(), cwd, nil, "/bin/sh", "-c", `printf '%s' "$DB_PASSWORD"`)
+	require.NoError(t, err)
+	require.Equal(t, "managed-secret", stdout.String())
+	data, err := os.ReadFile(composePath)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "${DB_PASSWORD}")
+	require.NotContains(t, string(data), "managed-secret")
+
+	// A cached build that still declares an environment: secret is not reused;
+	// EnsureRendered re-renders so the secret is decrypted again.
+	marked := "# cached\nname: demo\nsecrets:\n  db_password:\n    environment: \"DB_PASSWORD\"\n"
+	require.NoError(t, os.WriteFile(composePath, []byte(marked), 0o600))
+	reused, err := eng.EnsureRendered(context.Background(), "default@incus")
+	require.NoError(t, err)
+	require.Equal(t, composePath, reused)
+	data, err = os.ReadFile(reused)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "# cached")
+}
+
 func TestEngineExecAndExecOutput(t *testing.T) {
 	cwd := t.TempDir()
 	var stdout, stderr bytes.Buffer
@@ -158,6 +224,42 @@ func TestEngineExecAndExecOutput(t *testing.T) {
 	out, err := octo.ExecOutput(context.Background(), cwd, []string{"PROBE_ENV=ok"}, "/bin/sh", "-c", `printf '%s' "$PROBE_ENV"`)
 	require.NoError(t, err)
 	require.Equal(t, "ok", string(out))
+}
+
+func TestEngineExecWithEnvSecrets(t *testing.T) {
+	cwd := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	eng := octo.NewEngine(cwd, nil)
+	eng.Out = &stdout
+	eng.Err = &stderr
+
+	t.Setenv("DB_PASSWORD", "user-set")
+
+	eng.SetEnvSecrets(map[string]string{
+		"DB_PASSWORD": "managed-secret",
+		"API_TOKEN":   "token-value",
+	})
+
+	// A variable already set in the shell keeps the user's value and warns;
+	// the remaining secret is injected into the operator process.
+	require.Contains(t, stderr.String(), "DB_PASSWORD")
+	require.NotContains(t, stderr.String(), "managed-secret")
+	err := eng.Exec(context.Background(), cwd, nil, "/bin/sh", "-c", `printf '%s|%s' "$DB_PASSWORD" "$API_TOKEN"`)
+	require.NoError(t, err)
+	require.Equal(t, "user-set|token-value", stdout.String())
+
+	// extraEnv still overrides everything, as before.
+	stdout.Reset()
+	err = eng.Exec(context.Background(), cwd, []string{"API_TOKEN=extra-wins"}, "/bin/sh", "-c", `printf '%s' "$API_TOKEN"`)
+	require.NoError(t, err)
+	require.Equal(t, "extra-wins", stdout.String())
+
+	// Setting no secrets clears previous entries.
+	eng.SetEnvSecrets(nil)
+	stdout.Reset()
+	err = eng.Exec(context.Background(), cwd, nil, "/bin/sh", "-c", `printf '%s' "${API_TOKEN:-unset}"`)
+	require.NoError(t, err)
+	require.Equal(t, "unset", stdout.String())
 }
 
 func TestProjectExistsInJSON(t *testing.T) {

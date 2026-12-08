@@ -10,9 +10,10 @@ Compose runtimes you already run - `incus-compose`, `nerdctl compose`,
 name: my-app
 
 x-octocompose:
-  chart: octocompose.dev/apps/penpot@v2.5.4/r1
-  values:
-    public_uri: https://penpot.example.com
+  charts:
+    - chart: octocompose.dev/apps/penpot
+      values:
+        public_uri: https://penpot.example.com
 
 services:
   web:

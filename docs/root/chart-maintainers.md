@@ -226,6 +226,12 @@ networks: app: {}
 
 - Supported `x-octocompose.generate` formats: `urlsafe:<len>`, `password:<len>`,
   and `hex:<len>`.
+- Apps that cannot read secret files can use an `environment:` secret instead:
+  `db_password: { environment: "DB_PASSWORD", "x-octocompose": generate: "urlsafe:32" }`
+  makes `octoctl` inject the decrypted value as `DB_PASSWORD` into the operator
+  process at deploy time, so the service can reference `${DB_PASSWORD}`. The
+  `file:` pattern (with a `*_FILE` variable in the app) remains recommended;
+  `environment:` values are visible via `/proc/<pid>/environ`.
 - For engine-specific overrides, add a sibling file with a CUE build attribute
   before `package`, e.g. `services.incus.cue` starting with `@if(incus)`.
 - For upgrade migrations, attach `x-octocompose.init` hooks to a service:

@@ -37,6 +37,9 @@ var ErrRemoteChart = errors.New("remote chart reference requires local checkout"
 // ErrUnknownExtension reports a chart extension name not found under extensions/.
 var ErrUnknownExtension = errors.New("unknown chart extension")
 
+// ErrSecretSourceConflict reports a secret declaring both file and environment sources.
+var ErrSecretSourceConflict = errors.New("secret declares both file and environment sources")
+
 // Options configures a render.Build invocation.
 type Options struct {
 	Cwd              string
@@ -67,7 +70,7 @@ type InitHook struct {
 	On        string
 }
 
-// Result holds the rendered Compose project name, YAML output, output file path, and extracted hooks.
+// Result holds the rendered Compose project name, YAML output, output file path, extracted hooks, and decrypted environment secrets.
 type Result struct {
 	Project     string
 	ComposeFile string
@@ -75,6 +78,9 @@ type Result struct {
 	Charts      []Chart
 	Octoctl     config.Octoctl
 	InitHooks   []InitHook
+	// EnvSecrets maps environment variable names to decrypted plaintext of managed
+	// secrets declared with `environment:`; nil on dry-run builds.
+	EnvSecrets map[string]string
 }
 
 // chartSpec is one parsed x-octocompose.charts entry.
@@ -193,8 +199,9 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 	normalizeHostPaths(root, cwd)
 
 	var materialized []secretArtifact
+	var envSecrets map[string]string
 	if !opts.DryRun {
-		materialized, err = resolveAndReadSecrets(root, cwd, opts.Target, effectiveOctoctl.Age.Identities, opts.IdentityOptions)
+		materialized, envSecrets, err = resolveAndReadSecrets(root, cwd, opts.Target, effectiveOctoctl.Age.Identities, opts.IdentityOptions)
 		if err != nil {
 			return Result{}, err
 		}
@@ -235,6 +242,7 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		Charts:      chartInfos,
 		Octoctl:     effectiveOctoctl,
 		InitHooks:   initHooks,
+		EnvSecrets:  envSecrets,
 	}, nil
 }
 
@@ -975,15 +983,16 @@ func resolveAndReadSecrets(
 	target string,
 	configIdentityFiles []string,
 	identityOverride *secrets.IdentityOptions,
-) ([]secretArtifact, error) {
+) ([]secretArtifact, map[string]string, error) {
 	secretsNode := mapValue(root, "secrets")
 	if secretsNode == nil || secretsNode.Kind != yaml.MappingNode {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	var identities []age.Identity
 	identitiesLoaded := false
 	var artifacts []secretArtifact
+	var envSecrets map[string]string
 
 	for i := 0; i+1 < len(secretsNode.Content); i += 2 {
 		name := secretsNode.Content[i].Value
@@ -992,14 +1001,37 @@ func resolveAndReadSecrets(
 			continue
 		}
 
-		fileNode := mapValue(sec, "file")
-		if fileNode == nil || fileNode.Kind != yaml.ScalarNode || fileNode.Value == "" {
+		if isExternalSecret(sec) {
 			continue
 		}
 
-		resolved, err := secrets.Resolve(cwd, target, fileNode.Value)
+		fileNode := mapValue(sec, "file")
+		envNode := mapValue(sec, "environment")
+		hasFile := fileNode != nil && fileNode.Kind == yaml.ScalarNode && fileNode.Value != ""
+		hasEnv := envNode != nil && envNode.Kind == yaml.ScalarNode && envNode.Value != ""
+
+		if hasFile && hasEnv {
+			return nil, nil, fmt.Errorf("%w: secret %s", ErrSecretSourceConflict, name)
+		}
+		if !hasFile && !hasEnv {
+			continue
+		}
+
+		secretPath := ""
+		if hasFile {
+			secretPath = fileNode.Value
+		} else {
+			// Unmanaged environment: secrets are read from the user's shell by
+			// the operator; only managed ones keep encrypted material on disk.
+			if mapValue(sec, "x-octocompose") == nil {
+				continue
+			}
+			secretPath = "secrets/" + name
+		}
+
+		resolved, err := secrets.Resolve(cwd, target, secretPath)
 		if err != nil {
-			return nil, fmt.Errorf("resolving secret %s: %w", name, err)
+			return nil, nil, fmt.Errorf("resolving secret %s: %w", name, err)
 		}
 
 		if resolved.Encrypted && !identitiesLoaded {
@@ -1009,24 +1041,41 @@ func resolveAndReadSecrets(
 			}
 			identities, err = secrets.LoadIdentities(idOpts)
 			if err != nil {
-				return nil, fmt.Errorf("loading age identities: %w", err)
+				return nil, nil, fmt.Errorf("loading age identities: %w", err)
 			}
 			identitiesLoaded = true
 		}
 
 		plain, err := secrets.ReadSecret(resolved, identities)
 		if err != nil {
-			return nil, fmt.Errorf("reading secret %s: %w", name, err)
+			return nil, nil, fmt.Errorf("reading secret %s: %w", name, err)
 		}
 
-		artifacts = append(artifacts, secretArtifact{
-			name: name,
-			data: plain,
-		})
-		fileNode.Value = "./secrets/" + name
+		if hasFile {
+			artifacts = append(artifacts, secretArtifact{
+				name: name,
+				data: plain,
+			})
+			fileNode.Value = "./secrets/" + name
+			continue
+		}
+
+		if envSecrets == nil {
+			envSecrets = make(map[string]string)
+		}
+		envSecrets[envNode.Value] = string(plain)
 	}
 
-	return artifacts, nil
+	return artifacts, envSecrets, nil
+}
+
+// isExternalSecret reports whether a secret node declares external: with a truthy value.
+func isExternalSecret(sec *yaml.Node) bool {
+	ext := mapValue(sec, "external")
+	if ext == nil {
+		return false
+	}
+	return ext.Kind != yaml.ScalarNode || ext.Value != "false"
 }
 
 func extractInitHooks(root *yaml.Node) []InitHook {
