@@ -16,6 +16,6 @@ The plan $arguments
 
 ## Task
 
-Read `git diff`. For each change, ask what it is for. One question per change.
+Read `git diff`. For each change, print a question "what it is for". One question per change.
 Do not answer your own questions. If every change has an obvious purpose, say
 nothing.
