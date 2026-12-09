@@ -205,7 +205,7 @@ func TestResolveUnknownHostNoAuth(t *testing.T) {
 	t.Setenv("OCTOCOMPOSE_FORGE_TYPE", "gitea")
 	t.Setenv("OCTOCOMPOSE_FORGE_API", "https://gitea.example.com")
 	t.Setenv("GITHUB_TOKEN", "")
-	t.Setenv("FORGE_TOKEN", "")
+	t.Setenv("OCTOCOMPOSE_FORGE_TOKEN", "")
 	t.Setenv("GITEA_TOKEN", "")
 	t.Setenv("FORGEJO_TOKEN", "")
 
@@ -225,7 +225,7 @@ func TestResolveTokenPrecedence(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(binDir, "gh"), []byte(ghScript), 0o755))
 	t.Setenv("PATH", binDir)
 	t.Setenv("GITHUB_TOKEN", "env-github-token")
-	t.Setenv("FORGE_TOKEN", "forge-token")
+	t.Setenv("OCTOCOMPOSE_FORGE_TOKEN", "forge-token")
 	t.Setenv("GITLAB_TOKEN", "gitlab-token")
 
 	// gh first.
@@ -237,12 +237,12 @@ func TestResolveTokenPrecedence(t *testing.T) {
 	tok, src = forge.ResolveToken(context.Background(), "github.com", "github")
 	require.Equal(t, "env-github-token", tok)
 	require.Equal(t, "GITHUB_TOKEN", src)
-	// FORGE_TOKEN before provider-specific tokens.
+	// OCTOCOMPOSE_FORGE_TOKEN before provider-specific tokens.
 	tok, src = forge.ResolveToken(context.Background(), "gitlab.example.com", "gitlab")
 	require.Equal(t, "forge-token", tok)
-	require.Equal(t, "FORGE_TOKEN", src)
+	require.Equal(t, "OCTOCOMPOSE_FORGE_TOKEN", src)
 	// Provider-specific token last.
-	t.Setenv("FORGE_TOKEN", "")
+	t.Setenv("OCTOCOMPOSE_FORGE_TOKEN", "")
 	tok, src = forge.ResolveToken(context.Background(), "gitlab.example.com", "gitlab")
 	require.Equal(t, "gitlab-token", tok)
 	require.Equal(t, "GITLAB_TOKEN", src)
@@ -250,7 +250,7 @@ func TestResolveTokenPrecedence(t *testing.T) {
 
 func TestResolveTokenNoSources(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN", "FORGE_TOKEN", "GITLAB_TOKEN", "GITEA_TOKEN", "FORGEJO_TOKEN", "BITBUCKET_TOKEN"} {
+	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN", "OCTOCOMPOSE_FORGE_TOKEN", "GITLAB_TOKEN", "GITEA_TOKEN", "FORGEJO_TOKEN", "BITBUCKET_TOKEN"} {
 		t.Setenv(k, "")
 	}
 	tok, src := forge.ResolveToken(context.Background(), "github.com", "github")

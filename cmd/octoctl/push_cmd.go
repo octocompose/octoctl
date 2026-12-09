@@ -237,8 +237,10 @@ func runPush(ctx context.Context, eng *octo.Engine, args pushArgs) error {
 // never prompts and keeps the chart.
 func maybeDeleteLocalChart(eng *octo.Engine, versionDir string, gitPath string) error {
 	interactive := true
-	if f, ok := eng.In.(*os.File); ok {
-		if fi, statErr := f.Stat(); statErr == nil && fi.Mode()&os.ModeCharDevice == 0 {
+	f, ok := eng.In.(*os.File)
+	if ok {
+		fi, statErr := f.Stat()
+		if statErr == nil && fi.Mode()&os.ModeCharDevice == 0 {
 			interactive = false
 		}
 	}
@@ -306,7 +308,8 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 	// The forge check is best-effort for reads: on any forge error (e.g. a
 	// rejected API token in CI) fall through to the git fetch + ls-tree check,
 	// which uses the same remote via git credentials.
-	if target, err := forge.Resolve(ctx, remoteURL, forge.ResolveOpts{RequireAuth: false}); err == nil {
+	target, err := forge.Resolve(ctx, remoteURL, forge.ResolveOpts{RequireAuth: false})
+	if err == nil {
 		exists, checkErr := target.PathExistsOnBranch(ctx, branch, relDir)
 		if checkErr == nil {
 			if exists {
@@ -317,7 +320,7 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 		}
 	}
 
-	_, err := runGitCLI(ctx, repoRoot, "fetch", "--no-tags", remote)
+	_, err = runGitCLI(ctx, repoRoot, "fetch", "--no-tags", remote)
 	if err != nil {
 		return fmt.Errorf("fetching remote %s: %w", remote, err)
 	}

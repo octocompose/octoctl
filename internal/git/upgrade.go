@@ -7,8 +7,7 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-// PlanUpgrade computes the ordered stepped upgrade path from current through available versions up to goal.
-// Steps hit the latest release of each intermediate major series before crossing to the next major.
+// PlanUpgrade computes the ordered stepped upgrade path from current to goal, crossing majors via the latest release of each series.
 func PlanUpgrade(current Version, available []Version, goal Version) ([]Version, error) {
 	if current.Semver == "" || current.Revision < 1 {
 		return nil, fmt.Errorf("%w: current version %q must include <semver>/r<N>", ErrInvalidVersion, current.String())

@@ -62,7 +62,7 @@ keeping trust domains isolated per chart repository.
 Pins one or more SSH public keys for `<repo>` (e.g.
 `github.com/octocompose/charts`). `<source>` may be:
 
-- `github:<username>` — fetches signing keys from GitHub's
+- `github:<username>` - fetches signing keys from GitHub's
   `/users/{username}/ssh_signing_keys`, prints fingerprints for confirmation,
   and saves one `.pub` file per key.
 - A path to a local `.pub` file.

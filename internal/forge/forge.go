@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -15,13 +16,16 @@ import (
 	forgegitea "github.com/git-pkgs/forge/gitea"
 	forgegithub "github.com/git-pkgs/forge/github"
 	forgegitlab "github.com/git-pkgs/forge/gitlab"
+	ghapi "github.com/google/go-github/v82/github"
 )
 
 var (
 	// ErrNoForge reports a remote URL that does not map to a detectable forge.
 	ErrNoForge = errors.New("no forge detected for remote")
 	// ErrNoAuth reports a detectable forge with no token resolved.
-	ErrNoAuth = errors.New("no forge token available (tried gh auth token, GITHUB_TOKEN, FORGE_TOKEN, provider tokens)")
+	ErrNoAuth = errors.New("no forge token available (tried gh auth token, GITHUB_TOKEN, OCTOCOMPOSE_FORGE_TOKEN, provider tokens)")
+	// ErrUnknownForge reports an OCTOCOMPOSE_FORGE_TYPE value with no backend.
+	ErrUnknownForge = errors.New("unknown forge type")
 )
 
 // PRInfo is the normalized pull request metadata octoctl needs.
@@ -54,9 +58,7 @@ type ResolveOpts struct {
 	RequireAuth bool
 }
 
-// Resolve maps a git remote URL to a forge Target. Known hosts get their
-// default backend; unknown hosts use OCTOCOMPOSE_FORGE_TYPE +
-// OCTOCOMPOSE_FORGE_API, falling back to forge auto-detection.
+// Resolve maps a git remote URL to a forge Target; unknown hosts use OCTOCOMPOSE_FORGE_TYPE + OCTOCOMPOSE_FORGE_API, falling back to auto-detection.
 func Resolve(ctx context.Context, remoteURL string, opts ResolveOpts) (*Target, error) {
 	host, owner, repo, err := forges.ParseRepoURL(remoteURL)
 	if err != nil || host == "" || owner == "" || repo == "" {
@@ -84,7 +86,12 @@ func Resolve(ctx context.Context, remoteURL string, opts ResolveOpts) (*Target, 
 		return nil, fmt.Errorf("%w (host %s)", ErrNoAuth, host)
 	}
 
-	return &Target{Host: host, Owner: owner, Repo: repo, Forge: newBackend(forgeType, base, token), TokenSource: source}, nil
+	backend, err := newBackend(forgeType, base, token)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Target{Host: host, Owner: owner, Repo: repo, Forge: backend, TokenSource: source}, nil
 }
 
 // NewTarget builds a Target directly around an existing forge backend (tests).
@@ -96,7 +103,8 @@ func NewTarget(host, owner, repo string, f forges.Forge) *Target {
 func knownForge(host string) (forgeType string, base string) {
 	switch host {
 	case "github.com":
-		if api := strings.TrimSpace(os.Getenv("OCTOCOMPOSE_GITHUB_API")); api != "" {
+		api := strings.TrimSpace(os.Getenv("OCTOCOMPOSE_GITHUB_API"))
+		if api != "" {
 			return "github", api
 		}
 		return "github", ""
@@ -110,55 +118,61 @@ func knownForge(host string) (forgeType string, base string) {
 	return "", ""
 }
 
-func newBackend(forgeType string, base string, token string) forges.Forge {
+func newBackend(forgeType string, base string, token string) (forges.Forge, error) {
 	switch forgeType {
 	case "github":
 		if base == "" {
-			return forgegithub.New(token, nil)
+			return forgegithub.New(token, nil), nil
 		}
-		return forgegithub.NewWithBase(base, token, nil)
+		return forgegithub.NewWithBase(base, token, nil), nil
 	case "gitlab":
-		return forgegitlab.New(base, token, nil)
+		return forgegitlab.New(base, token, nil), nil
 	case "gitea", "forgejo":
-		return forgegitea.New(base, token, nil)
+		return forgegitea.New(base, token, nil), nil
 	case "bitbucket":
-		return forgebitbucket.New(token, nil)
+		return forgebitbucket.New(token, nil), nil
 	}
-	return nil
+	return nil, fmt.Errorf("%w %q (set OCTOCOMPOSE_FORGE_TYPE to github, gitlab, gitea, forgejo, or bitbucket)", ErrUnknownForge, forgeType)
 }
 
-// ResolveToken resolves the API token for a host and reports its source:
-// gh CLI first, GITHUB_TOKEN second (GitHub hosts), then FORGE_TOKEN, then
-// provider-specific env tokens. Returns ("", "") when nothing resolves.
+// ResolveToken resolves the API token for a host and reports its source: gh CLI first, GITHUB_TOKEN second (GitHub hosts), then OCTOCOMPOSE_FORGE_TOKEN, then provider-specific env tokens.
 func ResolveToken(ctx context.Context, host string, forgeType string) (string, string) {
-	if tok := ghAuthToken(ctx, host); tok != "" {
+	tok := ghAuthToken(ctx, host)
+	if tok != "" {
 		return tok, "gh auth token"
 	}
 	if forgeType == "github" {
-		if tok := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); tok != "" {
+		tok := strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+		if tok != "" {
 			return tok, "GITHUB_TOKEN"
 		}
-		if tok := strings.TrimSpace(os.Getenv("GH_TOKEN")); tok != "" {
+		tok = strings.TrimSpace(os.Getenv("GH_TOKEN"))
+		if tok != "" {
 			return tok, "GH_TOKEN"
 		}
 	}
-	if tok := strings.TrimSpace(os.Getenv("FORGE_TOKEN")); tok != "" {
-		return tok, "FORGE_TOKEN"
+	tok = strings.TrimSpace(os.Getenv("OCTOCOMPOSE_FORGE_TOKEN"))
+	if tok != "" {
+		return tok, "OCTOCOMPOSE_FORGE_TOKEN"
 	}
 	switch forgeType {
 	case "gitlab":
-		if tok := strings.TrimSpace(os.Getenv("GITLAB_TOKEN")); tok != "" {
+		tok := strings.TrimSpace(os.Getenv("GITLAB_TOKEN"))
+		if tok != "" {
 			return tok, "GITLAB_TOKEN"
 		}
 	case "gitea", "forgejo":
-		if tok := strings.TrimSpace(os.Getenv("GITEA_TOKEN")); tok != "" {
+		tok := strings.TrimSpace(os.Getenv("GITEA_TOKEN"))
+		if tok != "" {
 			return tok, "GITEA_TOKEN"
 		}
-		if tok := strings.TrimSpace(os.Getenv("FORGEJO_TOKEN")); tok != "" {
+		tok = strings.TrimSpace(os.Getenv("FORGEJO_TOKEN"))
+		if tok != "" {
 			return tok, "FORGEJO_TOKEN"
 		}
 	case "bitbucket":
-		if tok := strings.TrimSpace(os.Getenv("BITBUCKET_TOKEN")); tok != "" {
+		tok := strings.TrimSpace(os.Getenv("BITBUCKET_TOKEN"))
+		if tok != "" {
 			return tok, "BITBUCKET_TOKEN"
 		}
 	}
@@ -206,7 +220,7 @@ func (t *Target) OpenPR(ctx context.Context, head string, base string, title str
 	}
 
 	// 401 means the token itself was rejected (revoked/expired/wrong value).
-	if strings.Contains(err.Error(), "401") {
+	if isUnauthorized(err) {
 		return nil, fmt.Errorf("creating PR %s -> %s on %s/%s: 401 Bad credentials - the token from %s was rejected (check `gh auth status` / the workflow's token secret; underlying error: %w)",
 			head, base, t.Owner, t.Repo, t.TokenSource, err)
 	}
@@ -248,6 +262,19 @@ func (t *Target) PathExistsOnBranch(ctx context.Context, branch string, path str
 		return false, err
 	}
 	return true, nil
+}
+
+// isUnauthorized reports whether err is an HTTP 401 from any forge backend.
+func isUnauthorized(err error) bool {
+	var httpErr *forges.HTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.StatusCode == http.StatusUnauthorized
+	}
+	var ghErr *ghapi.ErrorResponse
+	if errors.As(err, &ghErr) {
+		return ghErr.Response != nil && ghErr.Response.StatusCode == http.StatusUnauthorized
+	}
+	return false
 }
 
 func toPRInfo(pr *forges.PullRequest) *PRInfo {

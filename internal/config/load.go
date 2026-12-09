@@ -180,8 +180,7 @@ func MergeOctoctl(base Octoctl, override Octoctl) Octoctl {
 	return out
 }
 
-// LoadDeploymentOctoctl reads x-octocompose.octoctl from compose.yaml (with optional overlay)
-// or compose.cue in dir without requiring a chart checkout. Missing compose files return an empty Octoctl.
+// LoadDeploymentOctoctl reads x-octocompose.octoctl from the compose file in dir; missing compose files return an empty Octoctl.
 func LoadDeploymentOctoctl(dir string, operator string) (Octoctl, error) {
 	in, err := Discover(dir, operator)
 	if err != nil {

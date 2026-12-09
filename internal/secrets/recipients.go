@@ -44,14 +44,13 @@ func Recipients(loaded []LoadedRecipient) []age.Recipient {
 // ErrMixedRecipients reports a recipient set that mixes post-quantum and classic age keys.
 var ErrMixedRecipients = errors.New("recipients mix post-quantum and classic age keys")
 
-// CheckRecipientMix returns ErrMixedRecipients naming the post-quantum and classic
-// recipients when both kinds are present: age refuses to encrypt a file for a mixed
-// set, since it would only be as strong as the classic recipient.
+// CheckRecipientMix returns ErrMixedRecipients when both post-quantum and classic recipients are present (age refuses mixed sets).
 func CheckRecipientMix(loaded []LoadedRecipient) error {
 	var postQuantum []string
 	var classic []string
 	for _, lr := range loaded {
-		if _, ok := lr.Recipient.(*age.HybridRecipient); ok {
+		_, ok := lr.Recipient.(*age.HybridRecipient)
+		if ok {
 			postQuantum = append(postQuantum, lr.Name)
 			continue
 		}
@@ -65,8 +64,7 @@ func CheckRecipientMix(loaded []LoadedRecipient) error {
 		ErrMixedRecipients, strings.Join(postQuantum, ", "), strings.Join(classic, ", "))
 }
 
-// PinRecipient writes a public recipient key into <destDir>/octocompose/recipients/<lr.Name>
-// and returns the relative path written.
+// PinRecipient writes a public recipient key under <destDir>/octocompose/recipients/ and returns the relative path written.
 func PinRecipient(destDir string, lr LoadedRecipient) (string, error) {
 	name := strings.TrimSpace(lr.Name)
 	if name == "" {
@@ -109,7 +107,8 @@ func DefaultRecipientOptions(cwd string, target string, configRecipients []strin
 	envRecip = strings.TrimSpace(envRecip)
 	if envRecip != "" {
 		for _, line := range strings.Split(envRecip, "\n") {
-			if trimmed := strings.TrimSpace(line); trimmed != "" {
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" {
 				opts.Inline = append(opts.Inline, trimmed)
 			}
 		}
@@ -168,10 +167,7 @@ func LoadRecipients(opts RecipientOptions) ([]LoadedRecipient, error) {
 	return recipients, nil
 }
 
-// GenerateIdentity generates a new age identity in
-// <configDir>/octocompose/identities/<name>.key (0600) and saves its public key to
-// <configDir>/octocompose/recipients/<name>.pub (0644). With classic it generates a
-// legacy X25519 identity instead of the default post-quantum hybrid.
+// GenerateIdentity generates a new age identity and recipient files under <configDir>/octocompose; classic selects a legacy X25519 identity.
 func GenerateIdentity(configDir string, name string, classic bool) (age.Recipient, string, string, error) {
 	if name == "" || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
 		return nil, "", "", fmt.Errorf("invalid identity name %q", name)
@@ -197,30 +193,41 @@ func GenerateIdentity(configDir string, name string, classic bool) (age.Recipien
 	}
 
 	identitiesPath := filepath.Join(identitiesDir, name+".key")
-	if _, err := os.Stat(identitiesPath); err == nil {
+	_, statErr := os.Stat(identitiesPath)
+	if statErr == nil {
 		return nil, "", "", fmt.Errorf("identity %s already exists (%s)", name, identitiesPath)
 	}
+	if !errors.Is(statErr, os.ErrNotExist) {
+		return nil, "", "", fmt.Errorf("checking identity %s: %w", identitiesPath, statErr)
+	}
 	recipientsPath := filepath.Join(recipientsDir, name+".pub")
-	if _, err := os.Stat(recipientsPath); err == nil {
+	_, statErr = os.Stat(recipientsPath)
+	if statErr == nil {
 		return nil, "", "", fmt.Errorf("recipient %s already exists (%s)", name, recipientsPath)
 	}
+	if !errors.Is(statErr, os.ErrNotExist) {
+		return nil, "", "", fmt.Errorf("checking recipient %s: %w", recipientsPath, statErr)
+	}
 
-	var id interface{ String() string }
+	var id interface {
+		age.Identity
+		String() string
+	}
 	var rec age.Recipient
 	if classic {
 		xid, genErr := age.GenerateX25519Identity() //nolint:staticcheck // --classic intentionally generates a non-post-quantum identity
+		if genErr != nil {
+			return nil, "", "", fmt.Errorf("generating age identity: %w", genErr)
+		}
 		id = xid
 		rec = xid.Recipient()
-		if genErr != nil {
-			return nil, "", "", fmt.Errorf("generating age identity: %w", genErr)
-		}
 	} else {
 		hid, genErr := age.GenerateHybridIdentity()
-		id = hid
-		rec = hid.Recipient()
 		if genErr != nil {
 			return nil, "", "", fmt.Errorf("generating age identity: %w", genErr)
 		}
+		id = hid
+		rec = hid.Recipient()
 	}
 
 	pub := fmt.Sprint(rec)
@@ -320,8 +327,7 @@ func WriteEncryptedSecret(path string, plaintext []byte, recipients []age.Recipi
 	return nil
 }
 
-// GenerateSecret produces a cryptographically random secret matching "<kind>:<length>".
-// Supported kinds are "urlsafe", "password", and "hex".
+// GenerateSecret produces a cryptographically random secret matching "<kind>:<length>" (urlsafe, password, hex).
 func GenerateSecret(spec string) (string, error) {
 	kind, rawLen, ok := strings.Cut(strings.TrimSpace(spec), ":")
 	if !ok {

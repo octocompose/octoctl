@@ -247,7 +247,8 @@ func pickFirstAvailableTarget(ctx context.Context, targets []string, ops []Opera
 }
 
 func withProbeTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
-	if _, hasDeadline := ctx.Deadline(); hasDeadline {
+	_, hasDeadline := ctx.Deadline()
+	if hasDeadline {
 		return ctx, func() {}
 	}
 

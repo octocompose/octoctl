@@ -246,7 +246,8 @@ func applyRevocations(signers []Signer, revocations map[string]revocationEntry) 
 		pubNames[s.Name] = struct{}{}
 	}
 	for pubRel := range revocations {
-		if _, ok := pubNames[pubRel]; !ok {
+		_, ok := pubNames[pubRel]
+		if !ok {
 			return nil, fmt.Errorf("%w: orphan revocation %s.revoked without matching .pub", ErrInvalidRevocation, pubRel)
 		}
 	}

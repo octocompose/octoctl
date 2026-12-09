@@ -17,7 +17,7 @@ leafwiki_last_author_id: system
 # Configuration
 
 Every `octoctl` deployment uses standard Compose filenames with all OctoCompose
-settings tucked under a top-level `x-octocompose:` block — keeping every YAML
+settings tucked under a top-level `x-octocompose:` block - keeping every YAML
 file 100% valid against the standard Compose Specification JSON Schema in
 editors and YAML LSPs.
 
@@ -35,7 +35,7 @@ Compose order:
 ### Per-engine YAML overlays
 
 When using YAML, `octoctl` automatically overlays `<stem>.<operator>.<ext>` on
-top of the base file when present — for example `compose.incus.yaml`,
+top of the base file when present - for example `compose.incus.yaml`,
 `compose.podman.yaml`, `docker-compose.docker.yaml`, or `compose.nerdctl.yaml`.
 
 Overlay merging uses explicit override semantics: maps merge recursively, while

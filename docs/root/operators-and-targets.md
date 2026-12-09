@@ -16,7 +16,7 @@ leafwiki_last_author_id: system
 
 # Operators and Targets
 
-`octoctl` compiles four Compose operators directly into the binary — no external
+`octoctl` compiles four Compose operators directly into the binary - no external
 operator plugins or downloads required.
 
 ## Built-in operators
@@ -110,7 +110,7 @@ When you run `octoctl` (for target `<name>`, defaulting to `default`):
 
 `octo init` gitignores both `builds/` and `octocompose/` by default. Teams using
 GitOps can un-ignore `octocompose/` with care to share `sources/`, `signers/`,
-`recipients/`, `targets/*/versions/`, and encrypted `targets/*/secrets/*.age` —
+`recipients/`, `targets/*/versions/`, and encrypted `targets/*/secrets/*.age` -
 reviewing host-specific target vars like `remote` and ensuring no plaintext
 secrets are placed under `targets/*/secrets/`. Per-host overrides always work
 via engine environment variables.

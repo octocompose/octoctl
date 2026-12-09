@@ -170,7 +170,8 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 						return err
 					}
 
-					if _, discErr := config.Discover(eng.Cwd, ""); discErr == nil {
+					_, discErr := config.Discover(eng.Cwd, "")
+					if discErr == nil {
 						rel, pinErr := secrets.PinRecipient(eng.Cwd, secrets.LoadedRecipient{
 							Recipient: rec,
 							Name:      name + ".pub",
@@ -188,7 +189,8 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 						// A load failure here is not fatal: the pin already happened.
 						warnLoaded, warnErr := secrets.LoadRecipients(secrets.DefaultRecipientOptions(eng.Cwd, "", nil))
 						if warnErr == nil {
-							if mixErr := secrets.CheckRecipientMix(warnLoaded); mixErr != nil {
+							mixErr := secrets.CheckRecipientMix(warnLoaded)
+							if mixErr != nil {
 								_, err = fmt.Fprintf(eng.Out, "note: %v\n", mixErr)
 							}
 						}

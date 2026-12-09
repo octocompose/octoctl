@@ -332,7 +332,8 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 				}
 				spec := chartSpec{Ref: ref}
 
-				if extVal := el.LookupPath(cue.ParsePath("extensions")); extVal.Exists() {
+				extVal := el.LookupPath(cue.ParsePath("extensions"))
+				if extVal.Exists() {
 					extIter, err := extVal.List()
 					if err != nil {
 						return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.charts entry extensions: %w", err)
@@ -346,7 +347,8 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 					}
 				}
 
-				if v := el.LookupPath(cue.ParsePath("values")); v.Exists() {
+				v := el.LookupPath(cue.ParsePath("values"))
+				if v.Exists() {
 					spec.Values = v
 					spec.HasValues = true
 				}
@@ -399,7 +401,8 @@ func legacyXOctoFieldErr(field string) error {
 func liftCompose(cueCtx *cue.Context, val cue.Value) cue.Value {
 	lifted := cueCtx.CompileString("{}")
 	for _, key := range composeKeys {
-		if v := val.LookupPath(cue.ParsePath(key)); v.Exists() {
+		v := val.LookupPath(cue.ParsePath(key))
+		if v.Exists() {
 			lifted = lifted.FillPath(cue.ParsePath(key), v)
 		}
 	}
@@ -424,7 +427,8 @@ func checkDuplicateNames(specs []chartSpec, fragments []cue.Value) error {
 			}
 			for iter.Next() {
 				name := iter.Selector().Unquoted()
-				if j, ok := seen[name]; ok {
+				j, ok := seen[name]
+				if ok {
 					return fmt.Errorf("charts[%d] (%s) and charts[%d] (%s) both define %s %q",
 						j, specs[j].Ref, i, specs[i].Ref, strings.TrimSuffix(key, "s"), name)
 				}
@@ -469,7 +473,8 @@ func loadCharts(
 	var repoOrder []string
 
 	for i, spec := range specs {
-		if dir, ok := chartDirs[spec.Ref]; ok {
+		dir, ok := chartDirs[spec.Ref]
+		if ok {
 			val, err := LoadChartDir(cueCtx, dir, operator, spec.Extensions)
 			if err != nil {
 				return nil, err
@@ -496,7 +501,8 @@ func loadCharts(
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrRemoteChart, err)
 		}
-		if _, ok := byRepo[ref.Repo]; !ok {
+		_, ok = byRepo[ref.Repo]
+		if !ok {
 			repoOrder = append(repoOrder, ref.Repo)
 		}
 		byRepo[ref.Repo] = append(byRepo[ref.Repo], remoteSpec{idx: i, ref: ref})
@@ -549,7 +555,8 @@ func loadCharts(
 			repoDir := git.RepoCacheDir(cacheDir, repo)
 			if !git.HasCommit(ctx, repoDir, pin.Revision) {
 				cloneURL := pin.URL
-				if rewritten := config.RewriteRepo(repo, repoRewrites); rewritten != repo {
+				rewritten := config.RewriteRepo(repo, repoRewrites)
+				if rewritten != repo {
 					cloneURL = git.ResolveCloneURL(repo, repoRewrites)
 				}
 				repoDir, _, _, err = git.Sync(ctx, cacheDir, repo, cloneURL, pin.Branch)

@@ -152,7 +152,8 @@ func chartInitCommand(eng *octo.Engine) *cli.Command {
 func initVendorModule(ctx context.Context, eng *octo.Engine, dir string, module string, moduleSet bool, force bool, dryRun bool) error {
 	octoDir := filepath.Join(dir, filepath.FromSlash(git.ModuleRootPrefix))
 
-	if info, statErr := os.Stat(octoDir); statErr == nil && info.IsDir() {
+	info, statErr := os.Stat(octoDir)
+	if statErr == nil && info.IsDir() {
 		entries, readErr := os.ReadDir(octoDir)
 		if readErr != nil {
 			return fmt.Errorf("reading %s: %w", octoDir, readErr)
@@ -346,7 +347,8 @@ func initChart(ctx context.Context, eng *octo.Engine, dir string, module string,
 	// A chart sitting at the module root (vendor octo/ layout) takes its name
 	// from the repository directory, not from the octo/ folder itself.
 	chartName := sanitizeChartName(filepath.Base(appDir))
-	if relApp, relErr := filepath.Rel(repoRoot, appDir); foundRoot && relErr == nil && relApp == "." {
+	relApp, relErr := filepath.Rel(repoRoot, appDir)
+	if foundRoot && relErr == nil && relApp == "." {
 		chartName = sanitizeChartName(filepath.Base(filepath.Dir(repoRoot)))
 	}
 	if dryRun {
@@ -371,7 +373,7 @@ func initChart(ctx context.Context, eng *octo.Engine, dir string, module string,
 		return fmt.Errorf("creating chart dir %s: %w", dir, err)
 	}
 
-	relApp, err := filepath.Rel(repoRoot, appDir)
+	relApp, err = filepath.Rel(repoRoot, appDir)
 	if err != nil {
 		relApp = chartName
 	}
@@ -502,7 +504,8 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 	// A destination that already has a compose file is an existing deployment:
 	// adding a chart instead of refusing (or wiping with --force).
 	if !force {
-		if _, discErr := config.Discover(destDir, ""); discErr == nil {
+		_, discErr := config.Discover(destDir, "")
+		if discErr == nil {
 			return addChartToDeployment(ctx, eng, cmd, destDir, targetName, explicitOp, dryRun)
 		} else if !errors.Is(discErr, config.ErrNotFound) {
 			return discErr
@@ -1260,16 +1263,27 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 		indent = strings.Repeat("\t", baseLevels+len(path)+2)
 	}
 
+	type field struct {
+		name string
+		fv   cue.Value
+	}
+	var fields []field
 	for iter.Next() {
-		name := iter.Selector().Unquoted()
-		fv := iter.Value()
+		fields = append(fields, field{name: iter.Selector().Unquoted(), fv: iter.Value()})
+	}
+
+	emit := func(f field) error {
+		name := f.name
+		fv := f.fv
 		childPath := append(append([]string(nil), path...), name)
 		label := "values." + strings.Join(childPath, ".")
 
 		// @init(on="values.x.y") gates this field on an already-answered value.
 		fieldCommentAll := commentAll
-		if dep, ok := initOnAttr(fv); ok && !commentAll {
-			if v, answered := answers[strings.TrimPrefix(dep, "values.")]; answered && v != "true" {
+		dep, hasDep := initOnAttr(fv)
+		if hasDep && !commentAll {
+			v, answered := answers[strings.TrimPrefix(dep, "values.")]
+			if answered && !strings.EqualFold(v, "true") {
 				fieldCommentAll = true
 			}
 		}
@@ -1281,7 +1295,7 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 				return err
 			}
 			if len(childLines) == 0 {
-				continue
+				return nil
 			}
 
 			allCommented := true
@@ -1310,7 +1324,7 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 					*lines = append(*lines, fmt.Sprintf("%s}", indent))
 				}
 			}
-			continue
+			return nil
 		}
 
 		forcePrompt, attrDefault := initPromptAttr(fv)
@@ -1328,7 +1342,7 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 			} else {
 				*lines = append(*lines, fmt.Sprintf("%s// %s: %s", indent, name, rendered))
 			}
-			continue
+			return nil
 		}
 		if hasDef && defVal.IsConcrete() && !forcePrompt {
 			rendered := formatScalarValue(defVal, format)
@@ -1337,10 +1351,13 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 			} else {
 				*lines = append(*lines, fmt.Sprintf("%s// %s: %s", indent, name, rendered))
 			}
-			continue
+			return nil
 		}
-		if fv.IsConcrete() && !forcePrompt {
-			continue
+		if fv.IsConcrete() {
+			answers[strings.TrimPrefix(label, "values.")] = formatScalarValue(fv, "yaml")
+			if !forcePrompt {
+				return nil
+			}
 		}
 
 		promptDefault := attrDefault
@@ -1354,7 +1371,8 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 
 		for _, doc := range fv.Doc() {
 			for _, line := range strings.Split(strings.TrimSpace(doc.Text()), "\n") {
-				if t := strings.TrimSpace(line); t != "" {
+				t := strings.TrimSpace(line)
+				if t != "" {
 					_, _ = fmt.Fprintf(eng.Out, "# %s\n", t)
 				}
 			}
@@ -1371,6 +1389,38 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 		formatted := formatPromptedValue(input, kind, format)
 		answers[strings.TrimPrefix(label, "values.")] = input
 		*lines = append(*lines, fmt.Sprintf("%s%s: %s", indent, name, formatted))
+		return nil
+	}
+
+	// Defer fields whose @init(on=...) dependency is not answered yet, so
+	// gating does not depend on CUE's lexical field order.
+	pending := fields
+	for len(pending) > 0 {
+		var deferred []field
+		for _, f := range pending {
+			dep, hasDep := initOnAttr(f.fv)
+			_, answered := answers[strings.TrimPrefix(dep, "values.")]
+			if hasDep && !answered {
+				deferred = append(deferred, f)
+				continue
+			}
+			err = emit(f)
+			if err != nil {
+				return err
+			}
+		}
+		if len(deferred) == len(pending) {
+			// No dependency was answered in this sweep (missing or non-scalar
+			// "on" path); emit the rest without gating.
+			for _, f := range deferred {
+				err = emit(f)
+				if err != nil {
+					return err
+				}
+			}
+			break
+		}
+		pending = deferred
 	}
 
 	return nil
@@ -1421,7 +1471,8 @@ func collectStringOptions(n ast.Node, opts *[]string) {
 		}
 	case *ast.BasicLit:
 		if n.Kind == token.STRING {
-			if s, err := strconv.Unquote(n.Value); err == nil {
+			s, err := strconv.Unquote(n.Value)
+			if err == nil {
 				*opts = append(*opts, s)
 			}
 		}
@@ -1456,7 +1507,8 @@ func initOnAttr(fv cue.Value) (string, bool) {
 		return "", false
 	}
 	for i := 0; i < attr.NumArgs(); i++ {
-		if key, val := attr.Arg(i); key == "on" {
+		key, val := attr.Arg(i)
+		if key == "on" {
 			return val, true
 		}
 	}
@@ -1589,14 +1641,19 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 
 		var task secretTask
 		task.name = name
-		if genVal := xOcto.LookupPath(cue.MakePath(cue.Str("generate"))); genVal.Exists() {
+		genVal := xOcto.LookupPath(cue.MakePath(cue.Str("generate")))
+		if genVal.Exists() {
 			task.generate, _ = genVal.String()
 		}
-		if promptVal := xOcto.LookupPath(cue.MakePath(cue.Str("prompt"))); promptVal.Exists() {
+		promptVal := xOcto.LookupPath(cue.MakePath(cue.Str("prompt")))
+		if promptVal.Exists() {
 			if promptVal.Kind() == cue.StringKind {
 				task.promptMsg, _ = promptVal.String()
-			} else if b, bErr := promptVal.Bool(); bErr == nil && b {
-				task.promptMsg = name
+			} else {
+				b, bErr := promptVal.Bool()
+				if bErr == nil && b {
+					task.promptMsg = name
+				}
 			}
 		}
 		if task.generate != "" || task.promptMsg != "" {
@@ -1658,7 +1715,8 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 		})
 	}
 
-	if err := secrets.CheckRecipientMix(loadedRecs); err != nil {
+	err = secrets.CheckRecipientMix(loadedRecs)
+	if err != nil {
 		return err
 	}
 
@@ -1815,7 +1873,8 @@ func resolveSigningPublicKey(signingKey string) (string, error) {
 	if trimmed == "" {
 		return "", fmt.Errorf("git user.signingkey is not configured")
 	}
-	if literal, ok := strings.CutPrefix(trimmed, "key::"); ok {
+	literal, ok := strings.CutPrefix(trimmed, "key::")
+	if ok {
 		return strings.TrimSpace(literal), nil
 	}
 
@@ -1832,7 +1891,8 @@ func resolveSigningPublicKey(signingKey string) (string, error) {
 		if err != nil {
 			continue
 		}
-		if _, parseErr := trust.ParseSigner("key.pub", data); parseErr == nil {
+		_, parseErr := trust.ParseSigner("key.pub", data)
+		if parseErr == nil {
 			return strings.TrimSpace(string(data)), nil
 		}
 	}
@@ -2022,7 +2082,8 @@ func validateExampleWithChart(ctx context.Context, chartDir string, exampleFile 
 			} `yaml:"charts"`
 		} `yaml:"x-octocompose"`
 	}
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	err = yaml.Unmarshal(data, &doc)
+	if err != nil {
 		return fmt.Errorf("parsing example %s: %w", exampleFile, err)
 	}
 

@@ -33,7 +33,8 @@ const (
 func skipE2E(t *testing.T) {
 	t.Helper()
 
-	if v, _ := os.LookupEnv(EnvE2E); v == "" {
+	v, _ := os.LookupEnv(EnvE2E)
+	if v == "" {
 		t.Skip("remote end-to-end test: set " + EnvE2E + "=1, or run `just test-e2e`")
 	}
 }
@@ -251,7 +252,8 @@ func ensurePodmanSocket(t *testing.T) {
 		runtimeDir = fmt.Sprintf("/run/user/%d", os.Getuid())
 	}
 	sock := filepath.Join(runtimeDir, "podman", "podman.sock")
-	if _, err := os.Stat(sock); err == nil {
+	_, err := os.Stat(sock)
+	if err == nil {
 		return
 	}
 
@@ -262,7 +264,8 @@ func ensurePodmanSocket(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(sock); err == nil {
+		_, err := os.Stat(sock)
+		if err == nil {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)

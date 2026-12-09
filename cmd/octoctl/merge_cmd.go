@@ -219,7 +219,8 @@ func runMerge(ctx context.Context, eng *octo.Engine, args mergeArgs) error {
 	// worktree. Remotes without a detectable forge skip it (zero metadata).
 	var prMeta forge.PRInfo
 	if ownerRepo != "" && forgeURL != "" && !strings.HasPrefix(forgeURL, "file://") {
-		if target, resolveErr := forge.Resolve(ctx, forgeURL, forge.ResolveOpts{RequireAuth: false}); resolveErr == nil {
+		target, resolveErr := forge.Resolve(ctx, forgeURL, forge.ResolveOpts{RequireAuth: false})
+		if resolveErr == nil {
 			meta, metaErr := target.GetPR(ctx, prID)
 			if metaErr != nil {
 				return fmt.Errorf("fetching PR #%d metadata: %w", prID, metaErr)
@@ -506,7 +507,8 @@ func extractHostAndOwnerRepo(repo string) (string, string) {
 
 func parseRepoFromGitURL(rawURL string) (string, string) {
 	trimmed := strings.TrimSpace(rawURL)
-	if after, ok := strings.CutPrefix(trimmed, "git@"); ok {
+	after, ok := strings.CutPrefix(trimmed, "git@")
+	if ok {
 		host, p, hasColon := strings.Cut(after, ":")
 		if hasColon && host != "" {
 			return host, strings.TrimSuffix(strings.Trim(p, "/"), ".git")
@@ -524,10 +526,12 @@ func parseRepoFromGitURL(rawURL string) (string, string) {
 }
 
 func resolveMergeBaseBranch(ctx context.Context, repoDir string, remote string, explicitBase string, prBase string) string {
-	if b := strings.TrimSpace(explicitBase); b != "" {
+	b := strings.TrimSpace(explicitBase)
+	if b != "" {
 		return b
 	}
-	if b := strings.TrimSpace(prBase); b != "" {
+	b = strings.TrimSpace(prBase)
+	if b != "" {
 		return b
 	}
 
@@ -579,7 +583,8 @@ func verifyFFCommits(ctx context.Context, workDir string, baseSHA string, fetchH
 			return trust.VerifiedCommit{}, fmt.Errorf("fast-forward requires all PR commits to be signed by a trusted signer: %w", err)
 		}
 
-		if _, touchedSigners := signersCommits[sha]; touchedSigners {
+		_, touchedSigners := signersCommits[sha]
+		if touchedSigners {
 			updated, loadErr := trust.LoadSignersFromGitTree(ctx, workDir, sha, modPrefix)
 			if loadErr != nil {
 				return trust.VerifiedCommit{}, loadErr
@@ -689,8 +694,8 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 }
 
 // parseReleaseEntry splits a git-root-relative path of a newly added file into
-// its chart dir and version. modPrefix "" parses monorepo apps/… paths;
-// otherwise vendor <modPrefix>/vX/rN/… paths.
+// its chart dir and version. modPrefix "" parses monorepo apps/... paths;
+// otherwise vendor <modPrefix>/vX/rN/... paths.
 func parseReleaseEntry(path string, modPrefix string) (string, git.Version, bool) {
 	if modPrefix == "" {
 		_, chartDir, ver, ok := git.ParseChartPath(path)

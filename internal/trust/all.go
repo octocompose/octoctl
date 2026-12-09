@@ -7,8 +7,7 @@ import (
 	"strings"
 )
 
-// RepoVerification summarizes a whole-repository verification: every commit
-// reachable from every ref verified against the signer set active at that commit.
+// RepoVerification summarizes a whole-repository verification against per-commit signer sets.
 type RepoVerification struct {
 	Commits int
 	Refs    int
@@ -16,13 +15,7 @@ type RepoVerification struct {
 	Signers []Signer
 }
 
-// VerifyRepoAll verifies every commit reachable from every ref (branches,
-// remote-tracking refs, tags) in repoDir. Commits are processed oldest-first
-// in topo order; the active signer set is cached and reloaded only on commits
-// that touch signers/. Each commit is checked with the revocation-cutoff rules
-// of verifyCommit (requireActive=false). All failures are collected with
-// errors.Join, each naming the commit SHA. modPrefix is the repo's module-root
-// prefix ("" or "octo"/".octo").
+// VerifyRepoAll verifies every commit reachable from every ref in repoDir oldest-first, reloading the signer set only on signers/ changes, and joins all failures with errors.Join.
 func VerifyRepoAll(ctx context.Context, repoDir string, modPrefix string) (RepoVerification, error) {
 	refsOut, err := runGit(ctx, repoDir, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags")
 	if err != nil {
@@ -35,7 +28,7 @@ func VerifyRepoAll(ctx context.Context, repoDir string, modPrefix string) (RepoV
 		}
 	}
 	if refs == 0 {
-		return RepoVerification{}, fmt.Errorf("%w: repo has no refs", ErrNoSigners)
+		return RepoVerification{}, fmt.Errorf("%w: repo has no refs", ErrEmptyRepo)
 	}
 
 	commitsOut, err := runGit(ctx, repoDir, "rev-list", "--all", "--topo-order", "--reverse")
@@ -49,7 +42,7 @@ func VerifyRepoAll(ctx context.Context, repoDir string, modPrefix string) (RepoV
 		}
 	}
 	if len(commits) == 0 {
-		return RepoVerification{}, fmt.Errorf("%w: repo has no commits", ErrNoSigners)
+		return RepoVerification{}, fmt.Errorf("%w: repo has no commits", ErrEmptyRepo)
 	}
 
 	signersOut, err := runGit(ctx, repoDir, "rev-list", "--all", "--topo-order", "--reverse", "--", signersPath(modPrefix))
@@ -78,7 +71,8 @@ func VerifyRepoAll(ctx context.Context, repoDir string, modPrefix string) (RepoV
 			errs = append(errs, err)
 		}
 
-		if _, touchedSigners := signersCommits[sha]; touchedSigners {
+		_, touchedSigners := signersCommits[sha]
+		if touchedSigners {
 			updated, loadErr := LoadSignersFromGitTree(ctx, repoDir, sha, modPrefix)
 			if loadErr != nil {
 				return RepoVerification{}, loadErr

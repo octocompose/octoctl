@@ -23,14 +23,14 @@ engine.
 
 Only two things are intercepted by `octoctl` itself:
 
-1. **Leading global flags** — `-t`/`--target` and `-o`/`--operator` must appear
+1. **Leading global flags** - `-t`/`--target` and `-o`/`--operator` must appear
    _before_ the subcommand. `octoctl` consumes them and does **not** forward
    them to the engine.
-2. **`octoctl octo ...`** — the `octo` namespace holds all OctoCompose
+2. **`octoctl octo ...`** - the `octo` namespace holds all OctoCompose
    management commands and never reaches the Compose engine.
 
-Everything else — including top-level `--help`/`--version`, engine-global flags
-(`--profile`, `--ansi`), `--` separators, and any flag after the subcommand — is
+Everything else - including top-level `--help`/`--version`, engine-global flags
+(`--profile`, `--ansi`), `--` separators, and any flag after the subcommand - is
 forwarded verbatim to the selected engine:
 
 ```bash

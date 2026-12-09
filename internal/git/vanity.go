@@ -29,20 +29,23 @@ var vanityMemo sync.Map
 
 var vanityHTTPClient = &http.Client{Timeout: 10 * time.Second}
 
-// ResolveRef parses raw like ParseRef, but resolves vanity hosts Go-style via
-// `?octo-get=1` meta discovery: the canonical identity (Repo, pins, signers,
-// cache) comes from the advertised repoRoot, and Ref.Alias records the vanity
-// prefix. Known forges and hosts without a dot never trigger a lookup.
-// Plain HTTP is only allowed for loopback hosts.
+// ResolveRef parses raw like ParseRef but resolves vanity hosts via ?octo-get=1 meta discovery, recording the vanity prefix in Ref.Alias; plain HTTP is allowed for loopback hosts only.
 func ResolveRef(ctx context.Context, raw string, repoRewrites map[string]string) (Ref, error) {
 	trimmed := strings.TrimSpace(raw)
 
 	scheme := "https"
 	pathPart := trimmed
-	if rest, ok := strings.CutPrefix(trimmed, "http://"); ok {
+	rest, ok := strings.CutPrefix(trimmed, "http://")
+	if ok {
 		host := firstSegment(rest)
-		if !isLoopbackHost(host) {
-			return Ref{}, fmt.Errorf("refusing plain-HTTP vanity host %s (HTTPS or loopback only)", host)
+		bare := host
+		h, _, splitErr := net.SplitHostPort(host)
+		if splitErr == nil {
+			bare = h
+		}
+		bare = strings.TrimSuffix(strings.TrimPrefix(bare, "["), "]")
+		if bare != "localhost" && bare != "127.0.0.1" && bare != "::1" {
+			return Ref{}, fmt.Errorf("%w %s (HTTPS or loopback only)", ErrPlainHTTP, host)
 		}
 		scheme = "http"
 		pathPart = rest
@@ -54,13 +57,15 @@ func ResolveRef(ctx context.Context, raw string, repoRewrites map[string]string)
 	}
 
 	// A rewrite rule for the ref's own repo takes precedence over discovery.
-	if rewritten := config.RewriteRepo(ref.Repo, repoRewrites); rewritten != ref.Repo {
+	rewritten := config.RewriteRepo(ref.Repo, repoRewrites)
+	if rewritten != ref.Repo {
 		return ref, nil
 	}
 
 	noVersion := pathPart
 	verPart := ""
-	if idx := strings.LastIndexByte(pathPart, '@'); idx != -1 {
+	idx := strings.LastIndexByte(pathPart, '@')
+	if idx != -1 {
 		noVersion = pathPart[:idx]
 		verPart = pathPart[idx:]
 	}
@@ -97,9 +102,14 @@ func ResolveRef(ctx context.Context, raw string, repoRewrites map[string]string)
 // `<scheme>://<candidate>?octo-get=1`, and returns the first octo-import meta
 // whose prefix equals the requested candidate path.
 func lookupVanity(ctx context.Context, scheme string, path string) (string, string, error) {
-	candidates := vanityCandidates(path)
+	parts := strings.Split(path, "/")
+	var candidates []string
+	for i := len(parts); i >= 1; i-- {
+		candidates = append(candidates, strings.Join(parts[:i], "/"))
+	}
 	for _, candidate := range candidates {
-		if cached, ok := vanityMemo.Load(scheme + "://" + candidate); ok {
+		cached, ok := vanityMemo.Load(scheme + "://" + candidate)
+		if ok {
 			entry, ok := cached.(vanityMemoEntry)
 			if !ok {
 				continue
@@ -118,7 +128,7 @@ func lookupVanity(ctx context.Context, scheme string, path string) (string, stri
 			continue
 		}
 		if vcs != "git" {
-			err := fmt.Errorf("vanity host %s advertises non-git vcs %q", candidate, vcs)
+			err := fmt.Errorf("%w: %s advertises vcs %q", ErrNonGitVCS, candidate, vcs)
 			vanityMemo.Store(scheme+"://"+candidate, vanityMemoEntry{err: err})
 			return "", "", err
 		}
@@ -126,23 +136,13 @@ func lookupVanity(ctx context.Context, scheme string, path string) (string, stri
 		return prefix, repoRoot, nil
 	}
 
-	return "", "", fmt.Errorf("no octo-import meta tag found for %s (tried %s)", path, strings.Join(candidates, ", "))
+	return "", "", fmt.Errorf("%w for %s (tried %s)", ErrNoOctoImport, path, strings.Join(candidates, ", "))
 }
 
 type vanityMemoEntry struct {
 	prefix   string
 	repoRoot string
 	err      error
-}
-
-// vanityCandidates returns path and every ancestor up to the host root.
-func vanityCandidates(path string) []string {
-	parts := strings.Split(path, "/")
-	var out []string
-	for i := len(parts); i >= 1; i-- {
-		out = append(out, strings.Join(parts[:i], "/"))
-	}
-	return out
 }
 
 // fetchOctoImportMeta GETs the ?octo-get=1 page and extracts the first
@@ -221,7 +221,8 @@ func metaAttr(tag string, name string) string {
 // repoRootHostPath converts an advertised repoRoot URL (https://host/path.git
 // or git@host:path.git) into the canonical host path (host/path).
 func repoRootHostPath(repoRoot string) (string, error) {
-	if after, ok := strings.CutPrefix(repoRoot, "git@"); ok {
+	after, ok := strings.CutPrefix(repoRoot, "git@")
+	if ok {
 		host, p, hasColon := strings.Cut(after, ":")
 		if hasColon && host != "" {
 			return host + "/" + strings.TrimSuffix(strings.Trim(p, "/"), ".git"), nil
@@ -230,25 +231,14 @@ func repoRootHostPath(repoRoot string) (string, error) {
 	if strings.Contains(repoRoot, "://") {
 		u, err := url.Parse(repoRoot)
 		if err != nil || u.Host == "" {
-			return "", fmt.Errorf("invalid vanity repoRoot %q", repoRoot)
+			return "", fmt.Errorf("%w %q", ErrInvalidRepoRoot, repoRoot)
 		}
 		return u.Hostname() + "/" + strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git"), nil
 	}
-	return "", fmt.Errorf("invalid vanity repoRoot %q (expected https:// or git@ URL)", repoRoot)
+	return "", fmt.Errorf("%w %q (expected https:// or git@ URL)", ErrInvalidRepoRoot, repoRoot)
 }
 
 func firstSegment(path string) string {
 	seg, _, _ := strings.Cut(path, "/")
 	return seg
-}
-
-// isLoopbackHost reports whether host (optionally with port) is localhost,
-// 127.0.0.1, or [::1]/::1.
-func isLoopbackHost(host string) bool {
-	bare := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		bare = h
-	}
-	bare = strings.TrimSuffix(strings.TrimPrefix(bare, "["), "]")
-	return bare == "localhost" || bare == "127.0.0.1" || bare == "::1"
 }

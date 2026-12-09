@@ -126,7 +126,8 @@ func Rekey(opts RekeyOptions) (RekeyResult, error) {
 		if len(loaded) == 0 {
 			return RekeyResult{}, fmt.Errorf("scope %s: %w", item.scopeLabel, ErrNoRecipients)
 		}
-		if mixErr := CheckRecipientMix(loaded); mixErr != nil {
+		mixErr := CheckRecipientMix(loaded)
+		if mixErr != nil {
 			return RekeyResult{}, fmt.Errorf("recipients for %s: %w", item.scopeLabel, mixErr)
 		}
 		scopeRecipients[item.scopeTarget] = Recipients(loaded)

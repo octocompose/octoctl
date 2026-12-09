@@ -302,7 +302,8 @@ func ClassifyArgs(args []string, overrides map[string]Class) (string, Class) {
 }
 
 func knownClass(cmd string, overrides map[string]Class) (Class, bool) {
-	if class, ok := overrides[cmd]; ok {
+	class, ok := overrides[cmd]
+	if ok {
 		return class, true
 	}
 
@@ -328,7 +329,8 @@ func knownClass(cmd string, overrides map[string]Class) (Class, bool) {
 // PromptLine writes a prompt to e.Out and reads one trimmed line from e.In, falling back to defaultVal.
 // When options are given (e.g. the branches of a CUE string disjunction), they are shown as (a|b|c).
 func (e *Engine) PromptLine(label string, defaultVal string, options ...string) (string, error) {
-	if _, err := fmt.Fprintf(e.Out, "%s", label); err != nil {
+	_, err := fmt.Fprintf(e.Out, "%s", label)
+	if err != nil {
 		return "", err
 	}
 	if len(options) > 0 {
@@ -336,16 +338,19 @@ func (e *Engine) PromptLine(label string, defaultVal string, options ...string) 
 		for i, o := range options {
 			quoted[i] = strconv.Quote(o)
 		}
-		if _, err := fmt.Fprintf(e.Out, " (%s)", strings.Join(quoted, "|")); err != nil {
+		_, err := fmt.Fprintf(e.Out, " (%s)", strings.Join(quoted, "|"))
+		if err != nil {
 			return "", err
 		}
 	}
 	if defaultVal != "" {
-		if _, err := fmt.Fprintf(e.Out, " [%s]", defaultVal); err != nil {
+		_, err := fmt.Fprintf(e.Out, " [%s]", defaultVal)
+		if err != nil {
 			return "", err
 		}
 	}
-	if _, err := fmt.Fprint(e.Out, ": "); err != nil {
+	_, err = fmt.Fprint(e.Out, ": ")
+	if err != nil {
 		return "", err
 	}
 

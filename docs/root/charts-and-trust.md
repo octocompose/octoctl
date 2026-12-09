@@ -17,24 +17,24 @@ leafwiki_last_author_id: system
 # Charts and Trust
 
 OctoCompose distributes charts as plain Git repositories verified with native
-Git SSH signatures (`gpg.format=ssh`) — no OCI chart registry and no GPG.
+Git SSH signatures (`gpg.format=ssh`) - no OCI chart registry and no GPG.
 
 ## Chart references
 
 Chart references follow Go-style paths with an optional `@<version>` suffix:
 
-- `github.com/octocompose/charts/apps/penpot@v2.19.5/r1` — exact SemVer and
+- `github.com/octocompose/charts/apps/penpot@v2.19.5/r1` - exact SemVer and
   packaging revision
-- `github.com/octocompose/charts/apps/penpot@v2.19.5` — latest `r<N>` revision
+- `github.com/octocompose/charts/apps/penpot@v2.19.5` - latest `r<N>` revision
   under `v2.19.5/`
-- `github.com/octocompose/charts/apps/penpot@v2.19.5-beta.1/r1` — prerelease
-- `git.example.com/org/charts.git/apps/penpot@v2.19.5/r1` — self-hosted Git
+- `github.com/octocompose/charts/apps/penpot@v2.19.5-beta.1/r1` - prerelease
+- `git.example.com/org/charts.git/apps/penpot@v2.19.5/r1` - self-hosted Git
   server using `.git` to split repo from subpath
-- `github.com/immich-app/immich/octo@v3.4.2/r1` — vendor repo hosting its chart
+- `github.com/immich-app/immich/octo@v3.4.2/r1` - vendor repo hosting its chart
   under `octo/` (see below)
-- `github.com/immich-app/immich@v3.4.2` — bare ref: the subpath defaults to
+- `github.com/immich-app/immich@v3.4.2` - bare ref: the subpath defaults to
   `octo`, so this resolves to `octo/v3.4.2/r1` in the vendor repo
-- `octocompose.dev/apps/immich@v3.4.2/r1` — vanity ref: `octocompose.dev`
+- `octocompose.dev/apps/immich@v3.4.2/r1` - vanity ref: `octocompose.dev`
   advertises its charts repo via a `?octo-get=1` meta tag (see below)
 
 ### Vanity refs (`?octo-get=1`)
@@ -47,7 +47,7 @@ host root) must return
 equals the requested path. The canonical identity (pins, signers, cache) is the
 repoRoot's host path, so vanity and canonical spellings share trust state.
 Resolutions are never written to disk (one in-process memo per command), and
-vanity hosts must be HTTPS — the only plain-HTTP exception is loopback
+vanity hosts must be HTTPS - the only plain-HTTP exception is loopback
 (`localhost`, `127.0.0.1`, `[::1]`), which is what tests use. The mapping is
 unauthenticated but harmless beyond redirection: fetched content must still
 verify as an SSH-signed commit against the pinned `signers/`.

@@ -75,7 +75,8 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 			}
 
 			var goal git.Version
-			if rawTo := strings.TrimSpace(cmd.String("to")); rawTo != "" {
+			rawTo := strings.TrimSpace(cmd.String("to"))
+			if rawTo != "" {
 				goal, err = git.ParseVersion(rawTo)
 				if err != nil {
 					return err
@@ -197,7 +198,8 @@ func runUpgrade(
 				return err
 			}
 			cloneURL := oldPin.URL
-			if rewritten := config.RewriteRepo(p.ref.Repo, curRes.Octoctl.Repos.Rewrite); rewritten != p.ref.Repo {
+			rewritten := config.RewriteRepo(p.ref.Repo, curRes.Octoctl.Repos.Rewrite)
+			if rewritten != p.ref.Repo {
 				cloneURL = git.ResolveCloneURL(p.ref.Repo, curRes.Octoctl.Repos.Rewrite)
 			}
 			repoDir, branch, newRev, err := git.Sync(ctx, cacheDir, p.ref.Repo, cloneURL, oldPin.Branch)
@@ -288,7 +290,8 @@ func runUpgrade(
 			for _, p := range rp.charts {
 				paths = append(paths, p.subpath+"/"+versions[p].String())
 			}
-			if err := git.Checkout(ctx, rp.repoDir, rp.newRev, paths...); err != nil {
+			err := git.Checkout(ctx, rp.repoDir, rp.newRev, paths...)
+			if err != nil {
 				return err
 			}
 		}
@@ -305,7 +308,8 @@ func runUpgrade(
 				versions[q] = q.curVer
 			}
 			versions[p] = step
-			if err := checkoutFor(versions); err != nil {
+			err := checkoutFor(versions)
+			if err != nil {
 				return fmt.Errorf("preflight checkout %s: %w", step.String(), err)
 			}
 
@@ -334,7 +338,8 @@ func runUpgrade(
 			finalVersions[p] = p.curVer
 		}
 	}
-	if err := checkoutFor(finalVersions); err != nil {
+	err = checkoutFor(finalVersions)
+	if err != nil {
 		return err
 	}
 	finalDirs := make(map[string]string, len(plans))

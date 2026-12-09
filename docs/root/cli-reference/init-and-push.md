@@ -176,7 +176,7 @@ Execution steps:
    the same branch and PR.
 7. Opens the PR via the forge API (GitHub, GitLab, Gitea/Forgejo, Bitbucket
    Cloud through `git-pkgs/forge`). Auth is resolved as `gh auth token` first,
-   `GITHUB_TOKEN` second, then `FORGE_TOKEN`/provider tokens. Remotes without a
+   `GITHUB_TOKEN` second, then `OCTOCOMPOSE_FORGE_TOKEN`/provider tokens. Remotes without a
    detectable forge get the pushed branch plus a manual-PR hint instead.
 8. On an interactive terminal, asks whether to delete the local
    `<version-dir>` after the successful push (the signed commit stays on the

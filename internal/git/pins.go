@@ -10,8 +10,7 @@ import (
 	"strings"
 )
 
-// SourcePin records a pinned Git repository under octocompose/sources/<repo>/{url,branch,revision,signers-hash}.
-// Aliases lists vanity prefixes (e.g. octocompose.dev) that resolve to this repo.
+// SourcePin records a pinned Git repository under octocompose/sources/<repo>/; Aliases lists vanity prefixes resolving to it.
 type SourcePin struct {
 	URL         string
 	Branch      string
@@ -223,7 +222,8 @@ func ListTargetVersions(cwd string, repo string) ([]TargetVersion, error) {
 	}
 
 	slices.SortFunc(out, func(a, b TargetVersion) int {
-		if c := strings.Compare(a.Target, b.Target); c != 0 {
+		c := strings.Compare(a.Target, b.Target)
+		if c != 0 {
 			return c
 		}
 		return strings.Compare(a.Subpath, b.Subpath)
@@ -286,7 +286,8 @@ func readAliasesFile(path string) ([]string, error) {
 	}
 	var out []string
 	for _, line := range strings.Split(string(data), "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
 			out = append(out, trimmed)
 		}
 	}

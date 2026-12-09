@@ -191,7 +191,8 @@ func sortedPinRepos(pins map[string]git.SourcePin, only string) []string {
 	slices.Sort(repos)
 
 	if only != "" {
-		if _, ok := pins[only]; !ok {
+		_, ok := pins[only]
+		if !ok {
 			return nil
 		}
 		return []string{only}

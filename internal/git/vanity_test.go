@@ -84,7 +84,7 @@ func TestResolveRefVanityPrefixMismatch(t *testing.T) {
 
 	_, err := git.ResolveRef(context.Background(), "http://"+host+"/a/b@v1.0.0/r1", nil)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "no octo-import meta tag found")
+	require.ErrorIs(t, err, git.ErrNoOctoImport)
 }
 
 func TestResolveRefVanityNonGitVCS(t *testing.T) {
@@ -96,13 +96,13 @@ func TestResolveRefVanityNonGitVCS(t *testing.T) {
 
 	_, err := git.ResolveRef(context.Background(), "http://"+host+"/a/b@v1.0.0/r1", nil)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "non-git vcs")
+	require.ErrorIs(t, err, git.ErrNonGitVCS)
 }
 
 func TestResolveRefPlainHTTPNonLoopbackRefused(t *testing.T) {
 	_, err := git.ResolveRef(context.Background(), "http://example.com/a/b@v1.0.0/r1", nil)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "refusing plain-HTTP vanity host example.com")
+	require.ErrorIs(t, err, git.ErrPlainHTTP)
 }
 
 func TestResolveRefKnownForgeNoLookup(t *testing.T) {

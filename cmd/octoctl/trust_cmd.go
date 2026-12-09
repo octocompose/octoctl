@@ -46,14 +46,16 @@ func trustCommand(eng *octo.Engine) *cli.Command {
 					source := strings.TrimSpace(cmd.Args().Get(1))
 					signersDir := trust.SignersDir(eng.Cwd, repo)
 
-					if user, ok := strings.CutPrefix(source, "github:"); ok {
+					user, ok := strings.CutPrefix(source, "github:")
+					if ok {
 						return trustAddGitHub(ctx, eng, repo, user, signersDir, cmd.Bool("yes"))
 					}
 
 					var rawKey []byte
 					var err error
 					relName := cmd.String("name")
-					if _, statErr := os.Stat(source); statErr == nil {
+					_, statErr := os.Stat(source)
+					if statErr == nil {
 						rawKey, err = os.ReadFile(source)
 						if err != nil {
 							return fmt.Errorf("reading key file %s: %w", source, err)
@@ -180,7 +182,8 @@ func chartCommand(eng *octo.Engine) *cli.Command {
 					}
 
 					repoRoot := eng.Cwd
-					if dirFlag := strings.TrimSpace(cmd.String("dir")); dirFlag != "" {
+					dirFlag := strings.TrimSpace(cmd.String("dir"))
+					if dirFlag != "" {
 						repoRoot = resolvePath(eng.Cwd, dirFlag)
 					}
 
@@ -277,11 +280,13 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 		modRoot = args.repoRoot
 	}
 	gitRoot := modRoot
-	if top, topErr := gitShowToplevel(ctx, modRoot); topErr == nil {
+	top, topErr := gitShowToplevel(ctx, modRoot)
+	if topErr == nil {
 		gitRoot = top
 	}
 	modPrefix := ""
-	if rel, relErr := filepath.Rel(gitRoot, modRoot); relErr == nil {
+	rel, relErr := filepath.Rel(gitRoot, modRoot)
+	if relErr == nil {
 		modPrefix = filepath.ToSlash(rel)
 		if modPrefix == "." {
 			modPrefix = ""
@@ -420,7 +425,8 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 			return fmt.Errorf("listing files in %s: %w", sha, diffErr)
 		}
 		for _, p := range strings.Split(strings.TrimSpace(string(diffOut)), "\n") {
-			if rel := extractReleaseDir(p, modPrefix); rel != "" {
+			rel := extractReleaseDir(p, modPrefix)
+			if rel != "" {
 				invalidatedReleases[rel] = struct{}{}
 			}
 		}
@@ -518,9 +524,9 @@ func resolveSignerFingerprint(signers []trust.Signer, target string) (string, er
 	return "", fmt.Errorf("signer %q not found in signers/", target)
 }
 
-// extractReleaseDir returns the <…>/vX/rN release dir containing path, or "".
-// modPrefix is the repo's module-root prefix: "" for monorepos (apps/…),
-// "octo"/".octo" for vendor repos (octo/vX/rN/…).
+// extractReleaseDir returns the <...>/vX/rN release dir containing path, or "".
+// modPrefix is the repo's module-root prefix: "" for monorepos (apps/...),
+// "octo"/".octo" for vendor repos (octo/vX/rN/...).
 func extractReleaseDir(path string, modPrefix string) string {
 	parts := strings.Split(filepath.ToSlash(path), "/")
 	if modPrefix == "" {

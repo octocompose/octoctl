@@ -422,6 +422,72 @@ services: {
 	require.Contains(t, string(rendered.YAML), "SILENT: keep-commented")
 }
 
+func TestOctoInitPromptOnGate(t *testing.T) {
+	workDir := t.TempDir()
+	chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
+	require.NoError(t, os.MkdirAll(chartDir, 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, "charts", "cue.mod"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "charts", "cue.mod", "module.cue"),
+		[]byte("module: \"example.com/demo/charts\"\nlanguage: {\n\tversion: \"v0.18.0\"\n}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "chart.cue"),
+		[]byte("package demo\n\nmeta: {\n\tname: \"demo\"\n\tappVersion: \"1.0.0\"\n}\n"), 0o600))
+	// aaa_gated sorts before its dependency zzz_enabled, so gating only works
+	// when the walker defers fields until their "on" path is answered.
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "config.cue"), []byte(`package demo
+
+values: {
+	aaa_gated:   string @init(on="values.zzz_enabled")
+	zzz_enabled: *false | bool @init(prompt)
+}
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "services.cue"), []byte(`package demo
+
+services: {
+	app: image: *"docker.io/library/nginx:1.27" | string
+}
+`), 0o600))
+
+	run := func(t *testing.T, deployDir string, zzzAnswer string, extraAnswers ...string) (string, []byte) {
+		answers := strings.Join(append([]string{
+			"yaml",
+			"prompt-demo",
+			"podman",
+			"local",
+			zzzAnswer,
+		}, extraAnswers...), "\n") + "\n"
+
+		var out bytes.Buffer
+		eng := octo.NewEngine(workDir, []string{"octo", "init", "./charts/demo/v1.0.0/r1", deployDir})
+		eng.GlobalConfigPath = ""
+		eng.In = strings.NewReader(answers)
+		eng.Out = &out
+		eng.Err = &bytes.Buffer{}
+
+		err := run(context.Background(), eng)
+		require.NoError(t, err)
+
+		compose, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
+		require.NoError(t, err)
+		return out.String(), compose
+	}
+
+	t.Run("gate off comments the dependent field", func(t *testing.T) {
+		deployDir := filepath.Join(workDir, "deploy-off")
+		promptOut, compose := run(t, deployDir, "")
+		require.Contains(t, promptOut, "values.zzz_enabled [false]: ")
+		require.NotContains(t, promptOut, "values.aaa_gated")
+		require.Contains(t, string(compose), "# aaa_gated:")
+	})
+
+	t.Run("gate on prompts the dependent field", func(t *testing.T) {
+		deployDir := filepath.Join(workDir, "deploy-on")
+		promptOut, compose := run(t, deployDir, "true", "gated-value")
+		require.Contains(t, promptOut, "values.zzz_enabled [false]: ")
+		require.Contains(t, promptOut, "values.aaa_gated: ")
+		require.Contains(t, string(compose), "aaa_gated: gated-value")
+	})
+}
+
 func TestIsExplicitEmpty(t *testing.T) {
 	require.True(t, isExplicitEmpty(`""`))
 	require.True(t, isExplicitEmpty("''"))

@@ -226,7 +226,8 @@ func mergeEnv(base []string, extra []string) []string {
 	for _, kv := range base {
 		k, _, ok := strings.Cut(kv, "=")
 		if ok {
-			if _, replaced := overrides[k]; replaced {
+			_, replaced := overrides[k]
+			if replaced {
 				continue
 			}
 		}

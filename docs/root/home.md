@@ -19,7 +19,7 @@ leafwiki_last_author_id: system
 `octoctl` is the CLI for [OctoCompose](https://octocompose.dev/): a drop-in
 wrapper for your existing `compose.yaml` that adds CUE charts, `age`-encrypted
 secrets, registry and Git repo rewriting, and a safe stepped upgrade lifecycle
-on top of the Compose runtimes you already use — `incus-compose`,
+on top of the Compose runtimes you already use - `incus-compose`,
 `nerdctl compose`, `podman compose`, and `docker compose`.
 
 ```yaml
@@ -70,7 +70,7 @@ flowchart LR
 ### Drop-in Compose wrapper
 
 Everything except `octoctl octo ...` and the leading `-t/--target` and
-`-o/--operator` flags reaches your Compose engine verbatim — including `up -d`,
+`-o/--operator` flags reaches your Compose engine verbatim - including `up -d`,
 `down`, `logs -f`, `exec`, `run --rm -- bash`, and top-level
 `--help`/`--version`. See the [CLI Reference](/cli-reference).
 
@@ -97,7 +97,7 @@ plaintext in `octo config show` or `octo config diff`. See [Secrets](/secrets).
 
 ### Signed Git charts and stepped upgrades
 
-Charts live in plain Git repositories verified with SSH-signed commits — no OCI
+Charts live in plain Git repositories verified with SSH-signed commits - no OCI
 chart registry and no GPG. `octoctl octo upgrade` walks `<semver>/r<N>`
 releases, preflight-rendering every step before touching a single container. See
 [Charts and Trust](/charts-and-trust).

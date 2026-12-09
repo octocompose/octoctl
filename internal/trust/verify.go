@@ -25,6 +25,8 @@ var (
 	ErrUntrustedSigner = errors.New("untrusted chart signer")
 	// ErrNoSigners reports an empty signers directory or trust store.
 	ErrNoSigners = errors.New("no trusted signers found")
+	// ErrEmptyRepo reports a repository with no refs or no commits.
+	ErrEmptyRepo = errors.New("empty chart repository")
 	// ErrRevokedSigner reports a commit signed by a revoked SSH key.
 	ErrRevokedSigner = errors.New("chart signer key is revoked")
 	// ErrInvalidRevocation reports a malformed, orphaned, or non-monotonic revocation.
@@ -127,7 +129,6 @@ func verifyCommit(ctx context.Context, repoDir string, rev string, trusted []Sig
 }
 
 // InspectCommitSignature cryptographically verifies rev's SSH signature without checking a trust store.
-// Useful for TOFU confirmation prompts during octoctl octo init.
 func InspectCommitSignature(ctx context.Context, repoDir string, rev string) (VerifiedCommit, error) {
 	raw, err := runGit(ctx, repoDir, "cat-file", "commit", rev)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,10 +12,7 @@ import (
 	"strings"
 )
 
-// ModuleRootPrefix is the canonical subdirectory vendor repos host their whole
-// CUE module (cue.mod/, signers/, library/, <semver>/r<N>/) under, keeping the
-// vendor's own tree untouched at the git root. ModuleRootPrefixAlt is accepted
-// as an alias when detecting an existing module root.
+// ModuleRootPrefix is the canonical module-root subdirectory for vendor repos; ModuleRootPrefixAlt is accepted as an alias.
 const (
 	ModuleRootPrefix    = "octo"
 	ModuleRootPrefixAlt = ".octo"
@@ -24,9 +22,7 @@ const (
 // detection order.
 var ModuleRootPrefixes = []string{ModuleRootPrefix, ModuleRootPrefixAlt}
 
-// DetectModuleRoot returns the git-root-relative prefix of the CUE module root
-// at rev: "" when cue.mod/ sits at the git root, or the matching entry of
-// ModuleRootPrefixes when it sits under octo/ or .octo/.
+// DetectModuleRoot returns the git-root-relative module-root prefix at rev ("" or an entry of ModuleRootPrefixes).
 func DetectModuleRoot(ctx context.Context, repoDir string, rev string) (string, error) {
 	ok, err := PathExistsAt(ctx, repoDir, rev, "cue.mod/module.cue")
 	if err != nil {
@@ -48,8 +44,7 @@ func DetectModuleRoot(ctx context.Context, repoDir string, rev string) (string, 
 		ErrNotFound, strings.Join(ModuleRootPrefixes, "/ or "), rev)
 }
 
-// PrefixPath joins a module-root prefix onto a module-relative git path,
-// returning the git-root-relative path (prefix "" is the identity).
+// PrefixPath joins a module-root prefix onto a module-relative git path (prefix "" is the identity).
 func PrefixPath(prefix string, path string) string {
 	cleaned := strings.Trim(filepath.ToSlash(path), "/")
 	trimmed := strings.Trim(filepath.ToSlash(prefix), "/")
@@ -116,7 +111,7 @@ func syncRepo(ctx context.Context, cacheDir string, repo string, cloneURL string
 
 		_, err = runGit(ctx, "", args...)
 		if err != nil {
-			return "", "", "", fmt.Errorf("cloning %s: %w", cloneURL, err)
+			return "", "", "", fmt.Errorf("cloning %s: %w", redactURL(cloneURL), err)
 		}
 	} else {
 		_, err = runGit(ctx, repoDir, "remote", "set-url", "origin", cloneURL)
@@ -133,7 +128,7 @@ func syncRepo(ctx context.Context, cacheDir string, repo string, cloneURL string
 		}
 		_, err = runGit(ctx, repoDir, fetchArgs...)
 		if err != nil {
-			return "", "", "", fmt.Errorf("fetching %s: %w", cloneURL, err)
+			return "", "", "", fmt.Errorf("fetching %s: %w", redactURL(cloneURL), err)
 		}
 	}
 
@@ -156,8 +151,7 @@ func syncRepo(ctx context.Context, cacheDir string, repo string, cloneURL string
 	return repoDir, branch, strings.TrimSpace(string(shaBytes)), nil
 }
 
-// Checkout detaches repoDir at revision with sparse-checkout paths enabled
-// (cue.mod, signers, library, their octo//.octo module-root counterparts + extra).
+// Checkout detaches repoDir at revision with sparse-checkout of cue.mod, signers, library, their module-root counterparts, and extraPaths.
 func Checkout(ctx context.Context, repoDir string, revision string, extraPaths ...string) error {
 	paths := []string{"cue.mod", "signers", "library"}
 	for _, prefix := range ModuleRootPrefixes {
@@ -278,13 +272,27 @@ func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	if err != nil {
 		// Deliberately drop *exec.ExitError so git failures exit octoctl with 1
 		// instead of leaking git's exit code (engine pass-through keeps its own).
+		redacted := make([]string, len(args))
+		for i, a := range args {
+			redacted[i] = redactURL(a)
+		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg != "" {
-			return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+			return nil, fmt.Errorf("git %s: %s", strings.Join(redacted, " "), msg)
 		}
 		errStr := err.Error()
-		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), errStr)
+		return nil, fmt.Errorf("git %s: %s", strings.Join(redacted, " "), errStr)
 	}
 
 	return stdout.Bytes(), nil
+}
+
+// redactURL strips userinfo credentials from a URL so errors never carry them.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = nil
+	return u.String()
 }

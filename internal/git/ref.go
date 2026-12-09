@@ -16,6 +16,14 @@ var (
 	ErrInvalidVersion = errors.New("invalid chart version")
 	// ErrNotFound reports a missing source pin, version pin, or chart version.
 	ErrNotFound = errors.New("not found")
+	// ErrNoOctoImport reports a vanity host without a matching octo-import meta tag.
+	ErrNoOctoImport = errors.New("no octo-import meta tag found")
+	// ErrNonGitVCS reports a vanity host advertising a non-git vcs.
+	ErrNonGitVCS = errors.New("vanity host advertises non-git vcs")
+	// ErrPlainHTTP reports a plain-HTTP vanity host that is not loopback.
+	ErrPlainHTTP = errors.New("refusing plain-HTTP vanity host")
+	// ErrInvalidRepoRoot reports an advertised vanity repoRoot that is not a git URL.
+	ErrInvalidRepoRoot = errors.New("invalid vanity repoRoot")
 )
 
 // Ref represents a parsed Go-style chart reference (e.g. github.com/octocompose/charts/apps/penpot@v2.5.4/r1).
@@ -41,7 +49,8 @@ func ParseRef(raw string) (Ref, error) {
 
 	pathPart := trimmed
 	var ver Version
-	if idx := strings.LastIndexByte(trimmed, '@'); idx != -1 {
+	idx := strings.LastIndexByte(trimmed, '@')
+	if idx != -1 {
 		pathPart = trimmed[:idx]
 		verPart := trimmed[idx+1:]
 		if verPart == "" {

@@ -51,7 +51,8 @@ func ChartExamples(chartDir string) ([]ChartExample, error) {
 	var examples []ChartExample
 	seen := make(map[string]string)
 	add := func(name string, kind ExampleKind, path string) error {
-		if prev, dup := seen[name]; dup {
+		prev, dup := seen[name]
+		if dup {
 			return fmt.Errorf("duplicate example name %q: %s and %s", name, prev, path)
 		}
 		seen[name] = path
