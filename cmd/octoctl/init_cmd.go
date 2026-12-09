@@ -670,7 +670,7 @@ func initUserDeployment(ctx context.Context, eng *octo.Engine, leading globalFla
 	} else {
 		valuesVal := chartVal.LookupPath(cue.ParsePath("values"))
 		if valuesVal.Exists() {
-			err = collectValuePrompts(eng, valuesVal, nil, 2, formatChoice, &valueLines)
+			err = collectValuePrompts(eng, valuesVal, nil, 2, formatChoice, &valueLines, false, map[string]string{})
 			if err != nil {
 				return err
 			}
@@ -1244,8 +1244,12 @@ func loadValuesFile(eng *octo.Engine, valuesFlag string, format string) ([]strin
 
 // collectValuePrompts walks the chart values schema, prompting for required
 // fields; baseLevels is the extra nesting of the values block (2 under
-// charts[0].values).
-func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLevels int, format string, lines *[]string) error {
+// charts[0].values). commentAll emits every field commented without prompting.
+// answers records the effective scalar value of every visited field (keyed by
+// path without the "values." prefix) so @init(on="values.a.b") can gate
+// prompting: a field whose "on" path was already answered with a value other
+// than "true" is emitted commented instead of prompted.
+func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLevels int, format string, lines *[]string, commentAll bool, answers map[string]string) error {
 	iter, err := val.Fields(cue.Optional(true))
 	if err != nil {
 		return err
@@ -1260,10 +1264,19 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 		name := iter.Selector().Unquoted()
 		fv := iter.Value()
 		childPath := append(append([]string(nil), path...), name)
+		label := "values." + strings.Join(childPath, ".")
+
+		// @init(on="values.x.y") gates this field on an already-answered value.
+		fieldCommentAll := commentAll
+		if dep, ok := initOnAttr(fv); ok && !commentAll {
+			if v, answered := answers[strings.TrimPrefix(dep, "values.")]; answered && v != "true" {
+				fieldCommentAll = true
+			}
+		}
 
 		if fv.Kind() == cue.StructKind {
 			var childLines []string
-			err = collectValuePrompts(eng, fv, childPath, baseLevels, format, &childLines)
+			err = collectValuePrompts(eng, fv, childPath, baseLevels, format, &childLines, fieldCommentAll, answers)
 			if err != nil {
 				return err
 			}
@@ -1302,6 +1315,21 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 
 		forcePrompt, attrDefault := initPromptAttr(fv)
 		defVal, hasDef := fv.Default()
+		if hasDef && defVal.IsConcrete() {
+			answers[strings.TrimPrefix(label, "values.")] = formatScalarValue(defVal, "yaml")
+		}
+		if fieldCommentAll {
+			rendered := ""
+			if hasDef && defVal.IsConcrete() {
+				rendered = formatScalarValue(defVal, format)
+			}
+			if format == "yaml" {
+				*lines = append(*lines, fmt.Sprintf("%s# %s: %s", indent, name, rendered))
+			} else {
+				*lines = append(*lines, fmt.Sprintf("%s// %s: %s", indent, name, rendered))
+			}
+			continue
+		}
 		if hasDef && defVal.IsConcrete() && !forcePrompt {
 			rendered := formatScalarValue(defVal, format)
 			if format == "yaml" {
@@ -1324,7 +1352,6 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 			kind = defVal.Kind()
 		}
 
-		label := "values." + strings.Join(childPath, ".")
 		for _, doc := range fv.Doc() {
 			for _, line := range strings.Split(strings.TrimSpace(doc.Text()), "\n") {
 				if t := strings.TrimSpace(line); t != "" {
@@ -1342,6 +1369,7 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 			input = ""
 		}
 		formatted := formatPromptedValue(input, kind, format)
+		answers[strings.TrimPrefix(label, "values.")] = input
 		*lines = append(*lines, fmt.Sprintf("%s%s: %s", indent, name, formatted))
 	}
 
@@ -1406,13 +1434,33 @@ func initPromptAttr(fv cue.Value) (bool, string) {
 		return false, ""
 	}
 
-	forcePrompt, _ := attr.Flag(0, "prompt")
-	def, found, err := attr.Lookup(0, "default")
-	if err == nil && found {
-		return true, def
+	forcePrompt := false
+	def := ""
+	for i := 0; i < attr.NumArgs(); i++ {
+		key, val := attr.Arg(i)
+		if key == "prompt" && val == "" {
+			forcePrompt = true
+		}
+		if key == "default" {
+			return true, val
+		}
 	}
 
-	return forcePrompt, ""
+	return forcePrompt, def
+}
+
+// initOnAttr returns the @init(on="values.x.y") path of a field, if any.
+func initOnAttr(fv cue.Value) (string, bool) {
+	attr := fv.Attribute("init")
+	if attr.Err() != nil {
+		return "", false
+	}
+	for i := 0; i < attr.NumArgs(); i++ {
+		if key, val := attr.Arg(i); key == "on" {
+			return val, true
+		}
+	}
+	return "", false
 }
 
 func formatScalarValue(v cue.Value, format string) string {
