@@ -38,7 +38,7 @@ boundary:
     }
 
     for pkg in ./internal/schema/... ./internal/config/... ./internal/secrets/... ./internal/shared/... ./internal/registry/... ./internal/git/... ./internal/trust/...; do
-        check "$pkg" "^${mod}/(internal/(render|octo|operator)|cmd)(/|$)" "internal render, octo, operator, or cmd"
+        check "$pkg" "^${mod}/(internal/(render|octo|operator|publish|initx|upgrade|verify)|cmd)(/|$)" "internal render, octo, operator, publish, initx, upgrade, verify, or cmd"
     done
 
     for pkg in ./internal/shared/... ./internal/registry/...; do
@@ -50,9 +50,13 @@ boundary:
         fi
     done
 
-    check ./internal/render/... "^${mod}/(internal/(octo|operator)|cmd)(/|$)" "internal octo, operator, or cmd"
-    check ./internal/octo/... "^${mod}/(internal/operator|cmd)(/|$)" "internal operator or cmd"
-    check ./internal/operator/... "^${mod}/cmd(/|$)" "cmd"
+    check ./internal/render/... "^${mod}/(internal/(octo|operator|publish|initx|upgrade|verify)|cmd)(/|$)" "internal octo, operator, publish, initx, upgrade, verify, or cmd"
+    check ./internal/octo/... "^${mod}/(internal/(operator|render|secrets|publish|initx|upgrade|verify)|cmd)(/|$)" "internal operator, render, secrets, publish, initx, upgrade, verify, or cmd"
+    check ./internal/operator/... "^${mod}/(internal/(render|publish|initx|upgrade|verify)|cmd)(/|$)" "internal render, publish, initx, upgrade, verify, or cmd"
+
+    for pkg in ./internal/publish/... ./internal/initx/... ./internal/upgrade/... ./internal/verify/...; do
+        check "$pkg" "^${mod}/cmd(/|$)" "cmd"
+    done
 
     if [ ${#failed[@]} -gt 0 ]; then
         echo "boundary violated in: ${failed[*]}" >&2

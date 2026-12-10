@@ -12,7 +12,22 @@ import (
 
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/operator"
+	"github.com/octocompose/octoctl/internal/render"
 )
+
+// testRender wires render.Build as the engine's render step, mirroring cmd.
+func testRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult, error) {
+	res, err := render.Build(ctx, render.Options{
+		Cwd:              opts.Cwd,
+		Target:           opts.Target,
+		GlobalConfigPath: opts.GlobalConfigPath,
+		CacheDir:         opts.CacheDir,
+	})
+	if err != nil {
+		return octo.RenderResult{}, err
+	}
+	return octo.RenderResult{ComposeFile: res.ComposeFile, EnvSecrets: res.EnvSecrets}, nil
+}
 
 func writeFakeBin(t *testing.T, dir string, name string, script string) {
 	t.Helper()
@@ -27,6 +42,7 @@ func writeCompose(t *testing.T, dir string, content string) {
 
 func TestAllAndNewOperator(t *testing.T) {
 	eng := octo.NewEngine(t.TempDir(), nil)
+	eng.RenderFunc = testRender
 	all := operator.All(eng)
 	require.Len(t, all, 4)
 	require.Equal(t, []string{"incus", "nerdctl", "podman", "docker"}, []string{
@@ -47,6 +63,7 @@ func TestResolveFiveSteps(t *testing.T) {
 	t.Run("step 1 explicit target@op, operator flag, conflict, and unknown", func(t *testing.T) {
 		cwd := t.TempDir()
 		eng := octo.NewEngine(cwd, nil)
+		eng.RenderFunc = testRender
 		ops := operator.All(eng)
 
 		target, op, err := octo.Resolve(context.Background(), cwd, ops, octo.ResolveOptions{
@@ -84,6 +101,7 @@ func TestResolveFiveSteps(t *testing.T) {
 		cwd := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "targets", "default@podman"), 0o750))
 		eng := octo.NewEngine(cwd, nil)
+		eng.RenderFunc = testRender
 		ops := operator.All(eng)
 
 		target, op, err := octo.Resolve(context.Background(), cwd, ops, octo.ResolveOptions{})
@@ -106,6 +124,7 @@ func TestResolveFiveSteps(t *testing.T) {
 		t.Setenv("PATH", binDir)
 
 		engMulti := octo.NewEngine(cwdMulti, nil)
+		eng.RenderFunc = testRender
 		opsMulti := operator.All(engMulti)
 
 		_, _, err = octo.Resolve(context.Background(), cwdMulti, opsMulti, octo.ResolveOptions{})
@@ -122,6 +141,7 @@ func TestResolveFiveSteps(t *testing.T) {
 	t.Run("step 3 configured operator", func(t *testing.T) {
 		cwd := t.TempDir()
 		eng := octo.NewEngine(cwd, nil)
+		eng.RenderFunc = testRender
 
 		target, op, err := octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{
 			ConfiguredOp: "nerdctl",
@@ -148,6 +168,7 @@ exit 0
 		t.Setenv("PATH", binDir)
 
 		eng := octo.NewEngine(cwd, nil)
+		eng.RenderFunc = testRender
 		target, op, err := octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{
 			ProjectHint: "my-penpot",
 		})
@@ -174,6 +195,7 @@ echo '[{"Name":"my-penpot"}]'
 		t.Setenv("PATH", binDir)
 
 		eng := octo.NewEngine(cwd, nil)
+		eng.RenderFunc = testRender
 		target, op, err := octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{})
 		require.NoError(t, err)
 		require.Equal(t, "default@nerdctl", target)
@@ -207,6 +229,7 @@ fi
 	t.Setenv("INCUS_REMOTE", "")
 
 	eng := octo.NewEngine(cwd, []string{"up", "-d"})
+	eng.RenderFunc = testRender
 	eng.GlobalConfigPath = ""
 	var out bytes.Buffer
 	eng.Out = &out
@@ -276,6 +299,7 @@ fi
 	t.Setenv("CONTAINERD_NAMESPACE", "")
 
 	eng := octo.NewEngine(cwd, []string{"up", "-d"})
+	eng.RenderFunc = testRender
 	eng.GlobalConfigPath = ""
 	var out bytes.Buffer
 	eng.Out = &out
@@ -322,6 +346,7 @@ exit 0
 	t.Setenv("CONTAINER_HOST", "")
 
 	eng := octo.NewEngine(cwd, []string{"up", "-d"})
+	eng.RenderFunc = testRender
 	eng.GlobalConfigPath = ""
 	var out bytes.Buffer
 	eng.Out = &out
@@ -391,6 +416,7 @@ if [ "$1" = "compose" ] && [ "$2" = "ls" ]; then echo '[{"Name":"doc-app"}]'; fi
 	t.Setenv("DOCKER_HOST", "")
 
 	eng := octo.NewEngine(cwd, []string{"up", "-d"})
+	eng.RenderFunc = testRender
 	eng.GlobalConfigPath = ""
 	var out bytes.Buffer
 	eng.Out = &out
@@ -439,6 +465,7 @@ func TestOperatorBeforeAbortRuntimeCacheAndPodmanComposePreference(t *testing.T)
 		t.Setenv("PATH", binDir)
 
 		eng := octo.NewEngine(cwd, []string{"up", "-d"})
+		eng.RenderFunc = testRender
 		eng.GlobalConfigPath = ""
 		afterRan := false
 		eng.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
@@ -469,6 +496,7 @@ func TestOperatorBeforeAbortRuntimeCacheAndPodmanComposePreference(t *testing.T)
 		t.Setenv("DOCKER_HOST", "")
 
 		eng := octo.NewEngine(cwd, []string{"restart", "web"})
+		eng.RenderFunc = testRender
 		eng.GlobalConfigPath = ""
 		op, err := operator.NewOperator("docker", eng)
 		require.NoError(t, err)
@@ -493,6 +521,7 @@ printf '%s\n' "$*" >> "`+argLog+`"
 		t.Setenv("CONTAINER_HOST", "")
 
 		eng := octo.NewEngine(cwd, []string{"up"})
+		eng.RenderFunc = testRender
 		eng.GlobalConfigPath = ""
 		var out bytes.Buffer
 		eng.Out = &out

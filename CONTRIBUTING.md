@@ -78,9 +78,13 @@ octoctl/
     secrets/            # .age resolution, decryption, recipients, generation
     git/                # Chart refs, <semver>/r<N> versions, pins, sparse clones, forge resolution, upgrade plans
     trust/              # SSH signer store, commit verification, trust chain, GitHub import
-    render/             # CUE unification, path normalization, secret materialization
-    octo/               # Engine, target/operator resolution, exec, target vars
+    render/             # CUE unification, path normalization, secret materialization, chart validation
+    octo/               # Engine, target/operator resolution, exec, target vars (render step injected by cmd)
     operator/           # Operator interface + incus/nerdctl/podman/docker drivers
+    publish/            # Chart push/merge/version/revoke pipelines: validation, immutability, signed commits, PRs
+    initx/              # Init flows: deployment init, targets, chart/repo scaffolding, value prompts
+    upgrade/            # Stepped chart upgrades with preflight rendering, hooks, and rollback
+    verify/             # Pinned and standalone chart verification, local module vetting, source pulling
     testutil/           # Shared test helpers (fixtures, local git repos)
 ```
 
@@ -89,7 +93,8 @@ octoctl/
 - `cmd/octoctl/` - CLI flag parsing, command handlers, wiring only
 - Keep the package layout flat and shallow; direct, domain-scoped packages
 - Root package - No Go code at root level (all in packages)
-- Import direction is one-way: `cmd/octoctl` -> `internal/operator` ->
+- Import direction is one-way: `cmd/octoctl` -> `{internal/publish,
+  internal/initx, internal/upgrade, internal/verify, internal/operator}` ->
   `internal/operator/<name>` -> `internal/octo` -> `internal/render` ->
   `{internal/config, internal/secrets, internal/schema, internal/git,
   internal/trust}` -> `internal/shared` (`just boundary` enforces it)

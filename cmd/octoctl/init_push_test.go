@@ -14,6 +14,7 @@ import (
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/publish"
 	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/secrets"
 	"github.com/octocompose/octoctl/internal/testutil"
@@ -107,13 +108,13 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	require.DirExists(t, v1r1)
 
 	// 4. Re-push before merge updates the same branch (idempotent, no error);
-	// once the version lands on the default branch, push fails errAlreadyPublished.
+	// once the version lands on the default branch, push fails publish.ErrAlreadyPublished.
 	out, err = runOcto(repoDir, "chart", "push", v1r1)
 	require.NoError(t, err)
 	require.Contains(t, out, "pushed octo/apps/myapp/v1.0.0/r1")
 	testutil.RunGit(t, bareOrigin, "update-ref", "refs/heads/main", publishHead)
 	_, err = runOcto(repoDir, "chart", "push", v1r1)
-	require.ErrorIs(t, err, errAlreadyPublished)
+	require.ErrorIs(t, err, publish.ErrAlreadyPublished)
 
 	// 5. Pushing with an untrusted signing key fails with trust.ErrUntrustedSigner.
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", untrustedPriv)
@@ -486,14 +487,6 @@ services: {
 		require.Contains(t, promptOut, "values.aaa_gated: ")
 		require.Contains(t, string(compose), "aaa_gated: gated-value")
 	})
-}
-
-func TestIsExplicitEmpty(t *testing.T) {
-	require.True(t, isExplicitEmpty(`""`))
-	require.True(t, isExplicitEmpty("''"))
-	require.False(t, isExplicitEmpty(""))
-	require.False(t, isExplicitEmpty("prod-"))
-	require.False(t, isExplicitEmpty(`"`))
 }
 
 func TestOctoInitPromptClearsStringDefault(t *testing.T) {
@@ -1222,7 +1215,7 @@ func TestVendorOctoDirLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	testutil.RunGit(t, bareOrigin, "update-ref", "refs/heads/main", "refs/heads/octo/octo/v1.0.0/r1")
 	_, err = runOcto(repoDir, "chart", "push", v1r1)
-	require.ErrorIs(t, err, errAlreadyPublished)
+	require.ErrorIs(t, err, publish.ErrAlreadyPublished)
 
 	// 5. A new version validates and pushes under octo/v1.1.0/r1.
 	_, err = runOcto(repoDir, "chart", "version", v1r1, "v1.1.0/r1")

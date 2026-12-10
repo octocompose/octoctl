@@ -1,0 +1,936 @@
+package initx
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"cuelang.org/go/cue"
+	"cuelang.org/go/cue/cuecontext"
+
+	"github.com/octocompose/octoctl/internal/config"
+	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/operator"
+	"github.com/octocompose/octoctl/internal/render"
+	"github.com/octocompose/octoctl/internal/secrets"
+	"github.com/octocompose/octoctl/internal/shared"
+	"github.com/octocompose/octoctl/internal/trust"
+)
+
+// DeployOptions carries what `octo init <chart-ref> [dir]` reads.
+type DeployOptions struct {
+	ChartArg   string
+	DestDir    string
+	TargetName string
+	ExplicitOp string
+	Format     string
+	Ext        []string
+	Values     string
+	CacheDir   string
+	Yes        bool
+	Force      bool
+	DryRun     bool
+}
+
+// TargetOptions carries what `octo init` (no args) reads.
+type TargetOptions struct {
+	TargetName string
+	ExplicitOp string
+	Yes        bool
+	Force      bool
+	DryRun     bool
+}
+
+const defaultGitignore = `# Generated runtime compose files and decrypted secrets (always gitignored)
+builds/
+
+# OctoCompose pins, signers, and target state (gitignored by default).
+# Teams sharing pins, signers, and encrypted target secrets in Git may remove
+# this line with care; review host-specific target vars and never commit plaintext secrets.
+octocompose/
+`
+
+// UserDeployment initializes a deployment from a chart ref in destDir, or adds
+// the chart to an existing deployment found there.
+func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) error {
+	chartArg := opts.ChartArg
+	destDir := opts.DestDir
+	targetName, explicitOp := opts.TargetName, opts.ExplicitOp
+
+	force := opts.Force
+	dryRun := opts.DryRun
+
+	// A destination that already has a compose file is an existing deployment:
+	// adding a chart instead of refusing (or wiping with --force).
+	if !force {
+		_, discErr := config.Discover(destDir, "")
+		if discErr == nil {
+			return addChartToDeployment(ctx, eng, destDir, chartArg, targetName, explicitOp, opts.CacheDir, opts.Yes, dryRun)
+		} else if !errors.Is(discErr, config.ErrNotFound) {
+			return discErr
+		}
+	}
+
+	err := shared.PrepareInitDir(eng.Out, eng.Cwd, destDir, force, dryRun)
+	if err != nil {
+		return err
+	}
+
+	workDir := destDir
+	if dryRun {
+		scratch, tmpErr := os.MkdirTemp("", "octoctl-init-dryrun-*")
+		if tmpErr != nil {
+			return fmt.Errorf("creating dry-run scratch dir: %w", tmpErr)
+		}
+		defer func() { _ = os.RemoveAll(scratch) }()
+		workDir = scratch
+	}
+
+	globalCfg, err := config.LoadGlobal(eng.GlobalConfigPath)
+	if err != nil {
+		return err
+	}
+
+	var chartDir string
+	var chartRefForConfig string
+	var pin *gitChartPin
+
+	if isLocalChartRef(chartArg) {
+		chartDir = shared.ResolvePath(eng.Cwd, chartArg)
+		chartRefForConfig = localChartRefForConfig(destDir, chartArg, chartDir)
+	} else {
+		p, fetchErr := fetchGitChartSource(ctx, eng, workDir, opts.CacheDir, opts.Yes, chartArg, globalCfg)
+		if fetchErr != nil {
+			return fetchErr
+		}
+		pin = &p
+		chartDir = p.chartDir
+		chartRefForConfig = p.refForCfg
+	}
+
+	// Format, project name, target, and operator selection.
+	formatChoice := strings.ToLower(strings.TrimSpace(opts.Format))
+	if formatChoice == "" {
+		formatChoice, err = eng.PromptLine("Config format (yaml/cue)", "yaml")
+		if err != nil {
+			return err
+		}
+		formatChoice = strings.ToLower(strings.TrimSpace(formatChoice))
+	}
+	if formatChoice != "yaml" && formatChoice != "cue" {
+		return fmt.Errorf("unsupported config format %q (expected yaml or cue)", formatChoice)
+	}
+
+	projectName, err := eng.PromptLine("Project name", filepath.Base(destDir))
+	if err != nil {
+		return err
+	}
+
+	destEng := octo.NewEngine(workDir, nil)
+	destEng.In = eng.In
+	destEng.Out = eng.Out
+	destEng.Err = eng.Err
+	destEng.GlobalConfigPath = eng.GlobalConfigPath
+
+	op, target, err := resolveInitOperator(ctx, eng, destEng, globalCfg, targetName, explicitOp)
+	if err != nil {
+		return err
+	}
+
+	if !opts.Yes {
+		err = op.Init(ctx, target)
+		if err != nil {
+			return err
+		}
+	}
+
+	err = os.MkdirAll(destEng.TargetDir(target), 0o750) //nolint:gosec // user-supplied target name
+	if err != nil {
+		return fmt.Errorf("creating target dir %s: %w", destEng.TargetDir(target), err)
+	}
+
+	if pin != nil {
+		err = git.WriteSourcePin(workDir, pin.repo, pin.source)
+		if err != nil {
+			return err
+		}
+		err = git.WriteTargetVersion(workDir, target, pin.repo, pin.subpath, pin.version)
+		if err != nil {
+			return err
+		}
+	}
+
+	// Resolve optional chart extensions and walk effective values and secrets schemas.
+	cueCtx := cuecontext.New()
+	discoveredExts, err := render.DiscoverExtensions(chartDir)
+	if err != nil {
+		return err
+	}
+
+	extFlag := opts.Ext
+	var selectedExts []string
+	var chartVal cue.Value
+
+	if len(discoveredExts) > 0 || len(extFlag) > 0 {
+		if len(discoveredExts) == 0 {
+			return fmt.Errorf("chart %s defines no extensions", chartArg)
+		}
+
+		if len(extFlag) > 0 {
+			selectedExts, err = parseExtensionSelection(extFlag, discoveredExts)
+			if err != nil {
+				return err
+			}
+			chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), selectedExts)
+			if err != nil {
+				return err
+			}
+		} else {
+			baseVal, loadErr := render.LoadChartDir(cueCtx, chartDir, op.Name(), nil)
+			if loadErr != nil {
+				return loadErr
+			}
+
+			selectedExts, err = selectInitExtensions(eng, baseVal, discoveredExts, opts.Yes)
+			if err != nil {
+				return err
+			}
+
+			if len(selectedExts) > 0 {
+				chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), selectedExts)
+				if err != nil {
+					return err
+				}
+			} else {
+				chartVal = baseVal
+			}
+		}
+	} else {
+		chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), nil)
+		if err != nil {
+			return err
+		}
+	}
+
+	var valueLines []string
+	valuesFlag := opts.Values
+	if valuesFlag != "" {
+		valueLines, err = loadValuesFile(eng, valuesFlag, formatChoice)
+		if err != nil {
+			return err
+		}
+		// Validate before writing: render the values against the chart once, so
+		// a bad values file fails here with the chart's own error.
+		err = render.ValidateValuesExample(ctx, chartDir, render.ChartExample{
+			Name: projectName,
+			Kind: render.ExampleValues,
+			Path: shared.ResolvePath(eng.Cwd, valuesFlag),
+		})
+		if err != nil {
+			return fmt.Errorf("invalid values file %s: %w", valuesFlag, err)
+		}
+	} else {
+		valuesVal := chartVal.LookupPath(cue.ParsePath("values"))
+		if valuesVal.Exists() {
+			err = collectValuePrompts(eng, valuesVal, nil, 2, formatChoice, &valueLines, false, map[string]string{})
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	destRoot, err := os.OpenRoot(workDir)
+	if err != nil {
+		return fmt.Errorf("opening deployment dir %s: %w", workDir, err)
+	}
+	defer func() { _ = destRoot.Close() }()
+
+	if formatChoice == "yaml" {
+		err = writeInitComposeYAML(destRoot, chartArg, projectName, chartRefForConfig, selectedExts, valueLines)
+	} else {
+		err = writeInitComposeCUE(destRoot, chartArg, projectName, chartRefForConfig, selectedExts, valueLines)
+	}
+	if err != nil {
+		return err
+	}
+
+	err = initChartSecrets(eng, workDir, target, chartVal, globalCfg.Age.Recipients, opts.Yes, dryRun)
+	if err != nil {
+		return err
+	}
+
+	err = destRoot.WriteFile(".gitignore", []byte(defaultGitignore), 0o600)
+	if err != nil {
+		return fmt.Errorf("writing .gitignore: %w", err)
+	}
+
+	if dryRun {
+		_, err = fmt.Fprintf(eng.Out, "dry-run: would initialize deployment in %s (target: %s)\n", destDir, target)
+		return err
+	}
+
+	_, err = fmt.Fprintf(eng.Out, "initialized deployment in %s (target: %s)\n", destDir, target)
+	return err
+}
+
+// Target adds one octocompose/targets/<name>@<op>/ target to the deployment
+// in eng.Cwd. It never touches the compose file, secrets/, signers, recipients,
+// sources, or other targets; chart version pins are copied, not verified - that
+// stays with up/upgrade.
+func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) error {
+	_, err := config.Discover(eng.Cwd, "")
+	if err != nil {
+		if errors.Is(err, config.ErrNotFound) {
+			return fmt.Errorf("no deployment in %s (pass <chart-ref> [dir] to create one): %w", eng.Cwd, err)
+		}
+		return err
+	}
+
+	name, opArg := opts.TargetName, opts.ExplicitOp
+
+	dryRun := opts.DryRun
+	workDir := eng.Cwd
+	if dryRun {
+		scratch, tmpErr := os.MkdirTemp("", "octoctl-init-dryrun-*")
+		if tmpErr != nil {
+			return fmt.Errorf("creating dry-run scratch dir: %w", tmpErr)
+		}
+		defer func() { _ = os.RemoveAll(scratch) }()
+		workDir = scratch
+	}
+
+	destEng := octo.NewEngine(workDir, nil)
+	destEng.In = eng.In
+	destEng.Out = eng.Out
+	destEng.Err = eng.Err
+	destEng.GlobalConfigPath = eng.GlobalConfigPath
+
+	globalCfg, err := config.LoadGlobal(eng.GlobalConfigPath)
+	if err != nil {
+		return err
+	}
+
+	targetsDir := filepath.Join(eng.Cwd, shared.DeploymentDir, shared.TargetsDir)
+	entries, readErr := os.ReadDir(targetsDir)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return fmt.Errorf("reading targets dir %s: %w", targetsDir, readErr)
+	}
+	var sameName []string
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), name+"@") {
+			sameName = append(sameName, entry.Name())
+		}
+	}
+
+	opChoice := opArg
+	if opChoice == "" {
+		defaultOp := globalCfg.Operator
+		if defaultOp == "" {
+			for _, candidate := range operator.All(destEng) {
+				if !candidate.Available(ctx) {
+					continue
+				}
+				if slices.Contains(sameName, name+"@"+candidate.Name()) {
+					continue
+				}
+				defaultOp = candidate.Name()
+				break
+			}
+		}
+		opChoice, err = eng.PromptLine("Operator (incus/nerdctl/podman/docker)", defaultOp)
+		if err != nil {
+			return err
+		}
+	}
+
+	op, err := operator.NewOperator(opChoice, destEng)
+	if err != nil {
+		return err
+	}
+	target := name + "@" + op.Name()
+
+	targetDir := filepath.Join(targetsDir, target)
+	_, statErr := os.Stat(targetDir) //nolint:gosec // user-supplied target name
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("checking target dir %s: %w", targetDir, statErr)
+	}
+	if statErr == nil {
+		if !opts.Force {
+			return fmt.Errorf("target %s already exists (use --force to reinitialize)", target)
+		}
+		if dryRun {
+			_, err = fmt.Fprintf(eng.Out, "dry-run: would delete %s\n", targetDir)
+			if err != nil {
+				return err
+			}
+		} else {
+			err = os.RemoveAll(targetDir) //nolint:gosec // user-supplied target name
+			if err != nil {
+				return fmt.Errorf("deleting target dir %s: %w", targetDir, err)
+			}
+		}
+	}
+
+	if !opts.Yes {
+		err = op.Init(ctx, target)
+		if err != nil {
+			return err
+		}
+	}
+
+	err = os.MkdirAll(destEng.TargetDir(target), 0o750) //nolint:gosec // user-supplied target name
+	if err != nil {
+		return fmt.Errorf("creating target dir %s: %w", destEng.TargetDir(target), err)
+	}
+
+	pins, err := git.ListSourcePins(eng.Cwd)
+	if err != nil {
+		return err
+	}
+	for repo := range pins {
+		versions, listErr := git.ListTargetVersions(eng.Cwd, repo)
+		if listErr != nil {
+			return listErr
+		}
+		subpaths := make(map[string]bool)
+		for _, tv := range versions {
+			subpaths[tv.Subpath] = true
+		}
+		for subpath := range subpaths {
+			ver, ok := highestTargetVersion(versions, subpath, name)
+			if !ok {
+				ver, ok = highestTargetVersion(versions, subpath, "")
+			}
+			if !ok {
+				continue
+			}
+			err = git.WriteTargetVersion(workDir, target, repo, subpath, ver)
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	if dryRun {
+		_, err = fmt.Fprintf(eng.Out, "dry-run: would initialize target %s in %s\n", target, eng.Cwd)
+	} else {
+		_, err = fmt.Fprintf(eng.Out, "initialized target %s in %s\n", target, eng.Cwd)
+	}
+	if err != nil {
+		return err
+	}
+
+	others := 0
+	for _, existing := range sameName {
+		if existing != target {
+			others++
+		}
+	}
+	if others > 0 {
+		_, err = fmt.Fprintf(eng.Out, "note: multiple %s@* targets; select one with -o <op>, -t %s@<op>, or OCTOCOMPOSE_OPERATOR\n", name, name)
+	} else {
+		_, err = fmt.Fprintf(eng.Out, "note: first %s@* target; plain octoctl up now selects it\n", name)
+	}
+	return err
+}
+
+// highestTargetVersion returns the highest pinned version for subpath among the
+// targets whose name matches name, or among all targets when name is empty.
+func highestTargetVersion(versions []git.TargetVersion, subpath string, name string) (git.Version, bool) {
+	var best git.Version
+	found := false
+	for _, tv := range versions {
+		if tv.Subpath != subpath {
+			continue
+		}
+		if name != "" && !strings.HasPrefix(tv.Target, name+"@") {
+			continue
+		}
+		if !found || git.CompareVersion(tv.Version, best) > 0 {
+			best = tv.Version
+			found = true
+		}
+	}
+
+	return best, found
+}
+
+// gitChartPin carries everything needed to pin and load one Git chart ref.
+type gitChartPin struct {
+	repo      string
+	subpath   string
+	source    git.SourcePin
+	version   git.Version
+	chartDir  string
+	refForCfg string
+}
+
+// isLocalChartRef reports whether a chart argument is a local path rather than a Git ref.
+func isLocalChartRef(chartArg string) bool {
+	return chartArg == "." || chartArg == ".." ||
+		strings.HasPrefix(chartArg, "./") || strings.HasPrefix(chartArg, "../") ||
+		filepath.IsAbs(chartArg)
+}
+
+// localChartRefForConfig renders a local chart path as written into compose.yaml.
+func localChartRefForConfig(destDir string, chartArg string, chartDir string) string {
+	if filepath.IsAbs(chartArg) {
+		return chartDir
+	}
+	rel, relErr := filepath.Rel(destDir, chartDir)
+	if relErr != nil {
+		return chartDir
+	}
+	rel = filepath.ToSlash(rel)
+	if rel != "." && rel != ".." && !strings.HasPrefix(rel, "./") && !strings.HasPrefix(rel, "../") {
+		rel = "./" + rel
+	}
+	return rel
+}
+
+// fetchGitChartSource syncs and verifies a Git chart ref, records its signers
+// under workDir, and resolves the version to pin.
+func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, cacheDir string, assumeYes bool, chartArg string, globalCfg config.Octoctl) (gitChartPin, error) {
+	ref, err := git.ResolveRef(ctx, chartArg, globalCfg.Repos.Rewrite)
+	if err != nil {
+		return gitChartPin{}, err
+	}
+
+	if cacheDir == "" {
+		envCacheDir, _ := os.LookupEnv("OCTOCOMPOSE_CACHE_DIR")
+		cacheDir = strings.TrimSpace(envCacheDir)
+	}
+	if cacheDir == "" {
+		cacheDir, err = git.DefaultCacheDir()
+		if err != nil {
+			return gitChartPin{}, err
+		}
+	}
+
+	cloneURL := git.ResolveCloneURL(ref.Repo, globalCfg.Repos.Rewrite)
+	repoDir, branch, headRev, err := git.Sync(ctx, cacheDir, ref.Repo, cloneURL, "")
+	if err != nil {
+		return gitChartPin{}, err
+	}
+
+	modPrefix, err := git.DetectModuleRoot(ctx, repoDir, headRev)
+	if err != nil {
+		return gitChartPin{}, fmt.Errorf("detecting module root in %s: %w", ref.Repo, err)
+	}
+
+	verified, repoSigners, err := trust.VerifyRepoAt(ctx, repoDir, headRev, modPrefix)
+	if err != nil {
+		return gitChartPin{}, fmt.Errorf("verifying chart repo trust chain: %w", err)
+	}
+
+	signersHash, err := git.TreeHash(ctx, repoDir, headRev, git.PrefixPath(modPrefix, shared.SignersDir))
+	if err != nil {
+		return gitChartPin{}, fmt.Errorf("reading signers tree hash: %w", err)
+	}
+
+	_, _ = fmt.Fprintf(eng.Out, "Commit %s signed by %s\n", git.ShortRev(headRev), verified.Fingerprint)
+	if !assumeYes {
+		ans, promptErr := eng.PromptLine(fmt.Sprintf("Trust signers from %s/signers/? (y/N)", ref.Repo), "N")
+		if promptErr != nil {
+			return gitChartPin{}, promptErr
+		}
+		if !strings.EqualFold(ans, "y") && !strings.EqualFold(ans, "yes") {
+			return gitChartPin{}, fmt.Errorf("aborted: chart signers not trusted")
+		}
+	}
+
+	err = trust.ReplaceSigners(trust.SignersDir(workDir, ref.Repo), repoSigners)
+	if err != nil {
+		return gitChartPin{}, err
+	}
+
+	// A bare ref (empty subpath) resolves into the vendor namespace octo/.
+	subpath := ref.Subpath
+	if subpath == "" {
+		subpath = git.ModuleRootPrefix
+	}
+
+	ver := ref.Version
+	if ver.Semver == "" || ver.Revision < 1 {
+		versions, discErr := git.DiscoverVersionsAt(ctx, repoDir, headRev, subpath)
+		if discErr != nil {
+			return gitChartPin{}, discErr
+		}
+		if len(versions) == 0 {
+			return gitChartPin{}, fmt.Errorf("%w: no versions found under %s in %s", git.ErrNotFound, subpath, ref.Repo)
+		}
+		if ver.Semver != "" {
+			latest, ok := git.LatestRevision(versions, ver.Semver)
+			if !ok {
+				return gitChartPin{}, fmt.Errorf("%w: version %s not found under %s", git.ErrNotFound, ver.Semver, subpath)
+			}
+			ver = latest
+		} else {
+			ver = versions[len(versions)-1]
+		}
+	}
+
+	chartRel := subpath + "/" + ver.String()
+	err = git.Checkout(ctx, repoDir, headRev, chartRel)
+	if err != nil {
+		return gitChartPin{}, err
+	}
+
+	var aliases []string
+	if ref.Alias != "" {
+		aliases = []string{ref.Alias}
+	}
+
+	return gitChartPin{
+		repo:      ref.Repo,
+		subpath:   subpath,
+		source:    git.SourcePin{URL: ref.CloneURL, Branch: branch, Revision: headRev, SignersHash: signersHash, Aliases: aliases},
+		version:   ver,
+		chartDir:  filepath.Join(repoDir, filepath.FromSlash(chartRel)),
+		refForCfg: ref.Repo + "/" + subpath,
+	}, nil
+}
+
+// resolveInitOperator picks the operator for octo init: explicit flag, global
+// config, first available engine, then a prompt.
+func resolveInitOperator(ctx context.Context, eng *octo.Engine, destEng *octo.Engine, globalCfg config.Octoctl, targetName string, explicitOp string) (octo.Operator, string, error) {
+	defaultOp := explicitOp
+	if defaultOp == "" {
+		defaultOp = globalCfg.Operator
+	}
+	if defaultOp == "" {
+		for _, candidate := range operator.All(destEng) {
+			if candidate.Available(ctx) {
+				defaultOp = candidate.Name()
+				break
+			}
+		}
+	}
+	if defaultOp == "" {
+		defaultOp = "incus"
+	}
+
+	opChoice := explicitOp
+	if opChoice == "" {
+		var err error
+		opChoice, err = eng.PromptLine("Operator (incus/nerdctl/podman/docker)", defaultOp)
+		if err != nil {
+			return nil, "", err
+		}
+	}
+
+	op, err := operator.NewOperator(opChoice, destEng)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return op, targetName + "@" + op.Name(), nil
+}
+
+// addChartToDeployment appends one chart to an existing deployment's
+// compose.yaml by text insertion and writes that chart's pins. compose.cue
+// deployments are refused: edit compose.cue and run `octo pull`.
+func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string, chartArg string, targetName string, explicitOp string, cacheDir string, assumeYes bool, dryRun bool) error {
+	in, err := config.Discover(destDir, "")
+	if err != nil {
+		return err
+	}
+	if in.Format != config.FormatYAML {
+		return fmt.Errorf("cannot add a chart to a compose.cue deployment; edit compose.cue and run `octo pull`")
+	}
+
+	globalCfg, err := config.LoadGlobal(eng.GlobalConfigPath)
+	if err != nil {
+		return err
+	}
+
+	workDir := destDir
+	if dryRun {
+		scratch, tmpErr := os.MkdirTemp("", "octoctl-init-dryrun-*")
+		if tmpErr != nil {
+			return fmt.Errorf("creating dry-run scratch dir: %w", tmpErr)
+		}
+		defer func() { _ = os.RemoveAll(scratch) }()
+		workDir = scratch
+	}
+
+	destEng := octo.NewEngine(workDir, nil)
+	destEng.In = eng.In
+	destEng.Out = eng.Out
+	destEng.Err = eng.Err
+	destEng.GlobalConfigPath = eng.GlobalConfigPath
+
+	_, target, err := resolveInitOperator(ctx, eng, destEng, globalCfg, targetName, explicitOp)
+	if err != nil {
+		return err
+	}
+
+	var pin *gitChartPin
+	var chartRefForConfig string
+	if isLocalChartRef(chartArg) {
+		chartDir := shared.ResolvePath(eng.Cwd, chartArg)
+		chartRefForConfig = localChartRefForConfig(destDir, chartArg, chartDir)
+	} else {
+		p, fetchErr := fetchGitChartSource(ctx, eng, workDir, cacheDir, assumeYes, chartArg, globalCfg)
+		if fetchErr != nil {
+			return fetchErr
+		}
+		pin = &p
+		chartRefForConfig = p.refForCfg
+	}
+
+	if dryRun {
+		_, err = fmt.Fprintf(eng.Out, "dry-run: would add chart %s to %s (target: %s)\n", chartRefForConfig, destDir, target)
+		return err
+	}
+
+	if pin != nil {
+		err = git.WriteSourcePin(destDir, pin.repo, pin.source)
+		if err != nil {
+			return err
+		}
+		err = git.WriteTargetVersion(destDir, target, pin.repo, pin.subpath, pin.version)
+		if err != nil {
+			return err
+		}
+	}
+
+	err = appendChartEntry(in.BaseFile, chartRefForConfig)
+	if err != nil {
+		return err
+	}
+
+	_, err = fmt.Fprintf(eng.Out, "added chart %s to %s (target: %s)\n", chartRefForConfig, destDir, target)
+	return err
+}
+
+// appendChartEntry inserts one "- chart: <ref>" line at the end of the
+// x-octocompose.charts sequence in a compose.yaml file, preserving the
+// file's comments and formatting.
+func appendChartEntry(composeFile string, chartRef string) error {
+	data, err := os.ReadFile(composeFile)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", composeFile, err)
+	}
+
+	lines := strings.Split(string(data), "\n")
+	chartsIdx := -1
+	inXOcto := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(trimmed, "#") {
+			inXOcto = trimmed == "x-octocompose:"
+		}
+		if inXOcto && trimmed == "charts:" {
+			chartsIdx = i
+			break
+		}
+	}
+	if chartsIdx == -1 {
+		return fmt.Errorf("no x-octocompose.charts list in %s", composeFile)
+	}
+
+	insertAt := chartsIdx + 1
+	for i := chartsIdx + 1; i < len(lines); i++ {
+		line := lines[i]
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		// The charts block runs until the first line indented less than 4 spaces.
+		if !strings.HasPrefix(line, "    ") {
+			break
+		}
+		insertAt = i + 1
+	}
+
+	entry := "    - chart: " + formatPromptedValue(chartRef, cue.StringKind, "yaml")
+	lines = append(lines[:insertAt], append([]string{entry}, lines[insertAt:]...)...)
+
+	err = os.WriteFile(composeFile, []byte(strings.Join(lines, "\n")), 0o600) //nolint:gosec // compose file path from config discovery
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", composeFile, err)
+	}
+	return nil
+}
+
+// loadValuesFile reads a --values file and re-indents it to the values block
+// of the generated compose file (8 spaces for YAML, 4 tabs for CUE, matching
+// collectValuePrompts with baseLevels 2).
+func loadValuesFile(eng *octo.Engine, valuesFlag string, format string) ([]string, error) {
+	path := shared.ResolvePath(eng.Cwd, valuesFlag)
+	data, err := os.ReadFile(path) //nolint:gosec // user-specified values file
+	if err != nil {
+		return nil, fmt.Errorf("reading values file %s: %w", valuesFlag, err)
+	}
+
+	indent := strings.Repeat(" ", 8)
+	if format == "cue" {
+		indent = strings.Repeat("\t", 4)
+	}
+
+	var lines []string
+	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+		if strings.TrimSpace(line) == "" {
+			lines = append(lines, "")
+			continue
+		}
+		lines = append(lines, indent+line)
+	}
+	return lines, nil
+}
+
+func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal cue.Value, configRecipients []string, assumeYes bool, dryRun bool) error {
+	secretsVal := chartVal.LookupPath(cue.ParsePath("secrets"))
+	if !secretsVal.Exists() {
+		return nil
+	}
+
+	iter, err := secretsVal.Fields(cue.Optional(true))
+	if err != nil {
+		return err
+	}
+
+	type secretTask struct {
+		name      string
+		generate  string
+		promptMsg string
+	}
+	var tasks []secretTask
+	for iter.Next() {
+		name := iter.Selector().Unquoted()
+		xOcto := iter.Value().LookupPath(cue.MakePath(cue.Str("x-octocompose")))
+		if !xOcto.Exists() {
+			continue
+		}
+
+		var task secretTask
+		task.name = name
+		genVal := xOcto.LookupPath(cue.MakePath(cue.Str("generate")))
+		if genVal.Exists() {
+			task.generate, _ = genVal.String()
+		}
+		promptVal := xOcto.LookupPath(cue.MakePath(cue.Str("prompt")))
+		if promptVal.Exists() {
+			if promptVal.Kind() == cue.StringKind {
+				task.promptMsg, _ = promptVal.String()
+			} else {
+				b, bErr := promptVal.Bool()
+				if bErr == nil && b {
+					task.promptMsg = name
+				}
+			}
+		}
+		if task.generate != "" || task.promptMsg != "" {
+			tasks = append(tasks, task)
+		}
+	}
+	if len(tasks) == 0 {
+		return nil
+	}
+
+	recOpts := secrets.DefaultRecipientOptions(destDir, target, configRecipients)
+	loadedRecs, err := secrets.LoadRecipients(recOpts)
+	if err != nil {
+		return err
+	}
+	if len(loadedRecs) == 0 {
+		recDir := recOpts.DefaultDir
+		if recDir == "" {
+			recDir = "~/.config/octocompose/recipients"
+		}
+		idPath := filepath.Join(filepath.Dir(recDir), "identities", "default.key")
+		recPath := filepath.Join(recDir, "default.pub")
+
+		_, _ = fmt.Fprintf(eng.Out, "No age encryption recipients found (checked octocompose/recipients/ and %s/).\n", recDir)
+
+		create := assumeYes
+		if !create {
+			ans, promptErr := eng.PromptLine(fmt.Sprintf("Generate a new age identity in %s and save its public key to %s? (y/N)", idPath, recPath), "N")
+			if promptErr != nil {
+				return promptErr
+			}
+			create = strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes")
+		}
+
+		if !create {
+			_, _ = fmt.Fprintf(eng.Out, "Skipped secret encryption. To configure age recipients later, either:\n")
+			_, _ = fmt.Fprintf(eng.Out, "  - Add a public key (.pub) under octocompose/recipients/<name>/\n")
+			_, _ = fmt.Fprintf(eng.Out, "  - Add a public key (.pub) under %s/\n", recDir)
+			_, _ = fmt.Fprintf(eng.Out, "  - Or set OCTOCOMPOSE_AGE_RECIPIENTS\n")
+			return nil
+		}
+
+		if dryRun {
+			_, _ = fmt.Fprintf(eng.Out, "dry-run: would generate age identity in %s and save public key to %s\n", idPath, recPath)
+			return nil
+		}
+
+		rec, createdIDPath, createdRecPath, genErr := secrets.GenerateIdentity("", "default", false)
+		if genErr != nil {
+			return genErr
+		}
+		_, _ = fmt.Fprintf(eng.Out, "created age identity in %s (mode 0600, keep private)\n", createdIDPath)
+		_, _ = fmt.Fprintf(eng.Out, "saved public recipient in %s\n", createdRecPath)
+		loadedRecs = append(loadedRecs, secrets.LoadedRecipient{
+			Recipient: rec,
+			Name:      "default.pub",
+			Raw:       fmt.Sprint(rec),
+			Source:    createdRecPath,
+		})
+	}
+
+	err = secrets.CheckRecipientMix(loadedRecs)
+	if err != nil {
+		return err
+	}
+
+	_, _ = fmt.Fprintf(eng.Out, "Encrypting secrets for %d recipient(s):\n", len(loadedRecs))
+	for _, lr := range loadedRecs {
+		_, _ = fmt.Fprintf(eng.Out, "  - %s (%s)\n", lr.Name, lr.Source)
+		if !lr.InRepo {
+			pinnedRel, pinErr := secrets.PinRecipient(destDir, lr)
+			if pinErr != nil {
+				return pinErr
+			}
+			_, _ = fmt.Fprintf(eng.Out, "  pinned recipient to %s\n", pinnedRel)
+		}
+	}
+
+	recipients := secrets.Recipients(loadedRecs)
+
+	for _, task := range tasks {
+		dest := filepath.Join(destDir, "secrets", task.name+".age")
+		if task.generate != "" {
+			val, genErr := secrets.GenerateSecret(task.generate)
+			if genErr != nil {
+				return fmt.Errorf("generating secret %s: %w", task.name, genErr)
+			}
+			err = secrets.WriteEncryptedSecret(dest, []byte(val), recipients)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(eng.Out, "generated and encrypted secrets/%s.age (%s)\n", task.name, task.generate)
+			continue
+		}
+
+		val, promptErr := eng.PromptLine(fmt.Sprintf("Enter %s (leave empty to skip)", task.promptMsg), "")
+		if promptErr != nil {
+			return promptErr
+		}
+		if val == "" {
+			continue
+		}
+		err = secrets.WriteEncryptedSecret(dest, []byte(val), recipients)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(eng.Out, "encrypted secrets/%s.age\n", task.name)
+	}
+
+	return nil
+}

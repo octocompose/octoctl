@@ -1,10 +1,11 @@
-// Package shared holds chart-repo layout constants and path helpers shared
-// across packages without creating import cycles.
+// Package shared holds chart-repo layout constants, path helpers, and small
+// self-contained utilities shared across packages without import cycles.
 package shared
 
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -69,4 +70,13 @@ func PrefixPath(prefix string, p string) string {
 		return cleaned
 	}
 	return trimmed + "/" + cleaned
+}
+
+// ResolvePath resolves p against cwd (absolute paths stay cleaned).
+func ResolvePath(cwd string, p string) string {
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+
+	return filepath.Clean(filepath.Join(cwd, p))
 }

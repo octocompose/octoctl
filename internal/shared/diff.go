@@ -1,4 +1,4 @@
-package main
+package shared
 
 import (
 	"bytes"
@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-func unifiedDiff(oldName string, newName string, oldData []byte, newData []byte) string {
+// UnifiedDiff renders oldData/newData as a unified diff between oldName and newName ("" when identical).
+func UnifiedDiff(oldName string, newName string, oldData []byte, newData []byte) string {
 	if bytes.Equal(oldData, newData) {
 		return ""
 	}

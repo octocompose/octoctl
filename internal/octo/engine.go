@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/octocompose/octoctl/internal/config"
-	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/shared"
 )
 
@@ -64,6 +63,10 @@ type Engine struct {
 	Err              io.Writer
 	GlobalConfigPath string
 	CacheDir         string
+
+	// RenderFunc is the injected render step; cmd wires render.Build in, so
+	// the engine itself never imports the renderer. Nil means no render step.
+	RenderFunc RenderFunc
 
 	// envSecrets holds decrypted environment: secrets as KEY=VAL entries,
 	// filtered against the process environment by SetEnvSecrets.
@@ -184,9 +187,30 @@ func (e *Engine) SetEnvSecrets(envSecrets map[string]string) {
 	}
 }
 
-// Render evaluates config, chart, and secrets for target and writes builds/<target>/<project>/compose.yaml.
+// RenderFunc is the engine's injected render step; cmd wires render.Build in.
+type RenderFunc func(ctx context.Context, opts RenderOptions) (RenderResult, error)
+
+// RenderOptions carries what the render step reads from the engine.
+type RenderOptions struct {
+	Cwd              string
+	Target           string
+	GlobalConfigPath string
+	CacheDir         string
+}
+
+// RenderResult is what the render step hands back to the engine.
+type RenderResult struct {
+	ComposeFile string
+	EnvSecrets  map[string]string
+}
+
+// Render runs the injected render step for target and records its decrypted
+// environment: secrets for operator execs.
 func (e *Engine) Render(ctx context.Context, target string) (string, error) {
-	res, err := render.Build(ctx, render.Options{
+	if e.RenderFunc == nil {
+		return "", ErrNoRenderStep
+	}
+	res, err := e.RenderFunc(ctx, RenderOptions{
 		Cwd:              e.Cwd,
 		Target:           target,
 		GlobalConfigPath: e.GlobalConfigPath,
@@ -325,6 +349,20 @@ func knownClass(cmd string, overrides map[string]Class) (Class, bool) {
 	default:
 		return "", false
 	}
+}
+
+// Interactive reports whether e.In is a terminal. Non-file readers (test
+// strings) count as interactive so tests can drive prompts; piped os.Stdin does not.
+func (e *Engine) Interactive() bool {
+	f, ok := e.In.(*os.File)
+	if !ok {
+		return true
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
 }
 
 // PromptLine writes a prompt to e.Out and reads one trimmed line from e.In, falling back to defaultVal.

@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/publish"
 	"github.com/octocompose/octoctl/internal/testutil"
 	"github.com/octocompose/octoctl/internal/trust"
 )
@@ -177,12 +178,12 @@ func TestChartPushOpensPR(t *testing.T) {
 	require.Len(t, api.prs, 1)
 
 	// Once the version lands on the base branch, the forge contents check
-	// rejects the push with errAlreadyPublished.
+	// rejects the push with publish.ErrAlreadyPublished.
 	api.mu.Lock()
 	api.merged = true
 	api.mu.Unlock()
 	_, err = runOcto(repoDir, "chart", "push", v1r1)
-	require.ErrorIs(t, err, errAlreadyPublished)
+	require.ErrorIs(t, err, publish.ErrAlreadyPublished)
 }
 
 // TestChartPushForgeCheckFallsBackToGit covers CI runners where the forge API
@@ -428,7 +429,7 @@ func TestChartPushMonorepoRejectsPublishedVersion(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r2", "extra.txt"), []byte("hi\n"), 0o600))
 
 	_, err = runOcto(repoDir, "chart", "push", repoDir)
-	require.ErrorIs(t, err, errAlreadyPublished)
+	require.ErrorIs(t, err, publish.ErrAlreadyPublished)
 }
 
 // TestChartPushMonorepoScopedDir covers pushing a subdirectory: only pending

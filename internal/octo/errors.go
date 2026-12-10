@@ -19,4 +19,6 @@ var (
 	ErrConflictingTarget = errors.New("conflicting target specification")
 	// ErrTargetNotFound reports that no matching directory exists under octocompose/targets/.
 	ErrTargetNotFound = errors.New("target not found")
+	// ErrNoRenderStep reports that the engine has no render step wired in.
+	ErrNoRenderStep = errors.New("no render step wired into the engine")
 )

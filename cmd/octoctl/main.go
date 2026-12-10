@@ -14,6 +14,8 @@ import (
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/operator"
+	"github.com/octocompose/octoctl/internal/render"
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 var version = "dev"
@@ -46,6 +48,8 @@ func main() {
 }
 
 func run(ctx context.Context, eng *octo.Engine) error {
+	eng.RenderFunc = engineRender
+
 	flags, rest, err := peelGlobalFlags(eng.Args)
 	if err != nil {
 		return err
@@ -53,7 +57,7 @@ func run(ctx context.Context, eng *octo.Engine) error {
 	eng.Args = rest
 
 	if flags.projectDir != "" {
-		dir := resolvePath(eng.Cwd, flags.projectDir)
+		dir := shared.ResolvePath(eng.Cwd, flags.projectDir)
 		info, statErr := os.Stat(dir)
 		if statErr != nil {
 			return fmt.Errorf("project directory %s: %w", dir, statErr)
@@ -225,4 +229,18 @@ OctoCompose commands:
 
 `, version)
 	return err
+}
+
+// engineRender adapts render.Build to the engine's injected render step.
+func engineRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult, error) {
+	res, err := render.Build(ctx, render.Options{
+		Cwd:              opts.Cwd,
+		Target:           opts.Target,
+		GlobalConfigPath: opts.GlobalConfigPath,
+		CacheDir:         opts.CacheDir,
+	})
+	if err != nil {
+		return octo.RenderResult{}, err
+	}
+	return octo.RenderResult{ComposeFile: res.ComposeFile, EnvSecrets: res.EnvSecrets}, nil
 }

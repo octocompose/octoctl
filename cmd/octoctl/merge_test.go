@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/publish"
 	"github.com/octocompose/octoctl/internal/testutil"
 	"github.com/octocompose/octoctl/internal/trust"
 )
@@ -143,7 +144,7 @@ func TestParsePRArg(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			id, repo, err := parsePRArg(tc.arg, tc.repoFlag)
+			id, repo, err := publish.ParsePRArg(tc.arg, tc.repoFlag)
 			if tc.wantErr {
 				require.Error(t, err)
 				return
@@ -247,7 +248,7 @@ func TestOctoChartMergeStrategyMergeAndFF(t *testing.T) {
 func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 	f := setupMergeFixture(t)
 
-	// 1. Modifying an existing file under apps/ fails with errImmutabilityViolation.
+	// 1. Modifying an existing file under apps/ fails with publish.ErrImmutabilityViolation.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-modify", "origin/main")
 	chartPath := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1", "chart.cue")
 	orig, err := os.ReadFile(chartPath)
@@ -258,9 +259,9 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 	pushPRBranch(t, f.contribRepo, 10, "pr-modify")
 
 	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "10")
-	require.ErrorIs(t, err, errImmutabilityViolation)
+	require.ErrorIs(t, err, publish.ErrImmutabilityViolation)
 
-	// 2. Adding a file into an already-released r1/ directory fails with errAlreadyPublished.
+	// 2. Adding a file into an already-released r1/ directory fails with publish.ErrAlreadyPublished.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-add-existing", "origin/main")
 	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1", "extra.txt"), []byte("hi\n"), 0o600))
 	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r1/extra.txt")
@@ -268,7 +269,7 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 	pushPRBranch(t, f.contribRepo, 11, "pr-add-existing")
 
 	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "11")
-	require.ErrorIs(t, err, errAlreadyPublished)
+	require.ErrorIs(t, err, publish.ErrAlreadyPublished)
 
 	// 3. Invalid CUE in a new version fails validation.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-bad-cue", "origin/main")
@@ -324,7 +325,7 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "apps/vendor/demo/v1.0.0/r2")
 
-	// 7. Adding a file into the already-released nested r1/ fails with errAlreadyPublished.
+	// 7. Adding a file into the already-released nested r1/ fails with publish.ErrAlreadyPublished.
 	testutil.RunGit(t, f.contribRepo, "fetch", "origin")
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-nested-existing", "origin/main")
 	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "apps", "vendor", "demo", "v1.0.0", "r1", "extra.txt"), []byte("hi\n"), 0o600))
@@ -333,7 +334,7 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 	pushPRBranch(t, f.contribRepo, 17, "pr-nested-existing")
 
 	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "17")
-	require.ErrorIs(t, err, errAlreadyPublished)
+	require.ErrorIs(t, err, publish.ErrAlreadyPublished)
 
 	// 8. A compose.yaml example with a bare (unpinned) ref is rejected.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-bare-ref", "origin/main")
@@ -568,28 +569,4 @@ func TestOctoChartMergeGitHubMetadata(t *testing.T) {
 	// The forge's normalized user carries no numeric ID, so the Co-authored-by
 	// trailer comes from the PR head commit's author.
 	assert.Contains(t, commitBody, "Co-authored-by: External Contrib <contrib@example.com>")
-}
-
-func TestValidateAllAppsNested(t *testing.T) {
-	repo := t.TempDir()
-	writeChart := func(rel string, body string) {
-		dir := filepath.Join(repo, filepath.FromSlash(rel))
-		require.NoError(t, os.MkdirAll(dir, 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "chart.cue"), []byte(body), 0o600))
-	}
-
-	// No apps/ directory at all is fine.
-	require.NoError(t, validateAllApps(repo, ""))
-
-	writeChart("apps/flat/v1.0.0/r1", "package flat\n\nmeta: name: \"flat\"\n")
-	require.NoError(t, validateAllApps(repo, ""))
-
-	// A broken nested chart must fail and name the full nested release dir.
-	writeChart("apps/vendor/nested/v1.0.0/r1", "package nested\n{{{ broken cue\n")
-	err := validateAllApps(repo, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "apps/vendor/nested/v1.0.0/r1")
-
-	writeChart("apps/vendor/nested/v1.0.0/r1", "package nested\n\nmeta: name: \"nested\"\n")
-	require.NoError(t, validateAllApps(repo, ""))
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/render"
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args []string) error {
@@ -137,7 +138,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 							return err
 						}
 
-						diff := unifiedDiff(
+						diff := shared.UnifiedDiff(
 							filepath.Join("builds", target, res.Project, "compose.yaml"),
 							"rendered/compose.yaml",
 							oldYAML,

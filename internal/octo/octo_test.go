@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/secrets"
 )
 
@@ -113,6 +114,7 @@ services:
 
 	eng := octo.NewEngine(cwd, nil)
 	eng.GlobalConfigPath = ""
+	eng.RenderFunc = testRender
 
 	// EnsureRendered renders when builds/<target>/ does not exist yet.
 	composePath, err := eng.EnsureRendered(context.Background(), "default@incus")
@@ -172,6 +174,7 @@ secrets:
 
 	eng := octo.NewEngine(cwd, nil)
 	eng.GlobalConfigPath = ""
+	eng.RenderFunc = testRender
 	var stderr bytes.Buffer
 	eng.Err = &stderr
 
@@ -455,4 +458,18 @@ func TestPromptLine(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "vaapi", val)
 	require.Equal(t, `values.transcoding ("cpu"|"nvenc"|"vaapi") [cpu]: `, out.String())
+}
+
+// testRender wires render.Build as the engine's render step, mirroring cmd.
+func testRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult, error) {
+	res, err := render.Build(ctx, render.Options{
+		Cwd:              opts.Cwd,
+		Target:           opts.Target,
+		GlobalConfigPath: opts.GlobalConfigPath,
+		CacheDir:         opts.CacheDir,
+	})
+	if err != nil {
+		return octo.RenderResult{}, err
+	}
+	return octo.RenderResult{ComposeFile: res.ComposeFile, EnvSecrets: res.EnvSecrets}, nil
 }
