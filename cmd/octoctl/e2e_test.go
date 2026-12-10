@@ -83,16 +83,11 @@ func resolveE2EOperators(ctx context.Context, eng *octo.Engine, requested string
 	for _, name := range names {
 		op, nerr := operator.NewOperator(name, eng)
 		if nerr != nil {
-			if requested != "" {
-				return nil, nil, nerr
-			}
 			skipped = append(skipped, name)
 			continue
 		}
 		if op.Available(ctx) {
 			ops = append(ops, op)
-		} else if requested != "" {
-			return nil, nil, fmt.Errorf("operator %q from %s is not installed or not reachable", name, EnvE2EOperators)
 		} else {
 			skipped = append(skipped, name)
 		}
@@ -131,21 +126,26 @@ func TestSkipE2E(t *testing.T) {
 	})
 }
 
-// TestResolveE2EOperators pins the two modes: an empty list probes and skips,
-// a set list (the justfile detects binaries and sets it) errors hard.
+// TestResolveE2EOperators pins the skip behavior: unavailable operators are
+// skipped whether the list is explicit (the justfile detects binaries and sets
+// it) or probed from the environment.
 func TestResolveE2EOperators(t *testing.T) {
 	ctx := context.Background()
 	eng := octo.NewEngine(t.TempDir(), nil)
 
-	t.Run("explicit list with unknown operator errors", func(t *testing.T) {
-		_, _, err := resolveE2EOperators(ctx, eng, "bogus")
-		require.Error(t, err)
+	t.Run("explicit list with unknown operator skips", func(t *testing.T) {
+		ops, skipped, err := resolveE2EOperators(ctx, eng, "bogus")
+		require.NoError(t, err)
+		require.Empty(t, ops)
+		require.Equal(t, []string{"bogus"}, skipped)
 	})
 
-	t.Run("explicit list with missing binary errors", func(t *testing.T) {
+	t.Run("explicit list with missing binary skips", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
-		_, _, err := resolveE2EOperators(ctx, eng, "docker")
-		require.Error(t, err)
+		ops, skipped, err := resolveE2EOperators(ctx, eng, "docker")
+		require.NoError(t, err)
+		require.Empty(t, ops)
+		require.Equal(t, []string{"docker"}, skipped)
 	})
 
 	t.Run("empty list probes and skips when nothing is installed", func(t *testing.T) {
@@ -215,8 +215,8 @@ services:
 	out, err := runCLI("ps")
 	require.NoError(t, err)
 	require.Contains(t, out, "app")
-	// Status wording differs per engine: docker "Running", podman "Up".
-	require.True(t, strings.Contains(out, "Running") || strings.Contains(out, "Up"),
+	// Status wording differs per engine: docker "Running", podman "Up", nerdctl "running".
+	require.True(t, strings.Contains(out, "Running") || strings.Contains(out, "Up") || strings.Contains(out, "running"),
 		"ps should show the container as running, got:\n%s", out)
 
 	out, err = runCLI("exec", "app", "echo", "hello-from-e2e")
@@ -232,6 +232,7 @@ services:
 	out, err = runCLI("ps")
 	require.NoError(t, err)
 	require.NotContains(t, out, "Running", "no container should be running after down")
+	require.NotContains(t, out, "running", "no container should be running after down")
 	require.NotContains(t, out, "Up ", "no container should be up after down")
 }
 

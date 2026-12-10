@@ -297,11 +297,12 @@ func TestDocGettingStartedOffline(t *testing.T) {
 
 		dir := t.TempDir()
 		project := "octoctl-doc-penpot-" + randHex(4)
-		// Prompts: trust signers, format, project name, docker context, public_uri, smtp.host, smtp.from.
+		// Prompts: trust signers, format, project name, docker context, prefix, public_uri, smtp.host, smtp.from.
 		stdin := strings.Join([]string{
 			"y",
 			"yaml",
 			project,
+			"",
 			"",
 			"https://penpot.example.com",
 			"mail.example.com",
@@ -377,6 +378,7 @@ func TestE2EDocGettingStarted(t *testing.T) {
 					"y",
 					"yaml",
 					project,
+					"",
 					"",
 					"https://penpot.example.com",
 					"mail.example.com",

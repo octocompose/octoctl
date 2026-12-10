@@ -1,6 +1,7 @@
 package nerdctl
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -43,12 +44,14 @@ func (o *Operator) Exists(ctx context.Context, project string, target string) (b
 		return false, err
 	}
 
-	out, err := octo.ExecOutput(ctx, o.eng.Cwd, extraEnv, binName, "compose", "ls", "--all", "--format", "json")
+	out, err := octo.ExecOutput(ctx, o.eng.Cwd, extraEnv, binName,
+		"ps", "-a", "--filter", "label=com.docker.compose.project="+project, "--format", "json")
 	if err != nil {
 		return false, err
 	}
 
-	return octo.ProjectExistsInJSON(out, project)
+	trimmed := bytes.TrimSpace(out)
+	return len(trimmed) > 2 && string(trimmed) != "[]", nil
 }
 
 // Init prompts for the nerdctl namespace and persists it under TargetDir(target).
@@ -92,11 +95,16 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 	}
 
 	argv := make([]string, 0, len(o.eng.Args)+3)
-	argv = append(argv, "compose")
-	if composeFile != "" {
-		argv = append(argv, "-f", composeFile)
+	// nerdctl compose has no --version flag; bare nerdctl --version works.
+	if class == octo.ClassVersion && len(o.eng.Args) == 1 && (o.eng.Args[0] == "--version" || o.eng.Args[0] == "-v") {
+		argv = append(argv, o.eng.Args...)
+	} else {
+		argv = append(argv, "compose")
+		if composeFile != "" {
+			argv = append(argv, "-f", composeFile)
+		}
+		argv = append(argv, o.eng.Args...)
 	}
-	argv = append(argv, o.eng.Args...)
 
 	runErr := o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)
 	return o.eng.After(ctx, class, target, command, runErr)

@@ -290,8 +290,8 @@ services:
 `)
 	writeFakeBin(t, binDir, "nerdctl", `
 printf 'NS=%s ARGS=%s\n' "${NERDCTL_NAMESPACE:-}" "$*" >> "`+argLog+`"
-if [ "$1" = "compose" ] && [ "$2" = "ls" ]; then
-  printf '{"Name":"nerd-app"}\n'
+if [ "$1" = "ps" ] && [ "$2" = "-a" ]; then
+  printf '[{"Names":"nerd-app"}]\n'
 fi
 `)
 	t.Setenv("PATH", binDir)
