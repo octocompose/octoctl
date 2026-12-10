@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,6 +65,7 @@ func (f *fakeForgeAPI) handler() http.Handler {
 			pr := map[string]any{
 				"number":   n,
 				"title":    body["title"],
+				"body":     body["body"],
 				"state":    "open",
 				"html_url": "https://forge.test/acme/charts/pull/" + itoa(n),
 				"head":     map[string]any{"ref": body["head"], "sha": "cafe"},
@@ -255,4 +258,193 @@ func TestChartPushDeleteLocalPrompt(t *testing.T) {
 	require.NoError(t, pr.Close())
 	require.NotContains(t, outBuf.String(), "Delete local chart")
 	require.DirExists(t, v1r1c)
+}
+
+// setupMonorepoForgeTest scaffolds a charts monorepo with two apps
+// (alpha, beta at v1.0.0/r1), a library/, and signers/, wired to a bare origin
+// behind a fake forge API like setupPushForgeTest.
+func setupMonorepoForgeTest(t *testing.T, api *fakeForgeAPI) (runOcto func(cwd string, args ...string) (string, error), repoDir string, bareOrigin string) {
+	t.Helper()
+
+	keysDir := t.TempDir()
+	privPath, pubLine := testutil.GenSSHKeyPair(t, keysDir, "maint")
+
+	base := t.TempDir()
+	bareOrigin = filepath.Join(base, "origin.git")
+	repoDir = filepath.Join(base, "charts")
+	require.NoError(t, os.MkdirAll(bareOrigin, 0o750))
+	testutil.RunGit(t, bareOrigin, "init", "--bare", "-b", "main")
+
+	srv := httptest.NewServer(api.handler())
+	t.Cleanup(srv.Close)
+
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
+	t.Setenv("GITHUB_TOKEN", "test-token")
+	t.Setenv("OCTOCOMPOSE_FORGE_TYPE", "github")
+	t.Setenv("OCTOCOMPOSE_FORGE_API", srv.URL)
+
+	runOcto = func(cwd string, args ...string) (string, error) {
+		var out, errBuf bytes.Buffer
+		eng := octo.NewEngine(cwd, append([]string{"octo"}, args...))
+		eng.GlobalConfigPath = ""
+		eng.Out = &out
+		eng.Err = &errBuf
+		err := run(context.Background(), eng)
+		return out.String(), err
+	}
+
+	_, err := runOcto(base, "chart", "init", "--repo", repoDir)
+	require.NoError(t, err)
+	for _, app := range []string{"alpha", "beta"} {
+		_, err = runOcto(repoDir, "chart", "init", filepath.Join(repoDir, "apps", app, "v1.0.0", "r1"))
+		require.NoError(t, err)
+	}
+
+	testutil.RunGit(t, repoDir, "init", "-b", "main")
+	testutil.RunGit(t, repoDir, "config", "user.name", "Maintainer")
+	testutil.RunGit(t, repoDir, "config", "user.email", "maint@example.com")
+	testutil.RunGit(t, repoDir, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
+	testutil.RunGit(t, repoDir, "remote", "add", "origin", "https://forge.test/acme/charts.git")
+	testutil.RunGit(t, repoDir, "config", "url."+bareOrigin+".insteadOf", "https://forge.test/acme/charts.git")
+	require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "maint/key1.pub", pubLine))
+	testutil.RunGit(t, repoDir, "add", "cue.mod", "signers", "apps")
+	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap repo")
+	testutil.RunGit(t, repoDir, "push", "-u", "origin", "main")
+
+	return runOcto, repoDir, bareOrigin
+}
+
+// TestChartPushMonorepo partitions pending changes into a repo-wide PR plus
+// one PR per changed app, with the dependency notice referencing the global PR.
+func TestChartPushMonorepo(t *testing.T) {
+	api := &fakeForgeAPI{}
+	runOcto, repoDir, bareOrigin := setupMonorepoForgeTest(t, api)
+
+	// Pending changes: library (global), alpha new revision, beta extra file.
+	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "library"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "library", "util.cue"), []byte("package library\n\nutil: 1\n"), 0o600))
+	_, err := runOcto(repoDir, "chart", "version", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "apps", "beta", "v1.0.0", "r1", "extra.txt"), []byte("hi\n"), 0o600))
+
+	// Dry-run reports the partition without pushing.
+	out, err := runOcto(repoDir, "chart", "push", "--dry-run", repoDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "bucket global:")
+	require.Contains(t, out, "bucket app:alpha:")
+	require.Contains(t, out, "bucket app:beta:")
+	require.Contains(t, out, "dry-run ok")
+	require.Empty(t, api.prs)
+
+	// Real run: global first, then apps; app PR bodies reference the global PR.
+	out, err = runOcto(repoDir, "chart", "push", repoDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "opened PR #1")
+	require.Contains(t, out, "opened PR #2")
+	require.Contains(t, out, "opened PR #3")
+	require.Len(t, api.prs, 3)
+
+	// Branches: one random repo-wide, one per app in full-version form.
+	globalBranch := ""
+	appBranches := map[string]string{}
+	for _, pr := range api.prs {
+		head := pr["head"].(map[string]any)["ref"].(string)
+		switch head {
+		case "octo/apps/alpha/v1.0.0/r2":
+			appBranches["alpha"] = head
+		case "octo/apps/beta/v1.0.0/r1":
+			appBranches["beta"] = head
+		default:
+			globalBranch = head
+		}
+	}
+	require.Regexp(t, `^octo/[0-9a-f]{8}$`, globalBranch)
+	require.Equal(t, "octo/apps/alpha/v1.0.0/r2", appBranches["alpha"])
+	require.Equal(t, "octo/apps/beta/v1.0.0/r1", appBranches["beta"])
+	allBranches := append([]string{globalBranch}, slices.Collect(maps.Values(appBranches))...)
+	for _, br := range allBranches {
+		require.NotEmpty(t, testutil.RunGit(t, bareOrigin, "rev-parse", "--verify", "refs/heads/"+br))
+	}
+
+	// The global PR contains only non-app paths; app PRs carry the notice.
+	prByHead := map[string]map[string]any{}
+	for _, pr := range api.prs {
+		prByHead[pr["head"].(map[string]any)["ref"].(string)] = pr
+	}
+	require.Contains(t, prByHead[globalBranch]["body"], "library/util.cue")
+	require.NotContains(t, prByHead[globalBranch]["body"], "apps/")
+	alphaBody := prByHead[appBranches["alpha"]]["body"].(string)
+	require.Contains(t, alphaBody, "apps/alpha/v1.0.0/r2")
+	require.Contains(t, alphaBody, "depend on #1")
+	betaBody := prByHead[appBranches["beta"]]["body"].(string)
+	require.Contains(t, betaBody, "apps/beta/v1.0.0/r1/extra.txt")
+	require.Contains(t, betaBody, "depend on #1")
+
+	// Commits on the publish branches carry an SSH signature header.
+	for _, br := range allBranches {
+		raw := testutil.RunGit(t, bareOrigin, "cat-file", "commit", "refs/heads/"+br)
+		require.Contains(t, raw, "gpgsig ")
+		require.Contains(t, raw, "BEGIN SSH SIGNATURE")
+	}
+}
+
+// TestChartPushMonorepoNoGlobalChanges covers the case where only app dirs
+// changed: app PR bodies get no dependency notice.
+func TestChartPushMonorepoNoGlobalChanges(t *testing.T) {
+	api := &fakeForgeAPI{}
+	runOcto, repoDir, _ := setupMonorepoForgeTest(t, api)
+
+	_, err := runOcto(repoDir, "chart", "version", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+
+	out, err := runOcto(repoDir, "chart", "push", repoDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "bucket app:alpha:")
+	require.NotContains(t, out, "bucket global:")
+	require.Len(t, api.prs, 1)
+	require.NotContains(t, api.prs[0]["body"], "depend on")
+}
+
+// TestChartPushMonorepoRejectsPublishedVersion covers immutability: an app
+// version dir already on the remote base is rejected before any branch exists.
+func TestChartPushMonorepoRejectsPublishedVersion(t *testing.T) {
+	api := &fakeForgeAPI{}
+	runOcto, repoDir, bareOrigin := setupMonorepoForgeTest(t, api)
+
+	// Publish alpha v1.0.0/r2 first via the single-dir flow.
+	_, err := runOcto(repoDir, "chart", "version", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	_, err = runOcto(repoDir, "chart", "push", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r2"))
+	require.NoError(t, err)
+
+	// Land it on the base branch (forge contents API now reports it), then
+	// try to modify it in a partitioned push.
+	api.mu.Lock()
+	api.merged = true
+	api.mu.Unlock()
+	testutil.RunGit(t, bareOrigin, "branch", "-f", "main", "refs/heads/octo/apps/alpha/v1.0.0/r2")
+	testutil.RunGit(t, repoDir, "fetch", "origin")
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r2", "extra.txt"), []byte("hi\n"), 0o600))
+
+	_, err = runOcto(repoDir, "chart", "push", repoDir)
+	require.ErrorIs(t, err, errAlreadyPublished)
+}
+
+// TestChartPushMonorepoScopedDir covers pushing a subdirectory: only pending
+// changes under that dir are partitioned, not the whole repo.
+func TestChartPushMonorepoScopedDir(t *testing.T) {
+	api := &fakeForgeAPI{}
+	runOcto, repoDir, _ := setupMonorepoForgeTest(t, api)
+
+	// Pending changes in both alpha and beta.
+	_, err := runOcto(repoDir, "chart", "version", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "apps", "beta", "v1.0.0", "r1", "extra.txt"), []byte("hi\n"), 0o600))
+
+	out, err := runOcto(repoDir, "chart", "push", "--dry-run", filepath.Join(repoDir, "apps", "alpha"))
+	require.NoError(t, err)
+	require.Contains(t, out, "bucket app:alpha:")
+	require.NotContains(t, out, "bucket app:beta:")
+	require.NotContains(t, out, "bucket global:")
 }

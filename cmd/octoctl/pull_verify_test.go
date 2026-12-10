@@ -234,3 +234,35 @@ func TestOctoVerifyRepoWholeRepo(t *testing.T) {
 	require.ErrorIs(t, err, trust.ErrUnsignedCommit)
 	require.ErrorContains(t, err, revUnsigned)
 }
+
+// TestOctoVerifyDirLocalVet covers `octo verify --dir`: module-wide CUE vet
+// plus chart validation on the working tree, with no git/trust checks.
+func TestOctoVerifyDirLocalVet(t *testing.T) {
+	runOcto := func(cwd string, args ...string) (string, error) {
+		var out, errBuf bytes.Buffer
+		eng := octo.NewEngine(cwd, append([]string{"octo"}, args...))
+		eng.GlobalConfigPath = ""
+		eng.Out = &out
+		eng.Err = &errBuf
+		err := run(context.Background(), eng)
+		return out.String(), err
+	}
+
+	// Clean module: repo root + one valid chart.
+	base := t.TempDir()
+	repoDir := filepath.Join(base, "charts")
+	_, err := runOcto(base, "chart", "init", "--repo", repoDir)
+	require.NoError(t, err)
+	_, err = runOcto(repoDir, "chart", "init", filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1"))
+	require.NoError(t, err)
+
+	out, err := runOcto(repoDir, "verify", "--dir", repoDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "module vets clean, 1 chart versions valid")
+
+	// Broken library cross-file reference fails the vet, naming the package.
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "library", "broken.cue"), []byte("package library\n\nx: missingField\n"), 0o600))
+	_, err = runOcto(repoDir, "verify", "--dir", repoDir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "library")
+}

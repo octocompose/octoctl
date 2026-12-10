@@ -1318,3 +1318,22 @@ func deleteMapKey(m *yaml.Node, key string) {
 		}
 	}
 }
+
+// VetModule loads every CUE package under moduleRoot ("./...") and validates
+// each instance, returning the first error with its package path.
+func VetModule(moduleRoot string) error {
+	insts := load.Instances([]string{"./..."}, &load.Config{Dir: moduleRoot})
+	for _, inst := range insts {
+		if inst.Err != nil {
+			return fmt.Errorf("package %s: %w", inst.ImportPath, inst.Err)
+		}
+		val := cuecontext.New().BuildInstance(inst)
+		if err := val.Validate(); err != nil {
+			return fmt.Errorf("package %s: %w", inst.ImportPath, err)
+		}
+	}
+	if len(insts) == 0 {
+		return fmt.Errorf("no CUE packages found under %s", moduleRoot)
+	}
+	return nil
+}

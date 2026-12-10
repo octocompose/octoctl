@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -11,6 +14,7 @@ import (
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/shared"
 	"github.com/octocompose/octoctl/internal/trust"
 )
@@ -29,9 +33,20 @@ func verifyCommand(eng *octo.Engine) *cli.Command {
 				Name:  "repo",
 				Usage: "Chart repository (<host>/<owner>/<repo>): only this pinned source, or the repo to verify standalone",
 			},
+			&cli.StringFlag{
+				Name:  "dir",
+				Usage: "Local directory to vet (module-wide CUE vet + chart validation, no git/trust checks)",
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			repoFilter := strings.TrimSpace(cmd.String("repo"))
+			dirFilter := strings.TrimSpace(cmd.String("dir"))
+			if dirFilter != "" && repoFilter != "" {
+				return fmt.Errorf("--dir and --repo are mutually exclusive")
+			}
+			if dirFilter != "" {
+				return verifyLocalDir(eng, resolvePath(eng.Cwd, dirFilter))
+			}
 
 			pins, err := git.ListSourcePins(eng.Cwd)
 			if err != nil {
@@ -75,6 +90,74 @@ func verifyCommand(eng *octo.Engine) *cli.Command {
 			return nil
 		},
 	}
+}
+
+// verifyLocalDir vets a local chart module on the working tree: module-wide
+// CUE vet plus validateChartDir on every apps/<name>/v*/r*/ dir. No git or
+// trust checks - local uncommitted work has no signatures yet.
+func verifyLocalDir(eng *octo.Engine, dir string) error {
+	moduleRoot := findChartRepoRoot(dir)
+	if moduleRoot == "" {
+		return fmt.Errorf("no cue.mod/module.cue found above %s", dir)
+	}
+
+	err := render.VetModule(moduleRoot)
+	if err != nil {
+		return fmt.Errorf("vetting module %s: %w", moduleRoot, err)
+	}
+
+	versionDirs, err := chartVersionDirs(moduleRoot)
+	if err != nil {
+		return err
+	}
+	for _, verDir := range versionDirs {
+		err = validateChartDir(verDir)
+		if err != nil {
+			rel, relErr := filepath.Rel(moduleRoot, verDir)
+			if relErr != nil {
+				rel = verDir
+			}
+			return fmt.Errorf("chart version %s: %w", filepath.ToSlash(rel), err)
+		}
+	}
+
+	_, err = fmt.Fprintf(eng.Out, "%s: module vets clean, %d chart versions valid\n", dir, len(versionDirs))
+	return err
+}
+
+// chartVersionDirs lists every apps/<name>/<semver>/r<N> dir under moduleRoot
+// on disk (vendor module roots keep versions directly under the module root).
+func chartVersionDirs(moduleRoot string) ([]string, error) {
+	appsDir := filepath.Join(moduleRoot, shared.AppsDir)
+	if _, err := os.Stat(appsDir); err != nil {
+		appsDir = moduleRoot
+	}
+
+	var dirs []string
+	err := filepath.WalkDir(appsDir, func(dir string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if os.IsNotExist(walkErr) && dir == appsDir {
+				return nil
+			}
+			return walkErr
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		versions, discErr := git.DiscoverVersions(dir)
+		if discErr != nil {
+			return discErr
+		}
+		for _, v := range versions {
+			dirs = append(dirs, filepath.Join(dir, v.Semver, fmt.Sprintf("r%d", v.Revision)))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(dirs)
+	return dirs, nil
 }
 
 // verifyRemoteRepo syncs an arbitrary chart repo into the cache (all refs, with tags) and
@@ -136,6 +219,28 @@ func verifyRemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, re
 	}
 
 	_, err = fmt.Fprintf(eng.Out, "%d chart versions valid at %s\n", len(versionDirs), shortRev(headRev))
+	if err != nil {
+		return err
+	}
+
+	// Whole-module vet at the tip: library/, packages/, and cross-package
+	// imports are not covered by the per-version checks above. The cache clone
+	// is sparse, so disable sparse-checkout to materialize the full tree first.
+	_, err = git.Run(ctx, repoDir, "sparse-checkout", "disable")
+	if err != nil {
+		return fmt.Errorf("disabling sparse checkout: %w", err)
+	}
+	_, err = git.Run(ctx, repoDir, "checkout", "--detach", "--force", headRev)
+	if err != nil {
+		return fmt.Errorf("checking out full module at %s: %w", shortRev(headRev), err)
+	}
+	moduleRoot := filepath.Join(repoDir, filepath.FromSlash(modPrefix))
+	err = render.VetModule(moduleRoot)
+	if err != nil {
+		return fmt.Errorf("vetting module at %s: %w", shortRev(headRev), err)
+	}
+
+	_, err = fmt.Fprintf(eng.Out, "module vets clean at %s\n", shortRev(headRev))
 	return err
 }
 
