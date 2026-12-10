@@ -191,7 +191,7 @@ func LoadSigners(dir string) ([]Signer, error) {
 // LoadSignersFromGitTree loads all signers/**/*.pub and *.pub.revoked blobs from commit rev without checking out files. modPrefix is the repo's module-root prefix ("" or "octo"/".octo").
 func LoadSignersFromGitTree(ctx context.Context, repoDir string, rev string, modPrefix string) ([]Signer, error) {
 	dir := shared.PrefixPath(modPrefix, shared.SignersDir)
-	out, err := git.Run(ctx, repoDir, "ls-tree", "-r", "--name-only", rev, "--", dir)
+	lines, err := git.ListTreeFiles(ctx, repoDir, rev, dir)
 	if err != nil {
 		return nil, fmt.Errorf("listing signers in %s: %w", rev, err)
 	}
@@ -199,14 +199,10 @@ func LoadSignersFromGitTree(ctx context.Context, repoDir string, rev string, mod
 	var signers []Signer
 	revocations := map[string]revocationEntry{}
 
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line == "" {
-			continue
-		}
-
+	for _, line := range lines {
 		switch {
 		case strings.HasSuffix(line, ".pub.revoked"):
-			blob, readErr := git.Run(ctx, repoDir, "cat-file", "blob", rev+":"+line)
+			blob, readErr := git.CatFileBlob(ctx, repoDir, rev, line)
 			if readErr != nil {
 				return nil, fmt.Errorf("reading %s at %s: %w", line, rev, readErr)
 			}
@@ -217,7 +213,7 @@ func LoadSignersFromGitTree(ctx context.Context, repoDir string, rev string, mod
 			name := strings.TrimSuffix(strings.TrimPrefix(line, dir+"/"), ".revoked")
 			revocations[name] = revocationEntry{until: until, reason: reason}
 		case strings.HasSuffix(line, ".pub"):
-			blob, readErr := git.Run(ctx, repoDir, "cat-file", "blob", rev+":"+line)
+			blob, readErr := git.CatFileBlob(ctx, repoDir, rev, line)
 			if readErr != nil {
 				return nil, fmt.Errorf("reading %s at %s: %w", line, rev, readErr)
 			}

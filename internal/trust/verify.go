@@ -73,7 +73,7 @@ func verifyCommit(ctx context.Context, repoDir string, rev string, trusted []Sig
 		return VerifiedCommit{}, ErrNoSigners
 	}
 
-	raw, err := git.Run(ctx, repoDir, "cat-file", "commit", rev)
+	raw, err := git.CatFileCommit(ctx, repoDir, rev)
 	if err != nil {
 		return VerifiedCommit{}, fmt.Errorf("reading commit %s: %w", rev, err)
 	}
@@ -131,7 +131,7 @@ func verifyCommit(ctx context.Context, repoDir string, rev string, trusted []Sig
 
 // InspectCommitSignature cryptographically verifies rev's SSH signature without checking a trust store.
 func InspectCommitSignature(ctx context.Context, repoDir string, rev string) (VerifiedCommit, error) {
-	raw, err := git.Run(ctx, repoDir, "cat-file", "commit", rev)
+	raw, err := git.CatFileCommit(ctx, repoDir, rev)
 	if err != nil {
 		return VerifiedCommit{}, fmt.Errorf("reading commit %s: %w", rev, err)
 	}

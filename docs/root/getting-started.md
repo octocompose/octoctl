@@ -23,9 +23,12 @@ leafwiki_last_author_id: system
   - `nerdctl` (`nerdctl compose`)
   - `podman` (`podman compose`)
   - `docker` (`docker compose`)
-- `git` on `$PATH` (required for Git chart repos, `octo pull`, `octo verify`,
-  `octo chart push`, and `octo upgrade`)
 - Go (to build from source until prebuilt releases are published)
+
+Git operations (clone, fetch, push, signed commits) run in-process via a Go
+library; the `git` binary is not required at runtime. You still need Git
+config for SSH signing when authoring charts - see
+[Chart Maintainers](/chart-maintainers).
 
 ## Install
 

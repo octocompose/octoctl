@@ -1,13 +1,11 @@
 package publish
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,14 +70,10 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		modPrefix = ""
 	}
 
-	// Read the raw configured URL: `remote get-url` would apply url.insteadOf
+	// Read the raw configured URL: the transport URL would apply url.insteadOf
 	// rewrites meant for transport, not for forge resolution. A missing remote
 	// is tolerated here (immutability falls back to git and finds nothing).
-	remoteURL := ""
-	urlOut, urlErr := git.Run(ctx, gitRoot, "config", "--get", "remote."+remote+".url")
-	if urlErr == nil {
-		remoteURL = strings.TrimSpace(string(urlOut))
-	}
+	remoteURL := git.RemoteURLRaw(ctx, gitRoot, remote)
 
 	// A vendor module root must declare the module path matching the repo's
 	// host path (<host>/<owner>/<repo>/<modPrefix>); checked before any fetch
@@ -152,16 +146,25 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 	}
 	workDir := filepath.Join(tmpParent, "wt")
 	defer func() {
-		_, _ = git.Run(context.Background(), gitRoot, "worktree", "remove", "--force", workDir)
 		_ = os.RemoveAll(tmpParent)
 	}()
 
-	_, err = git.Run(ctx, gitRoot, "worktree", "add", "--detach", workDir, "HEAD")
+	// A local clone stands in for a linked worktree: same isolation guarantee
+	// (the user's branch and working tree are never touched).
+	err = git.CloneLocal(ctx, gitRoot, workDir)
 	if err != nil {
 		return fmt.Errorf("creating temp worktree: %w", err)
 	}
+	headSHA, err := git.ResolveRev(ctx, gitRoot, "HEAD")
+	if err != nil {
+		return err
+	}
+	err = git.ResetHardTo(ctx, workDir, headSHA)
+	if err != nil {
+		return fmt.Errorf("checking out HEAD in temp worktree: %w", err)
+	}
 
-	// The worktree checks out HEAD only, so copy the (possibly uncommitted)
+	// The clone checks out HEAD only, so copy the (possibly uncommitted)
 	// version dir in before staging.
 	dest := filepath.Join(workDir, filepath.FromSlash(gitPath))
 	err = os.MkdirAll(filepath.Dir(dest), 0o750)
@@ -173,18 +176,18 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		return fmt.Errorf("staging %s: %w", gitPath, err)
 	}
 
-	_, err = git.Run(ctx, workDir, "add", "--", gitPath)
+	err = git.StagePaths(ctx, workDir, gitPath)
 	if err != nil {
 		return fmt.Errorf("staging %s: %w", gitPath, err)
 	}
 
 	msg := fmt.Sprintf("chore(charts): publish %s", gitPath)
-	_, err = git.Run(ctx, workDir, "commit", "-S", "-m", msg)
+	_, err = git.CommitSigned(ctx, workDir, msg)
 	if err != nil {
 		return fmt.Errorf("creating signed commit: %w", err)
 	}
 
-	_, err = git.Run(ctx, workDir, "push", "--force-with-lease", remote, "HEAD:refs/heads/"+publishBranch)
+	err = git.PushRef(ctx, workDir, git.TransportURL(ctx, gitRoot, remote), "HEAD", publishBranch, true)
 	if err != nil {
 		return fmt.Errorf("pushing %s to %s: %w", publishBranch, remote, err)
 	}
@@ -269,21 +272,21 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 		}
 	}
 
-	_, err = git.Run(ctx, repoRoot, "fetch", "--no-tags", remote)
+	err = git.FetchRemote(ctx, repoRoot, remote, false, "")
 	if err != nil {
 		return fmt.Errorf("fetching remote %s: %w", remote, err)
 	}
 
 	remoteRef := fmt.Sprintf("refs/remotes/%s/%s", remote, branch)
-	if !git.CommandSucceeds(ctx, repoRoot, "rev-parse", "--verify", remoteRef) {
+	if !git.RefExists(ctx, repoRoot, remoteRef) {
 		return nil
 	}
 
-	out, err := git.Run(ctx, repoRoot, "ls-tree", remoteRef, "--", relDir)
+	exists, err := git.PathExistsAt(ctx, repoRoot, remoteRef, relDir)
 	if err != nil {
 		return fmt.Errorf("checking immutability on %s: %w", remoteRef, err)
 	}
-	if len(bytes.TrimSpace(out)) > 0 {
+	if exists {
 		return fmt.Errorf("%w: %s already exists on %s/%s (use `octoctl octo chart version` to bump revision)",
 			ErrAlreadyPublished, relDir, remote, branch)
 	}
@@ -369,14 +372,10 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		return fmt.Errorf("partitioned push is monorepo-only; %s is a vendor module root (%s/)", repoRoot, modPrefix)
 	}
 
-	remoteURL := ""
-	urlOut, urlErr := git.Run(ctx, gitRoot, "config", "--get", "remote."+remote+".url")
-	if urlErr == nil {
-		remoteURL = strings.TrimSpace(string(urlOut))
-	}
+	remoteURL := git.RemoteURLRaw(ctx, gitRoot, remote)
 
 	if remoteURL != "" {
-		_, err = git.Run(ctx, gitRoot, "fetch", "--no-tags", remote)
+		err = git.FetchRemote(ctx, gitRoot, remote, false, "")
 		if err != nil {
 			return fmt.Errorf("fetching remote %s: %w", remote, err)
 		}
@@ -394,7 +393,7 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 
 	if remoteURL != "" {
 		baseRef := fmt.Sprintf("refs/remotes/%s/%s", remote, baseBranch)
-		if !git.CommandSucceeds(ctx, gitRoot, "rev-parse", "--verify", baseRef) {
+		if !git.RefExists(ctx, gitRoot, baseRef) {
 			return fmt.Errorf("cannot resolve remote base %s on %s after fetch (branch %q missing on the remote?)", baseRef, remote, baseBranch)
 		}
 	}
@@ -496,23 +495,11 @@ func pendingChanges(ctx context.Context, gitRoot string, remote string, remoteUR
 		base = fmt.Sprintf("refs/remotes/%s/%s", remote, baseBranch)
 	}
 
-	set := map[string]struct{}{}
-	collect := func(args ...string) {
-		out, err := git.Run(ctx, gitRoot, args...)
-		if err != nil {
-			return
-		}
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if line != "" {
-				set[line] = struct{}{}
-			}
-		}
+	changed, err := git.DiffPathsVsBase(ctx, gitRoot, base)
+	if err != nil {
+		return nil
 	}
-	collect("diff", "--name-only", base+"...HEAD")
-	collect("diff", "--name-only", base)
-	collect("ls-files", "--others", "--exclude-standard")
-
-	return slices.Sorted(maps.Keys(set))
+	return changed
 }
 
 // filterUnderScope keeps only paths under scope ("" keeps everything).
@@ -641,13 +628,20 @@ func pushBucketFlow(ctx context.Context, eng *octo.Engine, gitRoot string, remot
 	}
 	workDir := filepath.Join(tmpParent, "wt")
 	defer func() {
-		_, _ = git.Run(context.Background(), gitRoot, "worktree", "remove", "--force", workDir)
 		_ = os.RemoveAll(tmpParent)
 	}()
 
-	_, err = git.Run(ctx, gitRoot, "worktree", "add", "--detach", workDir, "HEAD")
+	err = git.CloneLocal(ctx, gitRoot, workDir)
 	if err != nil {
 		return 0, fmt.Errorf("creating temp worktree: %w", err)
+	}
+	headSHA, err := git.ResolveRev(ctx, gitRoot, "HEAD")
+	if err != nil {
+		return 0, err
+	}
+	err = git.ResetHardTo(ctx, workDir, headSHA)
+	if err != nil {
+		return 0, fmt.Errorf("checking out HEAD in temp worktree: %w", err)
 	}
 
 	err = stagePaths(workDir, gitRoot, b.paths)
@@ -655,17 +649,17 @@ func pushBucketFlow(ctx context.Context, eng *octo.Engine, gitRoot string, remot
 		return 0, err
 	}
 
-	_, err = git.Run(ctx, workDir, "add", "-A", "--", ".")
+	err = git.StageAll(ctx, workDir)
 	if err != nil {
 		return 0, fmt.Errorf("staging %s: %w", b.name, err)
 	}
 
-	_, err = git.Run(ctx, workDir, "commit", "-S", "-m", b.title)
+	_, err = git.CommitSigned(ctx, workDir, b.title)
 	if err != nil {
 		return 0, fmt.Errorf("creating signed commit for %s: %w", b.name, err)
 	}
 
-	_, err = git.Run(ctx, workDir, "push", "--force-with-lease", remote, "HEAD:refs/heads/"+b.branch)
+	err = git.PushRef(ctx, workDir, git.TransportURL(ctx, gitRoot, remote), "HEAD", b.branch, true)
 	if err != nil {
 		return 0, fmt.Errorf("pushing %s to %s: %w", b.branch, remote, err)
 	}

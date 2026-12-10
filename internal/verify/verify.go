@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/git"
@@ -163,12 +162,8 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 
 	// Whole-module vet at the tip: library/, packages/, and cross-package
 	// imports are not covered by the per-version checks above. The cache clone
-	// is sparse, so disable sparse-checkout to materialize the full tree first.
-	_, err = git.Run(ctx, repoDir, "sparse-checkout", "disable")
-	if err != nil {
-		return fmt.Errorf("disabling sparse checkout: %w", err)
-	}
-	_, err = git.Run(ctx, repoDir, "checkout", "--detach", "--force", headRev)
+	// is sparse, so materialize the full tree first.
+	err = git.CheckoutFull(ctx, repoDir, headRev)
 	if err != nil {
 		return fmt.Errorf("checking out full module at %s: %w", git.ShortRev(headRev), err)
 	}
@@ -193,15 +188,12 @@ func chartVersionDirsAt(ctx context.Context, repoDir string, rev string, modPref
 	var dirs []string
 	for _, prefix := range prefixes {
 		appsPath := git.PrefixPath(prefix, shared.AppsDir)
-		out, err := git.Run(ctx, repoDir, "ls-tree", "-d", "--name-only", rev, appsPath+"/")
+		apps, err := git.ListTreeDirs(ctx, repoDir, rev, appsPath)
 		if err != nil {
 			return nil, fmt.Errorf("listing apps at %s: %w", git.ShortRev(rev), err)
 		}
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if line == "" {
-				continue
-			}
-			appPath := strings.TrimSpace(line)
+		for _, app := range apps {
+			appPath := git.PrefixPath(prefix, shared.AppsDir+"/"+app)
 			versions, err := git.DiscoverVersionsAt(ctx, repoDir, rev, appPath)
 			if err != nil {
 				return nil, err

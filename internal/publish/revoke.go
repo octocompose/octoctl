@@ -119,14 +119,14 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		return fmt.Errorf("preflight trust chain check failed: %w", err)
 	}
 
-	signersOut, err := git.Run(ctx, gitRoot, "rev-list", "--first-parent", "HEAD", "--", signersGitPath)
+	signersOut, err := git.RevList(ctx, gitRoot, git.RevListOptions{From: "HEAD", FirstParent: true, Path: signersGitPath})
 	if err != nil {
 		return fmt.Errorf("walking signers history: %w", err)
 	}
 
 	var latestHandoffSHA string
 	var latestHandoffTime time.Time
-	for _, sha := range strings.Split(strings.TrimSpace(string(signersOut)), "\n") {
+	for _, sha := range signersOut {
 		if sha == "" {
 			continue
 		}
@@ -152,7 +152,7 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		)
 	}
 
-	allCommitsOut, err := git.Run(ctx, gitRoot, "rev-list", "--first-parent", "HEAD")
+	allCommitsOut, err := git.RevList(ctx, gitRoot, git.RevListOptions{From: "HEAD", FirstParent: true})
 	if err != nil {
 		return fmt.Errorf("listing commits: %w", err)
 	}
@@ -160,7 +160,7 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 	validCount := 0
 	var invalidatedSHAs []string
 	invalidatedReleases := map[string]struct{}{}
-	for _, sha := range strings.Split(strings.TrimSpace(string(allCommitsOut)), "\n") {
+	for _, sha := range allCommitsOut {
 		if sha == "" {
 			continue
 		}
@@ -174,11 +174,11 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		}
 
 		invalidatedSHAs = append(invalidatedSHAs, sha)
-		diffOut, diffErr := git.Run(ctx, gitRoot, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha)
+		diffOut, diffErr := git.DiffTreeRoot(ctx, gitRoot, sha)
 		if diffErr != nil {
 			return fmt.Errorf("listing files in %s: %w", sha, diffErr)
 		}
-		for _, p := range strings.Split(strings.TrimSpace(string(diffOut)), "\n") {
+		for _, p := range diffOut {
 			rel := extractReleaseDir(p, modPrefix)
 			if rel != "" {
 				invalidatedReleases[rel] = struct{}{}
@@ -238,14 +238,13 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		return nil
 	}
 
-	addArgs := append([]string{"add", "--"}, stagePaths...)
-	_, err = git.Run(ctx, gitRoot, addArgs...)
+	err = git.StagePaths(ctx, gitRoot, stagePaths...)
 	if err != nil {
 		return fmt.Errorf("staging revocation files: %w", err)
 	}
 
 	msg := fmt.Sprintf("chore(signers): revoke %s until %s", matched[0].Name, until.Format(time.RFC3339))
-	_, err = git.Run(ctx, gitRoot, "commit", "-S", "-m", msg)
+	_, err = git.CommitSigned(ctx, gitRoot, msg)
 	if err != nil {
 		return fmt.Errorf("creating signed revocation commit: %w", err)
 	}

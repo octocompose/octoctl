@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -53,31 +52,12 @@ func FindChartRepoRoot(dir string) string {
 
 // ConfigValue returns a git config value for dir ("" when unset or git fails).
 func ConfigValue(ctx context.Context, dir string, key string) string {
-	cmd := exec.CommandContext(ctx, "git", "config", "--get", key) //nolint:gosec // reads git config key
-	if dir != "" {
-		cmd.Dir = dir
-	}
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-
-	return strings.TrimSpace(string(out))
+	return configValue(dir, key)
 }
 
 // ShowToplevel returns the absolute git root of the repository containing dir.
 func ShowToplevel(ctx context.Context, dir string) (string, error) {
-	out, err := Run(ctx, dir, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-// CommandSucceeds reports whether a git command in dir exits zero.
-func CommandSucceeds(ctx context.Context, dir string, args ...string) bool {
-	_, err := Run(ctx, dir, args...)
-	return err == nil
+	return showToplevel(dir)
 }
 
 // ShortRev truncates a revision for display.
@@ -123,16 +103,7 @@ func ResolveMergeBaseBranch(ctx context.Context, repoDir string, remote string, 
 		return b
 	}
 
-	out, err := Run(ctx, repoDir, "symbolic-ref", "--short", fmt.Sprintf("refs/remotes/%s/HEAD", remote))
-	if err == nil {
-		ref := strings.TrimSpace(string(out))
-		branch, ok := strings.CutPrefix(ref, remote+"/")
-		if ok && branch != "" {
-			return branch
-		}
-	}
-
-	return "main"
+	return defaultBranchOf(repoDir, remote)
 }
 
 // ChartVersionDirs lists every apps/<name>/<semver>/r<N> dir under moduleRoot

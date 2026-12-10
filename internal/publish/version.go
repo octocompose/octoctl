@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"cuelang.org/go/cue"
@@ -149,11 +148,7 @@ func gatherVersionFindings(ctx context.Context, fromDir string) versionFindings 
 	}
 
 	// Check 1: open PRs whose head branch publishes this app.
-	remoteURL := ""
-	urlOut, urlErr := git.Run(ctx, gitRoot, "config", "--get", "remote.origin.url")
-	if urlErr == nil {
-		remoteURL = strings.TrimSpace(string(urlOut))
-	}
+	remoteURL := git.RemoteURLRaw(ctx, gitRoot, "origin")
 	if remoteURL == "" {
 		f.prNote = "no origin remote configured"
 	} else if target, resolveErr := git.ResolveForge(ctx, remoteURL, git.ForgeOpts{RequireAuth: false}); resolveErr != nil {
@@ -225,19 +220,11 @@ func (f versionFindings) defaultVersion(oldVer git.Version) git.Version {
 // findLocalChanges lists changed or untracked paths under prefix, comparing the
 // working tree (including uncommitted changes) against base.
 func findLocalChanges(ctx context.Context, repoDir string, base string, prefix string) []string {
-	out, err := git.Run(ctx, repoDir, "diff", "--name-only", base, "--", prefix)
+	changed, err := git.DiffPathsVsBase(ctx, repoDir, base, prefix)
 	if err != nil {
 		return nil
 	}
-	changed := strings.Fields(string(out))
-
-	untrackedOut, err := git.Run(ctx, repoDir, "ls-files", "--others", "--exclude-standard", "--", prefix)
-	if err == nil {
-		changed = append(changed, strings.Fields(string(untrackedOut))...)
-	}
-
-	slices.Sort(changed)
-	return slices.Compact(changed)
+	return changed
 }
 
 // chartMainImage returns the default image of the chart's first service.

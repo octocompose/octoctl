@@ -1,15 +1,18 @@
 package git
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	git "github.com/go-git/go-git/v6"
+	"github.com/go-git/go-git/v6/config"
+	"github.com/go-git/go-git/v6/plumbing"
 
 	"github.com/octocompose/octoctl/internal/shared"
 )
@@ -24,9 +27,29 @@ const (
 // detection order.
 var ModuleRootPrefixes = []string{ModuleRootPrefix, ModuleRootPrefixAlt}
 
+// Cache is an opened local chart-repo cache entry (a go-git repository handle).
+type Cache struct {
+	Dir  string
+	repo *git.Repository
+}
+
+// OpenCache opens the git repository at dir.
+func OpenCache(dir string) (*Cache, error) {
+	repo, err := openRepo(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &Cache{Dir: dir, repo: repo}, nil
+}
+
 // DetectModuleRoot returns the git-root-relative module-root prefix at rev ("" or an entry of ModuleRootPrefixes).
 func DetectModuleRoot(ctx context.Context, repoDir string, rev string) (string, error) {
-	ok, err := PathExistsAt(ctx, repoDir, rev, "cue.mod/module.cue")
+	return cacheOp(repoDir, func(c *Cache) (string, error) { return c.DetectModuleRoot(ctx, rev) })
+}
+
+// DetectModuleRoot is the Cache method form of DetectModuleRoot.
+func (c *Cache) DetectModuleRoot(ctx context.Context, rev string) (string, error) {
+	ok, err := c.PathExistsAt(ctx, rev, "cue.mod/module.cue")
 	if err != nil {
 		return "", err
 	}
@@ -34,7 +57,7 @@ func DetectModuleRoot(ctx context.Context, repoDir string, rev string) (string, 
 		return "", nil
 	}
 	for _, prefix := range ModuleRootPrefixes {
-		ok, err = PathExistsAt(ctx, repoDir, rev, prefix+"/cue.mod/module.cue")
+		ok, err = c.PathExistsAt(ctx, rev, prefix+"/cue.mod/module.cue")
 		if err != nil {
 			return "", err
 		}
@@ -71,15 +94,30 @@ func HasCommit(ctx context.Context, repoDir string, revision string) bool {
 	if revision == "" {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(repoDir, ".git"))
+	c, err := OpenCache(repoDir)
 	if err != nil {
 		return false
 	}
-	_, err = runGit(ctx, repoDir, "cat-file", "-e", revision+"^{commit}")
+	return c.HasCommit(ctx, revision)
+}
+
+// HasCommit is the Cache method form of HasCommit (git cat-file -e rev^{commit}).
+func (c *Cache) HasCommit(ctx context.Context, revision string) bool {
+	if revision == "" {
+		return false
+	}
+	h, err := c.repo.ResolveRevision(plumbing.Revision(revision + "^{commit}"))
+	if err != nil {
+		h, err = c.repo.ResolveRevision(plumbing.Revision(revision))
+		if err != nil {
+			return false
+		}
+	}
+	_, err = c.repo.CommitObject(*h)
 	return err == nil
 }
 
-// Sync clones (blobless sparse) or fetches repo from cloneURL and returns its cache dir, branch, and HEAD SHA.
+// Sync clones (full, no checkout) or fetches repo from cloneURL and returns its cache dir, branch, and HEAD SHA.
 func Sync(ctx context.Context, cacheDir string, repo string, cloneURL string, branch string) (string, string, string, error) {
 	return syncRepo(ctx, cacheDir, repo, cloneURL, branch, false)
 }
@@ -100,56 +138,90 @@ func syncRepo(ctx context.Context, cacheDir string, repo string, cloneURL string
 			return "", "", "", fmt.Errorf("creating repo cache parent: %w", err)
 		}
 
-		args := []string{"clone", "--filter=blob:none", "--no-checkout", "--sparse"}
-		if branch != "" {
-			args = append(args, "--branch", branch)
+		// go-git has no partial-clone filters: plain full clone, no checkout.
+		// Sparse materialization happens in Checkout.
+		cloneOpts := &git.CloneOptions{
+			URL:        applyInsteadOf("", cloneURL),
+			NoCheckout: true,
+			Tags:       plumbing.TagFollowing,
 		}
-		args = append(args, cloneURL, repoDir)
-
-		_, err = runGit(ctx, "", args...)
+		if withTags {
+			cloneOpts.Tags = plumbing.AllTags
+		}
+		if branch != "" {
+			cloneOpts.ReferenceName = plumbing.NewBranchReferenceName(branch)
+			cloneOpts.SingleBranch = true
+		}
+		_, err = git.PlainCloneContext(ctx, repoDir, cloneOpts)
 		if err != nil {
 			return "", "", "", fmt.Errorf("cloning %s: %w", redactURL(cloneURL), err)
 		}
 	} else {
-		_, err = runGit(ctx, repoDir, "remote", "set-url", "origin", cloneURL)
+		r, err := openRepo(repoDir)
+		if err != nil {
+			return "", "", "", err
+		}
+		cfg, err := r.Config()
+		if err != nil {
+			return "", "", "", err
+		}
+		if cfg.Remotes["origin"] == nil {
+			cfg.Remotes["origin"] = &config.RemoteConfig{Name: "origin"}
+		}
+		cfg.Remotes["origin"].URLs = []string{cloneURL}
+		err = r.SetConfig(cfg)
 		if err != nil {
 			return "", "", "", fmt.Errorf("updating origin URL: %w", err)
 		}
 
-		fetchArgs := []string{"fetch", "--filter=blob:none", "origin"}
+		fetchOpts := &git.FetchOptions{RemoteName: "origin", Tags: plumbing.TagFollowing}
 		if withTags {
-			fetchArgs = append(fetchArgs, "--tags")
+			fetchOpts.Tags = plumbing.AllTags
 		}
 		if branch != "" {
-			fetchArgs = append(fetchArgs, branch)
+			fetchOpts.RefSpecs = []config.RefSpec{
+				config.RefSpec("+refs/heads/*:refs/remotes/origin/*"),
+				config.RefSpec("+refs/heads/" + branch + ":refs/remotes/origin/" + branch),
+			}
 		}
-		_, err = runGit(ctx, repoDir, fetchArgs...)
-		if err != nil {
+		err = r.FetchContext(ctx, fetchOpts)
+		if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 			return "", "", "", fmt.Errorf("fetching %s: %w", redactURL(cloneURL), err)
 		}
 	}
 
 	if branch == "" {
-		branch = detectDefaultBranch(ctx, repoDir)
+		branch = defaultBranchOf(repoDir, "origin")
 	}
 
-	revRef := "refs/remotes/origin/" + branch
-	shaBytes, err := runGit(ctx, repoDir, "rev-parse", revRef)
+	r, err := openRepo(repoDir)
 	if err != nil {
-		shaBytes, err = runGit(ctx, repoDir, "rev-parse", "FETCH_HEAD")
+		return "", "", "", err
+	}
+	revRef := plumbing.ReferenceName("refs/remotes/origin/" + branch)
+	sha, err := r.Reference(revRef, true)
+	if err != nil {
+		sha, err = r.Reference("FETCH_HEAD", true)
 		if err != nil {
-			shaBytes, err = runGit(ctx, repoDir, "rev-parse", "HEAD")
+			sha, err = r.Head()
 			if err != nil {
 				return "", "", "", fmt.Errorf("resolving revision for %s: %w", repo, err)
 			}
 		}
 	}
 
-	return repoDir, branch, strings.TrimSpace(string(shaBytes)), nil
+	return repoDir, branch, sha.Hash().String(), nil
 }
 
-// Checkout detaches repoDir at revision with sparse-checkout of cue.mod, signers, library, their module-root counterparts, and extraPaths.
+// Checkout detaches repoDir at revision with a sparse checkout of cue.mod, signers, library, their module-root counterparts, and extraPaths.
 func Checkout(ctx context.Context, repoDir string, revision string, extraPaths ...string) error {
+	return cacheOpErr(repoDir, func(c *Cache) error { return c.Checkout(ctx, revision, extraPaths...) })
+}
+
+// Checkout is the Cache method form of Checkout: it resets the sparse set on
+// every call, so callers with several chart paths from one revision must pass
+// them all in one call.
+func (c *Cache) Checkout(ctx context.Context, revision string, extraPaths ...string) error {
 	paths := []string{shared.CueModDir, shared.SignersDir, shared.LibraryDir}
 	for _, prefix := range ModuleRootPrefixes {
 		paths = append(paths, prefix+"/cue.mod", prefix+"/signers", prefix+"/library")
@@ -161,72 +233,127 @@ func Checkout(ctx context.Context, repoDir string, revision string, extraPaths .
 		}
 	}
 
-	sparseArgs := append([]string{"sparse-checkout", "set", "--cone"}, paths...)
-	_, err := runGit(ctx, repoDir, sparseArgs...)
+	h, err := resolveHash(c.repo, revision)
 	if err != nil {
-		return fmt.Errorf("configuring sparse checkout: %w", err)
+		return err
 	}
-
-	_, err = runGit(ctx, repoDir, "checkout", "--detach", "--force", revision)
+	// Detach HEAD at the revision, then hard-reset the worktree with the
+	// sparse dir set (skip validation: the default set lists module-root
+	// variants that need not exist in every tree).
+	err = c.repo.Storer.SetReference(plumbing.NewHashReference(plumbing.HEAD, h))
+	if err != nil {
+		return fmt.Errorf("detaching HEAD at %s: %w", revision, err)
+	}
+	w, err := c.repo.Worktree()
+	if err != nil {
+		return err
+	}
+	err = w.Reset(&git.ResetOptions{
+		Mode:                    git.HardReset,
+		SparseDirs:              paths,
+		SkipSparseDirValidation: true,
+	})
 	if err != nil {
 		return fmt.Errorf("checking out %s: %w", revision, err)
 	}
-
 	return nil
 }
 
-// PathExistsAt reports whether path exists in revision's tree without downloading blobs.
-func PathExistsAt(ctx context.Context, repoDir string, revision string, path string) (bool, error) {
-	cleaned := strings.Trim(filepath.ToSlash(path), "/")
-	out, err := runGit(ctx, repoDir, "ls-tree", "--name-only", revision, "--", cleaned)
-	if err != nil {
-		return false, fmt.Errorf("checking %s at %s: %w", cleaned, revision, err)
-	}
-
-	return strings.TrimSpace(string(out)) != "", nil
+// CheckoutFull detaches repoDir at revision with the full tree materialized
+// (git sparse-checkout disable + checkout --detach --force rev).
+func CheckoutFull(ctx context.Context, repoDir string, revision string) error {
+	return cacheOpErr(repoDir, func(c *Cache) error {
+		h, err := resolveHash(c.repo, revision)
+		if err != nil {
+			return err
+		}
+		w, err := c.repo.Worktree()
+		if err != nil {
+			return err
+		}
+		err = c.repo.Storer.SetReference(plumbing.NewHashReference(plumbing.HEAD, h))
+		if err != nil {
+			return err
+		}
+		err = w.Reset(&git.ResetOptions{Mode: git.HardReset})
+		if err != nil {
+			return fmt.Errorf("checking out %s: %w", revision, err)
+		}
+		return nil
+	})
 }
 
-// TreeHash returns the Git tree object hash for path at rev (via git rev-parse <rev>:<path>).
-func TreeHash(ctx context.Context, repoDir string, rev string, path string) (string, error) {
+// PathExistsAt reports whether path exists in revision's tree.
+func PathExistsAt(ctx context.Context, repoDir string, revision string, path string) (bool, error) {
+	return cacheOp2(repoDir, func(c *Cache) (bool, error) { return c.PathExistsAt(ctx, revision, path) })
+}
+
+// PathExistsAt is the Cache method form of PathExistsAt.
+func (c *Cache) PathExistsAt(ctx context.Context, revision string, path string) (bool, error) {
+	tree, err := treeAt(c.repo, revision)
+	if err != nil {
+		return false, fmt.Errorf("checking %s at %s: %w", strings.Trim(path, "/"), revision, err)
+	}
 	cleaned := strings.Trim(filepath.ToSlash(path), "/")
-	out, err := runGit(ctx, repoDir, "rev-parse", rev+":"+cleaned)
+	if cleaned == "" {
+		return true, nil
+	}
+	_, err = tree.FindEntry(cleaned)
+	return err == nil, nil
+}
+
+// TreeHash returns the Git tree object hash for path at rev (git rev-parse rev:path).
+func TreeHash(ctx context.Context, repoDir string, rev string, path string) (string, error) {
+	return cacheOp2(repoDir, func(c *Cache) (string, error) { return c.TreeHash(ctx, rev, path) })
+}
+
+// TreeHash is the Cache method form of TreeHash.
+func (c *Cache) TreeHash(ctx context.Context, rev string, path string) (string, error) {
+	tree, err := treeAt(c.repo, rev)
+	if err != nil {
+		return "", fmt.Errorf("resolving tree hash %s:%s: %w", rev, path, err)
+	}
+	cleaned := strings.Trim(filepath.ToSlash(path), "/")
+	if cleaned == "" {
+		return tree.Hash.String(), nil
+	}
+	entry, err := tree.FindEntry(cleaned)
 	if err != nil {
 		return "", fmt.Errorf("resolving tree hash %s:%s: %w", rev, cleaned, err)
 	}
-
-	return strings.TrimSpace(string(out)), nil
+	return entry.Hash.String(), nil
 }
 
-// DiscoverVersionsAt lists <semver>/r<N> directories under subpath in revision without downloading blobs.
+// DiscoverVersionsAt lists <semver>/r<N> directories under subpath in revision.
 func DiscoverVersionsAt(ctx context.Context, repoDir string, revision string, subpath string) ([]Version, error) {
-	prefix := strings.Trim(filepath.ToSlash(subpath), "/")
-	args := []string{"ls-tree", "-r", "-d", "--name-only", revision}
-	if prefix != "" {
-		args = append(args, "--", prefix)
-	}
+	return cacheOp2(repoDir, func(c *Cache) ([]Version, error) { return c.DiscoverVersionsAt(ctx, revision, subpath) })
+}
 
-	out, err := runGit(ctx, repoDir, args...)
+// DiscoverVersionsAt is the Cache method form of DiscoverVersionsAt.
+func (c *Cache) DiscoverVersionsAt(ctx context.Context, revision string, subpath string) ([]Version, error) {
+	tree, err := treeAt(c.repo, revision)
 	if err != nil {
 		return nil, fmt.Errorf("listing versions at %s (%s): %w", revision, subpath, err)
 	}
+	prefix := strings.Trim(filepath.ToSlash(subpath), "/")
+	root := tree
+	if prefix != "" {
+		sub, subErr := tree.Tree(prefix)
+		if subErr != nil {
+			return nil, nil //nolint:nilerr // a missing subtree has no versions
+		}
+		root = sub
+	}
+
+	var all []string
+	walkTree(root, "", &all)
 
 	var versions []Version
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line == "" {
+	for _, p := range all {
+		if strings.Count(p, "/") != 1 {
 			continue
 		}
-		rel := line
-		if prefix != "" {
-			var ok bool
-			rel, ok = strings.CutPrefix(line, prefix+"/")
-			if !ok {
-				continue
-			}
-		}
-		if strings.Count(rel, "/") != 1 {
-			continue
-		}
-		ver, parseErr := ParseVersion(rel)
+		ver, parseErr := ParseVersion(p)
 		if parseErr != nil || ver.Revision < 1 {
 			continue
 		}
@@ -237,56 +364,34 @@ func DiscoverVersionsAt(ctx context.Context, repoDir string, revision string, su
 	return versions, nil
 }
 
-func detectDefaultBranch(ctx context.Context, repoDir string) string {
-	out, err := runGit(ctx, repoDir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-	if err == nil {
-		ref := strings.TrimSpace(string(out))
-		branch, ok := strings.CutPrefix(ref, "origin/")
-		if ok && branch != "" {
-			return branch
-		}
-	}
-
-	out, err = runGit(ctx, repoDir, "symbolic-ref", "--short", "HEAD")
-	if err == nil && strings.TrimSpace(string(out)) != "" {
-		return strings.TrimSpace(string(out))
-	}
-
-	return "main"
+// ChangedPaths lists repo-relative paths differing between base (e.g.
+// "refs/remotes/origin/main" or "HEAD") and the working tree, including
+// committed, uncommitted, and untracked paths, optionally restricted to the
+// under prefixes.
+func (c *Cache) ChangedPaths(ctx context.Context, base string, under ...string) ([]string, error) {
+	return DiffPathsVsBase(ctx, c.Dir, base, under...)
 }
 
-// Run executes git with args in dir ("" for the current directory) and returns stdout. Errors never carry the git exit code.
-func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	return runGit(ctx, dir, args...)
-}
-
-func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // executes git CLI
-	if dir != "" {
-		cmd.Dir = dir
-	}
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	err := cmd.Run()
+// cacheOp opens a Cache at dir and runs fn.
+func cacheOp[T any](dir string, fn func(*Cache) (T, error)) (T, error) {
+	c, err := OpenCache(dir)
 	if err != nil {
-		// Deliberately drop *exec.ExitError so git failures exit octoctl with 1
-		// instead of leaking git's exit code (engine pass-through keeps its own).
-		redacted := make([]string, len(args))
-		for i, a := range args {
-			redacted[i] = redactURL(a)
-		}
-		msg := strings.TrimSpace(stderr.String())
-		if msg != "" {
-			return nil, fmt.Errorf("git %s: %s", strings.Join(redacted, " "), msg)
-		}
-		errStr := err.Error()
-		return nil, fmt.Errorf("git %s: %s", strings.Join(redacted, " "), errStr)
+		var zero T
+		return zero, err
 	}
+	return fn(c)
+}
 
-	return stdout.Bytes(), nil
+func cacheOpErr(dir string, fn func(*Cache) error) error {
+	c, err := OpenCache(dir)
+	if err != nil {
+		return err
+	}
+	return fn(c)
+}
+
+func cacheOp2[T any](dir string, fn func(*Cache) (T, error)) (T, error) {
+	return cacheOp(dir, fn)
 }
 
 // redactURL strips userinfo credentials from a URL so errors never carry them.

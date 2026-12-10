@@ -33,14 +33,14 @@ func VendorModule(ctx context.Context, eng *octo.Engine, dir string, module stri
 	}
 
 	if !moduleSet {
-		urlOut, err := git.Run(ctx, dir, "remote", "get-url", "origin")
-		if err != nil {
-			return fmt.Errorf("deriving module path from the origin remote of %s (pass --module to set it explicitly): %w", dir, err)
+		url := git.RemoteURLRaw(ctx, dir, "origin")
+		if url == "" {
+			return fmt.Errorf("deriving module path from the origin remote of %s (pass --module to set it explicitly): no origin URL configured", dir)
 		}
-		host, ownerRepo := git.ParseRepoFromURL(strings.TrimSpace(string(urlOut)))
+		host, ownerRepo := git.ParseRepoFromURL(url)
 		if host == "" || ownerRepo == "" {
 			return fmt.Errorf("cannot derive module path from origin URL %q (pass --module <host>/<owner>/<repo>/%s)",
-				strings.TrimSpace(string(urlOut)), git.ModuleRootPrefix)
+				url, git.ModuleRootPrefix)
 		}
 		module = host + "/" + ownerRepo + "/" + git.ModuleRootPrefix
 	}

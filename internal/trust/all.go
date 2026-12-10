@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/shared"
@@ -20,12 +19,12 @@ type RepoVerification struct {
 
 // VerifyRepoAll verifies every commit reachable from every ref in repoDir oldest-first, reloading the signer set only on signers/ changes, and joins all failures with errors.Join.
 func VerifyRepoAll(ctx context.Context, repoDir string, modPrefix string) (RepoVerification, error) {
-	refsOut, err := git.Run(ctx, repoDir, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags")
+	refsOut, err := git.ListAllRefs(ctx, repoDir)
 	if err != nil {
 		return RepoVerification{}, fmt.Errorf("listing refs: %w", err)
 	}
 	refs := 0
-	for _, line := range strings.Split(strings.TrimSpace(string(refsOut)), "\n") {
+	for _, line := range refsOut {
 		if line != "" && line != "refs/remotes/origin/HEAD" {
 			refs++
 		}
@@ -34,29 +33,22 @@ func VerifyRepoAll(ctx context.Context, repoDir string, modPrefix string) (RepoV
 		return RepoVerification{}, fmt.Errorf("%w: repo has no refs", ErrEmptyRepo)
 	}
 
-	commitsOut, err := git.Run(ctx, repoDir, "rev-list", "--all", "--topo-order", "--reverse")
+	commitsOut, err := git.RevList(ctx, repoDir, git.RevListOptions{All: true, Reverse: true})
 	if err != nil {
 		return RepoVerification{}, fmt.Errorf("listing commits: %w", err)
 	}
-	var commits []string
-	for _, line := range strings.Split(strings.TrimSpace(string(commitsOut)), "\n") {
-		if line != "" {
-			commits = append(commits, line)
-		}
-	}
+	commits := splitLines(commitsOut)
 	if len(commits) == 0 {
 		return RepoVerification{}, fmt.Errorf("%w: repo has no commits", ErrEmptyRepo)
 	}
 
-	signersOut, err := git.Run(ctx, repoDir, "rev-list", "--all", "--topo-order", "--reverse", "--", shared.PrefixPath(modPrefix, shared.SignersDir))
+	signersOut, err := git.RevList(ctx, repoDir, git.RevListOptions{All: true, Reverse: true, Path: shared.PrefixPath(modPrefix, shared.SignersDir)})
 	if err != nil {
 		return RepoVerification{}, fmt.Errorf("walking signers history: %w", err)
 	}
 	signersCommits := make(map[string]struct{})
-	for _, line := range strings.Split(strings.TrimSpace(string(signersOut)), "\n") {
-		if line != "" {
-			signersCommits[line] = struct{}{}
-		}
+	for _, line := range splitLines(signersOut) {
+		signersCommits[line] = struct{}{}
 	}
 
 	active, err := LoadSignersFromGitTree(ctx, repoDir, commits[0], modPrefix)

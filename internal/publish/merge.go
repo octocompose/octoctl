@@ -1,7 +1,6 @@
 package publish
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -101,17 +100,16 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		if localRoot == "" {
 			return fmt.Errorf("no cue.mod/module.cue found above %s (pass --repo <host>/<owner>/<repo> to merge outside a local checkout)", eng.Cwd)
 		}
-		if !git.CommandSucceeds(ctx, localRoot, "rev-parse", "--git-dir") {
+		if _, err := git.ShowToplevel(ctx, localRoot); err != nil {
 			return fmt.Errorf("%s is not a Git repository", localRoot)
 		}
 
-		// Raw configured URL: `remote get-url` would apply url.insteadOf
+		// Raw configured URL: the transport URL would apply url.insteadOf
 		// rewrites meant for transport, not for forge resolution.
-		urlOut, urlErr := git.Run(ctx, localRoot, "config", "--get", "remote."+remote+".url")
-		if urlErr != nil {
-			return fmt.Errorf("resolving remote %s: %w", remote, urlErr)
+		forgeURL = git.RemoteURLRaw(ctx, localRoot, remote)
+		if forgeURL == "" {
+			return fmt.Errorf("resolving remote %s: no URL configured", remote)
 		}
-		forgeURL = strings.TrimSpace(string(urlOut))
 		_, ownerRepo = git.ParseRepoFromURL(forgeURL)
 		if ownerRepo == "" {
 			_, ownerRepo = extractHostAndOwnerRepo(render.ReadCueModulePath(localRoot))
@@ -151,7 +149,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 		defer func() { _ = os.RemoveAll(tmpDir) }()
 
-		_, err = git.Run(ctx, "", "clone", "--no-tags", cloneURL, tmpDir)
+		err = git.Clone(ctx, git.RewriteURL(ctx, eng.Cwd, cloneURL), tmpDir, false)
 		if err != nil {
 			return fmt.Errorf("cloning %s: %w", cloneURL, err)
 		}
@@ -159,22 +157,22 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 
 		baseBranch = git.ResolveMergeBaseBranch(ctx, workDir, remote, opts.Base, prMeta.BaseRef)
 		remoteRef := fmt.Sprintf("refs/remotes/%s/%s", remote, baseBranch)
-		if !git.CommandSucceeds(ctx, workDir, "rev-parse", "--verify", remoteRef) {
+		if !git.RefExists(ctx, workDir, remoteRef) {
 			return fmt.Errorf("base branch %q not found on %s", baseBranch, repo)
 		}
-		_, err = git.Run(ctx, workDir, "checkout", "--detach", remoteRef)
+		err = git.ResetHardTo(ctx, workDir, remoteRef)
 		if err != nil {
 			return fmt.Errorf("checking out %s: %w", remoteRef, err)
 		}
 	} else {
-		_, err = git.Run(ctx, localRoot, "fetch", "--no-tags", remote)
+		err = git.FetchRemote(ctx, localRoot, remote, false, "")
 		if err != nil {
 			return fmt.Errorf("fetching remote %s: %w", remote, err)
 		}
 
 		baseBranch = git.ResolveMergeBaseBranch(ctx, localRoot, remote, opts.Base, prMeta.BaseRef)
 		remoteRef := fmt.Sprintf("refs/remotes/%s/%s", remote, baseBranch)
-		if !git.CommandSucceeds(ctx, localRoot, "rev-parse", "--verify", remoteRef) {
+		if !git.RefExists(ctx, localRoot, remoteRef) {
 			return fmt.Errorf("base branch %q not found on %s", baseBranch, remote)
 		}
 
@@ -184,21 +182,37 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 		workDir = filepath.Join(tmpParent, "wt")
 		defer func() {
-			_, _ = git.Run(context.Background(), localRoot, "worktree", "remove", "--force", workDir)
 			_ = os.RemoveAll(tmpParent)
 		}()
 
-		_, err = git.Run(ctx, localRoot, "worktree", "add", "--detach", workDir, remoteRef)
+		err = git.CloneLocal(ctx, localRoot, workDir)
 		if err != nil {
 			return fmt.Errorf("creating detached worktree at %s: %w", remoteRef, err)
 		}
+		// A clone maps the source's local branches, not its remote-tracking
+		// refs: resolve the base SHA in the source repo and reset the clone to it.
+		baseRefSHA, refErr := git.ResolveRev(ctx, localRoot, remoteRef)
+		if refErr != nil {
+			return fmt.Errorf("resolving %s in %s: %w", remoteRef, localRoot, refErr)
+		}
+		err = git.ResetHardTo(ctx, workDir, baseRefSHA)
+		if err != nil {
+			return fmt.Errorf("checking out %s in temp worktree: %w", remoteRef, err)
+		}
 	}
 
-	baseSHAOut, err := git.Run(ctx, workDir, "rev-parse", "HEAD")
+	baseSHA, err := git.ResolveRev(ctx, workDir, "HEAD")
 	if err != nil {
 		return fmt.Errorf("resolving base SHA: %w", err)
 	}
-	baseSHA := strings.TrimSpace(string(baseSHAOut))
+
+	// Transport URL for fetch/push: in --repo mode the temp clone's origin is
+	// the clone URL; locally it comes from the source repo's remote config
+	// (insteadOf-rewritten).
+	transportURL := git.RewriteURL(ctx, eng.Cwd, cloneURL)
+	if repo == "" {
+		transportURL = git.TransportURL(ctx, localRoot, remote)
+	}
 
 	modPrefix, err := git.DetectModuleRoot(ctx, workDir, baseSHA)
 	if err != nil {
@@ -215,16 +229,10 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 
 	// Step 3: fetch PR head ref and verify HeadSHA when known.
 	prRef := fmt.Sprintf("refs/pull/%d/head", prID)
-	_, err = git.Run(ctx, workDir, "fetch", "--no-tags", remote, prRef)
+	fetchHead, err := git.FetchRef(ctx, workDir, transportURL, prRef)
 	if err != nil {
 		return fmt.Errorf("fetching PR #%d (%s) from %s: %w", prID, prRef, remote, err)
 	}
-
-	fetchHeadOut, err := git.Run(ctx, workDir, "rev-parse", "FETCH_HEAD")
-	if err != nil {
-		return fmt.Errorf("resolving FETCH_HEAD: %w", err)
-	}
-	fetchHead := strings.TrimSpace(string(fetchHeadOut))
 
 	if prMeta.HeadSHA != "" && fetchHead != prMeta.HeadSHA {
 		return fmt.Errorf("PR #%d head SHA mismatch: GitHub reports %s, remote ref has %s (PR may have been force-pushed)",
@@ -235,27 +243,44 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 	var verifiedFF trust.VerifiedCommit
 	switch strategy {
 	case "squash":
-		_, err = git.Run(ctx, workDir, "merge", "--squash", "FETCH_HEAD")
+		// Stage the PR tree on top of the base commit (the squash result).
+		err = git.StageTreeAsIndex(ctx, workDir, fetchHead)
 		if err != nil {
 			return fmt.Errorf("squash-merging PR #%d into %s: %w", prID, baseBranch, err)
 		}
-		if git.CommandSucceeds(ctx, workDir, "diff", "--cached", "--quiet") {
+		differs, diffErr := git.IndexDiffersFromHead(ctx, workDir)
+		if diffErr != nil {
+			return diffErr
+		}
+		if !differs {
 			return fmt.Errorf("PR #%d introduces no changes against %s", prID, baseBranch)
 		}
 	case "merge":
-		_, err = git.Run(ctx, workDir, "merge", "--no-ff", "--no-commit", "FETCH_HEAD")
+		// Stage the PR tree; the commit below gets both parents.
+		err = git.StageTreeAsIndex(ctx, workDir, fetchHead)
 		if err != nil {
 			return fmt.Errorf("merging PR #%d into %s: %w", prID, baseBranch, err)
 		}
-		if !git.CommandSucceeds(ctx, workDir, "rev-parse", "--verify", "MERGE_HEAD") {
+		alreadyMerged, ancErr := git.IsAncestor(ctx, workDir, fetchHead, baseSHA)
+		if ancErr != nil {
+			return ancErr
+		}
+		if alreadyMerged {
 			return fmt.Errorf("PR #%d is already merged into %s", prID, baseBranch)
 		}
 	case "ff":
+		ffOK, ancErr := git.IsAncestor(ctx, workDir, baseSHA, fetchHead)
+		if ancErr != nil {
+			return ancErr
+		}
+		if !ffOK {
+			return fmt.Errorf("fast-forwarding %s to PR #%d: not a fast-forward", baseBranch, prID)
+		}
 		verifiedFF, err = verifyFFCommits(ctx, workDir, baseSHA, fetchHead, baseSigners, modPrefix)
 		if err != nil {
 			return err
 		}
-		_, err = git.Run(ctx, workDir, "merge", "--ff-only", "FETCH_HEAD")
+		err = git.ResetHardTo(ctx, workDir, fetchHead)
 		if err != nil {
 			return fmt.Errorf("fast-forwarding %s to PR #%d: %w", baseBranch, prID, err)
 		}
@@ -269,7 +294,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 	}
 
-	newApps, err := checkMergeImmutability(ctx, workDir, baseSHA, strategy == "ff", modPrefix)
+	newApps, err := checkMergeImmutability(ctx, workDir, baseSHA, fetchHead, strategy == "ff", modPrefix)
 	if err != nil {
 		return err
 	}
@@ -290,7 +315,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 	}
 
-	libChanges, err := diffMergeEntries(ctx, workDir, baseSHA, strategy == "ff", git.PrefixPath(modPrefix, shared.LibraryDir))
+	libChanges, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, strategy == "ff", git.PrefixPath(modPrefix, shared.LibraryDir))
 	if err != nil {
 		return err
 	}
@@ -324,7 +349,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 	}
 
-	signerChanges, err := inspectSignerChanges(ctx, workDir, baseSHA, strategy == "ff", modPrefix)
+	signerChanges, err := inspectSignerChanges(ctx, workDir, baseSHA, fetchHead, strategy == "ff", modPrefix)
 	if err != nil {
 		return err
 	}
@@ -338,7 +363,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 	}
 
-	allChanges, err := diffMergeEntries(ctx, workDir, baseSHA, strategy == "ff")
+	allChanges, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, strategy == "ff")
 	if err != nil {
 		return err
 	}
@@ -370,8 +395,12 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 
 	verified := verifiedFF
 	if strategy != "ff" {
-		commitMsg := buildMergeCommitMessage(ctx, workDir, prID, strategy, opts.Message, prMeta)
-		_, err = git.Run(ctx, workDir, "commit", "-S", "-m", commitMsg)
+		commitMsg := buildMergeCommitMessage(ctx, workDir, prID, strategy, opts.Message, prMeta, fetchHead)
+		if strategy == "merge" {
+			_, err = git.CommitSignedParents(ctx, workDir, commitMsg, []string{baseSHA, fetchHead})
+		} else {
+			_, err = git.CommitSigned(ctx, workDir, commitMsg)
+		}
 		if err != nil {
 			return fmt.Errorf("creating signed commit: %w", err)
 		}
@@ -382,13 +411,12 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 	}
 
-	headOut, err := git.Run(ctx, workDir, "rev-parse", "HEAD")
+	headSHA, err := git.ResolveRev(ctx, workDir, "HEAD")
 	if err != nil {
 		return fmt.Errorf("resolving merged HEAD: %w", err)
 	}
-	headSHA := strings.TrimSpace(string(headOut))
 
-	_, err = git.Run(ctx, workDir, "push", remote, fmt.Sprintf("HEAD:refs/heads/%s", baseBranch))
+	err = git.PushRef(ctx, workDir, transportURL, "HEAD", baseBranch, false)
 	if err != nil {
 		return fmt.Errorf("pushing to %s/%s: %w", targetLabel, baseBranch, err)
 	}
@@ -451,31 +479,24 @@ func extractHostAndOwnerRepo(repo string) (string, string) {
 }
 
 func verifyFFCommits(ctx context.Context, workDir string, baseSHA string, fetchHead string, baseSigners []trust.Signer, modPrefix string) (trust.VerifiedCommit, error) {
-	out, err := git.Run(ctx, workDir, "rev-list", "--reverse", baseSHA+".."+fetchHead)
+	out, err := git.RevList(ctx, workDir, git.RevListOptions{Range: baseSHA + ".." + fetchHead, Reverse: true})
 	if err != nil {
 		return trust.VerifiedCommit{}, fmt.Errorf("listing PR commits: %w", err)
 	}
 
-	var commits []string
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line != "" {
-			commits = append(commits, line)
-		}
-	}
+	commits := splitNonEmpty(out)
 	if len(commits) == 0 {
 		return trust.VerifiedCommit{}, fmt.Errorf("PR has no new commits to fast-forward")
 	}
 
 	// Only reload signers/ on commits that actually touch signers/.
-	signersOut, err := git.Run(ctx, workDir, "rev-list", baseSHA+".."+fetchHead, "--", git.PrefixPath(modPrefix, shared.SignersDir))
+	signersOut, err := git.RevList(ctx, workDir, git.RevListOptions{Range: baseSHA + ".." + fetchHead, Path: git.PrefixPath(modPrefix, shared.SignersDir)})
 	if err != nil {
 		return trust.VerifiedCommit{}, fmt.Errorf("listing signers commits: %w", err)
 	}
 	signersCommits := make(map[string]struct{})
-	for _, line := range strings.Split(strings.TrimSpace(string(signersOut)), "\n") {
-		if line != "" {
-			signersCommits[line] = struct{}{}
-		}
+	for _, line := range splitNonEmpty(signersOut) {
+		signersCommits[line] = struct{}{}
 	}
 
 	active := baseSigners
@@ -502,48 +523,42 @@ func verifyFFCommits(ctx context.Context, workDir string, baseSHA string, fetchH
 	return lastVerified, nil
 }
 
-func diffMergeEntries(ctx context.Context, workDir string, baseSHA string, isFF bool, paths ...string) ([]diffEntry, error) {
-	args := []string{"diff"}
+// diffMergeEntries lists the name-status changes of the merge: baseSHA against
+// HEAD for fast-forward, or against the staged PR tree (fetchHead) otherwise.
+func diffMergeEntries(ctx context.Context, workDir string, baseSHA string, fetchHead string, isFF bool, paths ...string) ([]diffEntry, error) {
+	other := fetchHead
 	if isFF {
-		args = append(args, "--name-status", "--no-renames", "-z", baseSHA, "HEAD")
-	} else {
-		args = append(args, "--cached", "--name-status", "--no-renames", "-z", baseSHA)
+		other = "HEAD"
 	}
-	if len(paths) > 0 {
-		args = append(args, "--")
-		args = append(args, paths...)
-	}
-
-	out, err := git.Run(ctx, workDir, args...)
+	changes, err := git.DiffNameStatus(ctx, workDir, baseSHA, other, paths...)
 	if err != nil {
 		return nil, fmt.Errorf("inspecting merge diff: %w", err)
 	}
-
-	trimmed := bytes.TrimRight(out, "\x00")
-	if len(trimmed) == 0 {
-		return nil, nil
+	entries := make([]diffEntry, 0, len(changes))
+	for _, ch := range changes {
+		entries = append(entries, diffEntry{status: ch.Status, path: ch.Path})
 	}
-
-	parts := bytes.Split(trimmed, []byte{0})
-	entries := make([]diffEntry, 0, len(parts)/2)
-	for i := 0; i+1 < len(parts); i += 2 {
-		entries = append(entries, diffEntry{
-			status: string(parts[i]),
-			path:   string(parts[i+1]),
-		})
-	}
-
 	return entries, nil
 }
 
-func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string, isFF bool, modPrefix string) ([]string, error) {
+func splitNonEmpty(in []string) []string {
+	var out []string
+	for _, s := range in {
+		if strings.TrimSpace(s) != "" {
+			out = append(out, strings.TrimSpace(s))
+		}
+	}
+	return out
+}
+
+func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string, fetchHead string, isFF bool, modPrefix string) ([]string, error) {
 	// Monorepos keep chart versions under apps/; vendor repos under the
 	// module root itself (octo/vX/rN), excluding cue.mod/signers/library.
 	pathspec := shared.AppsDir
 	if modPrefix != "" {
 		pathspec = modPrefix
 	}
-	entries, err := diffMergeEntries(ctx, workDir, baseSHA, isFF, pathspec)
+	entries, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, isFF, pathspec)
 	if err != nil {
 		return nil, err
 	}
@@ -652,9 +667,9 @@ func validateAllApps(repoRoot string, modPrefix string) error {
 	return err
 }
 
-func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, isFF bool, modPrefix string) ([]signerChange, error) {
+func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, fetchHead string, isFF bool, modPrefix string) ([]signerChange, error) {
 	signersGitPath := git.PrefixPath(modPrefix, shared.SignersDir)
-	entries, err := diffMergeEntries(ctx, workDir, baseSHA, isFF, signersGitPath)
+	entries, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, isFF, signersGitPath)
 	if err != nil {
 		return nil, err
 	}
@@ -668,7 +683,7 @@ func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, i
 		if strings.HasSuffix(e.path, ".pub") {
 			var raw []byte
 			if e.status == "D" {
-				raw, err = git.Run(ctx, workDir, "cat-file", "blob", baseSHA+":"+e.path)
+				raw, err = git.CatFileBlob(ctx, workDir, baseSHA, e.path)
 			} else {
 				raw, err = os.ReadFile(filepath.Join(workDir, filepath.FromSlash(e.path)))
 			}
@@ -754,7 +769,7 @@ func printMergeSummary(
 	return nil
 }
 
-func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, strategy string, customMsg string, prMeta git.PRInfo) string {
+func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, strategy string, customMsg string, prMeta git.PRInfo, fetchHead string) string {
 	if strings.TrimSpace(customMsg) != "" {
 		return customMsg
 	}
@@ -770,14 +785,9 @@ func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, stra
 
 	// The forge's normalized user has no numeric ID, so the Co-authored-by
 	// identity comes from the PR head commit's author.
-	var authorName, authorEmail string
-	out, err := git.Run(ctx, workDir, "log", "-1", "--format=%an%n%ae", "FETCH_HEAD")
-	if err == nil {
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		if len(lines) == 2 {
-			authorName = lines[0]
-			authorEmail = lines[1]
-		}
+	authorName, authorEmail, err := git.CommitAuthor(ctx, workDir, fetchHead)
+	if err != nil {
+		authorName, authorEmail = "", ""
 	}
 
 	localEmail := git.ConfigValue(ctx, workDir, "user.email")

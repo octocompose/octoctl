@@ -2,9 +2,7 @@ package trust
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -20,14 +18,19 @@ type handoffRecord struct {
 
 // VerifyRepoAt verifies rev and every first-parent signers/ handoff commit leading to it. modPrefix is the repo's module-root prefix ("" or "octo"/".octo").
 func VerifyRepoAt(ctx context.Context, repoDir string, rev string, modPrefix string) (VerifiedCommit, []Signer, error) {
-	// Do not pass --max-count=1 with --reverse: git applies --max-count before reversing,
-	// which would pick the newest signers/ commit instead of the earliest anchor.
-	out, err := git.Run(ctx, repoDir, "rev-list", "--first-parent", "--reverse", rev, "--", shared.PrefixPath(modPrefix, shared.SignersDir))
+	// Reverse is applied after the full first-parent walk: picking a max-count
+	// first would select the newest signers/ commit instead of the earliest anchor.
+	signersPath := shared.PrefixPath(modPrefix, shared.SignersDir)
+	out, err := git.RevList(ctx, repoDir, git.RevListOptions{From: rev, FirstParent: true, Reverse: true, Path: signersPath})
 	if err != nil {
 		return VerifiedCommit{}, nil, fmt.Errorf("walking signers history: %w", err)
 	}
+	shas := splitLines(out)
 
-	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	first := ""
+	if len(shas) > 0 {
+		first = shas[0]
+	}
 	if first == "" {
 		return VerifiedCommit{}, nil, ErrNoSigners
 	}
@@ -72,29 +75,23 @@ func VerifyChain(ctx context.Context, repoDir string, oldRev string, newRev stri
 
 	active := trusted
 	var handoffs []handoffRecord
+	signersPath := shared.PrefixPath(modPrefix, shared.SignersDir)
 
 	if oldRev != "" && oldRev != newRev {
-		ancCmd := exec.CommandContext(ctx, "git", "merge-base", "--is-ancestor", oldRev, newRev) //nolint:gosec // executes git CLI
-		ancCmd.Dir = repoDir
-		err := ancCmd.Run()
+		ancestor, err := git.IsAncestor(ctx, repoDir, oldRev, newRev)
 		if err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-				return VerifiedCommit{}, nil, fmt.Errorf("%w: %s is not an ancestor of %s", ErrHistoryRewritten, oldRev, newRev)
-			}
-			return VerifiedCommit{}, nil, fmt.Errorf("checking ancestry %s..%s: %s", oldRev, newRev, err.Error())
+			return VerifiedCommit{}, nil, fmt.Errorf("checking ancestry %s..%s: %w", oldRev, newRev, err)
+		}
+		if !ancestor {
+			return VerifiedCommit{}, nil, fmt.Errorf("%w: %s is not an ancestor of %s", ErrHistoryRewritten, oldRev, newRev)
 		}
 
-		out, err := git.Run(ctx, repoDir, "rev-list", "--first-parent", "--reverse", oldRev+".."+newRev, "--", shared.PrefixPath(modPrefix, shared.SignersDir))
+		out, err := git.RevList(ctx, repoDir, git.RevListOptions{Range: oldRev + ".." + newRev, FirstParent: true, Reverse: true, Path: signersPath})
 		if err != nil {
 			return VerifiedCommit{}, nil, fmt.Errorf("walking signers history %s..%s: %w", oldRev, newRev, err)
 		}
 
-		for _, commitSHA := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if commitSHA == "" {
-				continue
-			}
-
+		for _, commitSHA := range splitLines(out) {
 			verifiedHandoff, err := verifyActiveCommit(ctx, repoDir, commitSHA, active, modPrefix)
 			if err != nil {
 				return VerifiedCommit{}, nil, fmt.Errorf("chain-of-trust failed at signers update %s: %w", commitSHA, err)
@@ -158,22 +155,19 @@ func VerifyChain(ctx context.Context, repoDir string, oldRev string, newRev stri
 
 // FirstRevokeCommitTime returns the committer timestamp of the first commit in rev's history that revoked fingerprint. modPrefix is the repo's module-root prefix ("" or "octo"/".octo").
 func FirstRevokeCommitTime(ctx context.Context, repoDir string, rev string, fingerprint string, modPrefix string) (time.Time, error) {
-	out, err := git.Run(ctx, repoDir, "rev-list", "--first-parent", "--reverse", rev, "--", shared.PrefixPath(modPrefix, shared.SignersDir))
+	out, err := git.RevList(ctx, repoDir, git.RevListOptions{From: rev, FirstParent: true, Reverse: true, Path: shared.PrefixPath(modPrefix, shared.SignersDir)})
 	if err != nil {
 		return time.Time{}, fmt.Errorf("walking signers history for %s: %w", fingerprint, err)
 	}
 
-	for _, commitSHA := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if commitSHA == "" {
-			continue
-		}
+	for _, commitSHA := range splitLines(out) {
 		signers, err := LoadSignersFromGitTree(ctx, repoDir, commitSHA, modPrefix)
 		if err != nil {
 			return time.Time{}, err
 		}
 		for _, s := range signers {
 			if s.Fingerprint == fingerprint && s.Revoked() {
-				raw, readErr := git.Run(ctx, repoDir, "cat-file", "commit", commitSHA)
+				raw, readErr := git.CatFileCommit(ctx, repoDir, commitSHA)
 				if readErr != nil {
 					return time.Time{}, fmt.Errorf("reading revocation commit %s: %w", commitSHA, readErr)
 				}
@@ -183,6 +177,17 @@ func FirstRevokeCommitTime(ctx context.Context, repoDir string, rev string, fing
 	}
 
 	return time.Time{}, fmt.Errorf("%w: no prior revocation commit found for %s in %s", ErrInvalidRevocation, fingerprint, rev)
+}
+
+// splitLines splits rev-list style output into non-empty trimmed lines.
+func splitLines(shas []string) []string {
+	var out []string
+	for _, sha := range shas {
+		if strings.TrimSpace(sha) != "" {
+			out = append(out, strings.TrimSpace(sha))
+		}
+	}
+	return out
 }
 
 func hasActiveSigner(signers []Signer) bool {
