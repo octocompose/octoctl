@@ -11,6 +11,7 @@ import (
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/shared"
 	"github.com/octocompose/octoctl/internal/trust"
 )
 
@@ -148,8 +149,8 @@ func chartVersionDirsAt(ctx context.Context, repoDir string, rev string, modPref
 
 	var dirs []string
 	for _, prefix := range prefixes {
-		appsPath := git.PrefixPath(prefix, "apps")
-		out, err := runGitCLI(ctx, repoDir, "ls-tree", "-d", "--name-only", rev, appsPath+"/")
+		appsPath := git.PrefixPath(prefix, shared.AppsDir)
+		out, err := git.Run(ctx, repoDir, "ls-tree", "-d", "--name-only", rev, appsPath+"/")
 		if err != nil {
 			return nil, fmt.Errorf("listing apps at %s: %w", shortRev(rev), err)
 		}

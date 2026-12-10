@@ -13,6 +13,7 @@ import (
 
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/render"
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 // Class groups Compose commands by the octoctl lifecycle hooks they need.
@@ -154,7 +155,7 @@ func (e *Engine) TargetDir(target string) string {
 		return ""
 	}
 
-	return filepath.Join(e.Cwd, "octocompose", "targets", target)
+	return filepath.Join(e.Cwd, shared.DeploymentDir, shared.TargetsDir, target)
 }
 
 // SetEnvSecrets records decrypted environment: secrets as KEY=VAL entries for

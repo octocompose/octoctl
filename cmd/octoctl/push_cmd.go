@@ -6,15 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/octocompose/octoctl/internal/forge"
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/shared"
 	"github.com/octocompose/octoctl/internal/trust"
 )
 
@@ -111,7 +110,7 @@ func runPush(ctx context.Context, eng *octo.Engine, args pushArgs) error {
 	// rewrites meant for transport, not for forge resolution. A missing remote
 	// is tolerated here (immutability falls back to git and finds nothing).
 	remoteURL := ""
-	urlOut, urlErr := runGitCLI(ctx, gitRoot, "config", "--get", "remote."+remote+".url")
+	urlOut, urlErr := git.Run(ctx, gitRoot, "config", "--get", "remote."+remote+".url")
 	if urlErr == nil {
 		remoteURL = strings.TrimSpace(string(urlOut))
 	}
@@ -179,7 +178,7 @@ func runPush(ctx context.Context, eng *octo.Engine, args pushArgs) error {
 
 	// Commit in a temporary detached worktree so the user's branch and working
 	// tree are never touched, then push the worktree HEAD to the publish branch.
-	publishBranch := "octo/" + gitPath
+	publishBranch := shared.PublishBranch(gitPath)
 
 	tmpParent, err := os.MkdirTemp("", "octoctl-push-*")
 	if err != nil {
@@ -187,11 +186,11 @@ func runPush(ctx context.Context, eng *octo.Engine, args pushArgs) error {
 	}
 	workDir := filepath.Join(tmpParent, "wt")
 	defer func() {
-		_, _ = runGitCLI(context.Background(), gitRoot, "worktree", "remove", "--force", workDir)
+		_, _ = git.Run(context.Background(), gitRoot, "worktree", "remove", "--force", workDir)
 		_ = os.RemoveAll(tmpParent)
 	}()
 
-	_, err = runGitCLI(ctx, gitRoot, "worktree", "add", "--detach", workDir, "HEAD")
+	_, err = git.Run(ctx, gitRoot, "worktree", "add", "--detach", workDir, "HEAD")
 	if err != nil {
 		return fmt.Errorf("creating temp worktree: %w", err)
 	}
@@ -208,18 +207,18 @@ func runPush(ctx context.Context, eng *octo.Engine, args pushArgs) error {
 		return fmt.Errorf("staging %s: %w", gitPath, err)
 	}
 
-	_, err = runGitCLI(ctx, workDir, "add", "--", gitPath)
+	_, err = git.Run(ctx, workDir, "add", "--", gitPath)
 	if err != nil {
 		return fmt.Errorf("staging %s: %w", gitPath, err)
 	}
 
 	msg := fmt.Sprintf("chore(charts): publish %s", gitPath)
-	_, err = runGitCLI(ctx, workDir, "commit", "-S", "-m", msg)
+	_, err = git.Run(ctx, workDir, "commit", "-S", "-m", msg)
 	if err != nil {
 		return fmt.Errorf("creating signed commit: %w", err)
 	}
 
-	_, err = runGitCLI(ctx, workDir, "push", "--force-with-lease", remote, "HEAD:refs/heads/"+publishBranch)
+	_, err = git.Run(ctx, workDir, "push", "--force-with-lease", remote, "HEAD:refs/heads/"+publishBranch)
 	if err != nil {
 		return fmt.Errorf("pushing %s to %s: %w", publishBranch, remote, err)
 	}
@@ -270,9 +269,9 @@ func maybeDeleteLocalChart(eng *octo.Engine, versionDir string, gitPath string) 
 // Remotes without a detectable forge are not an error: the branch is already
 // pushed, so print a manual hint instead.
 func openPublishPR(ctx context.Context, eng *octo.Engine, remoteURL string, publishBranch string, baseBranch string, gitPath string, title string, body string, draft bool) error {
-	target, err := forge.Resolve(ctx, remoteURL, forge.ResolveOpts{RequireAuth: true})
+	target, err := git.ResolveForge(ctx, remoteURL, git.ForgeOpts{RequireAuth: true})
 	if err != nil {
-		if errors.Is(err, forge.ErrNoForge) {
+		if errors.Is(err, git.ErrNoForge) {
 			_, hintErr := fmt.Fprintf(eng.Out, "pushed %s (no forge detected for %s; open a PR from it manually)\n", publishBranch, remoteURL)
 			return hintErr
 		}
@@ -290,7 +289,7 @@ func openPublishPR(ctx context.Context, eng *octo.Engine, remoteURL string, publ
 
 // gitShowToplevel returns the absolute git root of the repository containing dir.
 func gitShowToplevel(ctx context.Context, dir string) (string, error) {
-	out, err := runGitCLI(ctx, dir, "rev-parse", "--show-toplevel")
+	out, err := git.Run(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", err
 	}
@@ -308,7 +307,7 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 	// The forge check is best-effort for reads: on any forge error (e.g. a
 	// rejected API token in CI) fall through to the git fetch + ls-tree check,
 	// which uses the same remote via git credentials.
-	target, err := forge.Resolve(ctx, remoteURL, forge.ResolveOpts{RequireAuth: false})
+	target, err := git.ResolveForge(ctx, remoteURL, git.ForgeOpts{RequireAuth: false})
 	if err == nil {
 		exists, checkErr := target.PathExistsOnBranch(ctx, branch, relDir)
 		if checkErr == nil {
@@ -320,7 +319,7 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 		}
 	}
 
-	_, err = runGitCLI(ctx, repoRoot, "fetch", "--no-tags", remote)
+	_, err = git.Run(ctx, repoRoot, "fetch", "--no-tags", remote)
 	if err != nil {
 		return fmt.Errorf("fetching remote %s: %w", remote, err)
 	}
@@ -330,7 +329,7 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 		return nil
 	}
 
-	out, err := runGitCLI(ctx, repoRoot, "ls-tree", remoteRef, "--", relDir)
+	out, err := git.Run(ctx, repoRoot, "ls-tree", remoteRef, "--", relDir)
 	if err != nil {
 		return fmt.Errorf("checking immutability on %s: %w", remoteRef, err)
 	}
@@ -343,12 +342,12 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 }
 
 func gitCommandSucceeds(ctx context.Context, dir string, args ...string) bool {
-	_, err := runGitCLI(ctx, dir, args...)
+	_, err := git.Run(ctx, dir, args...)
 	return err == nil
 }
 
 func verifyLocalSigningKeyTrusted(ctx context.Context, repoRoot string) (string, error) {
-	repoSigners, err := trust.LoadSigners(filepath.Join(repoRoot, "signers"))
+	repoSigners, err := trust.LoadSigners(filepath.Join(repoRoot, shared.SignersDir))
 	if err != nil {
 		return "", err
 	}
@@ -386,27 +385,4 @@ func verifyLocalSigningKey(ctx context.Context, repoDir string, trusted []trust.
 	}
 
 	return "", fmt.Errorf("%w: local signing key %s is not listed in signers/", trust.ErrUntrustedSigner, localSigner.Fingerprint)
-}
-
-func runGitCLI(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // executes git CLI
-	cmd.Dir = dir
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	err := cmd.Run()
-	if err != nil {
-		// Deliberately drop *exec.ExitError so git failures exit octoctl with 1
-		// instead of leaking git's exit code (engine pass-through keeps its own).
-		msg := strings.TrimSpace(stderr.String())
-		if msg != "" {
-			return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
-		}
-		errStr := err.Error()
-		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), errStr)
-	}
-
-	return stdout.Bytes(), nil
 }

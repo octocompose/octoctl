@@ -1,4 +1,4 @@
-package forge_test
+package git_test
 
 import (
 	"context"
@@ -15,16 +15,16 @@ import (
 	forgegithub "github.com/git-pkgs/forge/github"
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/internal/forge"
+	"github.com/octocompose/octoctl/internal/git"
 )
 
 // newGitHubTarget points a forge Target at a fake GitHub API server. The
 // github backend with a custom base URL talks to <server>/api/v3/...
-func newGitHubTarget(t *testing.T, handler http.Handler) (*forge.Target, *httptest.Server) {
+func newGitHubTarget(t *testing.T, handler http.Handler) (*git.Target, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return forge.NewTarget("github.com", "octo", "charts", forgegithub.NewWithBase(srv.URL, "test-token", nil)), srv
+	return git.NewTarget("github.com", "octo", "charts", forgegithub.NewWithBase(srv.URL, "test-token", nil)), srv
 }
 
 func TestOpenPRCreates(t *testing.T) {
@@ -184,8 +184,8 @@ func TestPathExistsOnBranch(t *testing.T) {
 }
 
 func TestResolveFileRemoteIsNoForge(t *testing.T) {
-	_, err := forge.Resolve(context.Background(), "/tmp/some/origin.git", forge.ResolveOpts{RequireAuth: true})
-	require.ErrorIs(t, err, forge.ErrNoForge)
+	_, err := git.ResolveForge(context.Background(), "/tmp/some/origin.git", git.ForgeOpts{RequireAuth: true})
+	require.ErrorIs(t, err, git.ErrNoForge)
 }
 
 func TestResolveUnknownHostWithTypeEnv(t *testing.T) {
@@ -193,7 +193,7 @@ func TestResolveUnknownHostWithTypeEnv(t *testing.T) {
 	t.Setenv("OCTOCOMPOSE_FORGE_API", "https://ghes.example.com")
 	t.Setenv("GITHUB_TOKEN", "ghes-token")
 
-	target, err := forge.Resolve(context.Background(), "https://ghes.example.com/acme/charts.git", forge.ResolveOpts{RequireAuth: true})
+	target, err := git.ResolveForge(context.Background(), "https://ghes.example.com/acme/charts.git", git.ForgeOpts{RequireAuth: true})
 	require.NoError(t, err)
 	require.Equal(t, "ghes.example.com", target.Host)
 	require.Equal(t, "acme", target.Owner)
@@ -209,11 +209,11 @@ func TestResolveUnknownHostNoAuth(t *testing.T) {
 	t.Setenv("GITEA_TOKEN", "")
 	t.Setenv("FORGEJO_TOKEN", "")
 
-	_, err := forge.Resolve(context.Background(), "https://gitea.example.com/acme/charts.git", forge.ResolveOpts{RequireAuth: true})
-	require.ErrorIs(t, err, forge.ErrNoAuth)
+	_, err := git.ResolveForge(context.Background(), "https://gitea.example.com/acme/charts.git", git.ForgeOpts{RequireAuth: true})
+	require.ErrorIs(t, err, git.ErrNoAuth)
 
 	// Without RequireAuth an unauthenticated backend is built for public reads.
-	target, err := forge.Resolve(context.Background(), "https://gitea.example.com/acme/charts.git", forge.ResolveOpts{RequireAuth: false})
+	target, err := git.ResolveForge(context.Background(), "https://gitea.example.com/acme/charts.git", git.ForgeOpts{RequireAuth: false})
 	require.NoError(t, err)
 	require.NotNil(t, target.Forge)
 }
@@ -229,21 +229,21 @@ func TestResolveTokenPrecedence(t *testing.T) {
 	t.Setenv("GITLAB_TOKEN", "gitlab-token")
 
 	// gh first.
-	tok, src := forge.ResolveToken(context.Background(), "github.com", "github")
+	tok, src := git.ResolveToken(context.Background(), "github.com", "github")
 	require.Equal(t, "gh-stored-token", tok)
 	require.Equal(t, "gh auth token", src)
 	// GITHUB_TOKEN second for GitHub hosts.
 	t.Setenv("PATH", t.TempDir()) // no gh
-	tok, src = forge.ResolveToken(context.Background(), "github.com", "github")
+	tok, src = git.ResolveToken(context.Background(), "github.com", "github")
 	require.Equal(t, "env-github-token", tok)
 	require.Equal(t, "GITHUB_TOKEN", src)
 	// OCTOCOMPOSE_FORGE_TOKEN before provider-specific tokens.
-	tok, src = forge.ResolveToken(context.Background(), "gitlab.example.com", "gitlab")
+	tok, src = git.ResolveToken(context.Background(), "gitlab.example.com", "gitlab")
 	require.Equal(t, "forge-token", tok)
 	require.Equal(t, "OCTOCOMPOSE_FORGE_TOKEN", src)
 	// Provider-specific token last.
 	t.Setenv("OCTOCOMPOSE_FORGE_TOKEN", "")
-	tok, src = forge.ResolveToken(context.Background(), "gitlab.example.com", "gitlab")
+	tok, src = git.ResolveToken(context.Background(), "gitlab.example.com", "gitlab")
 	require.Equal(t, "gitlab-token", tok)
 	require.Equal(t, "GITLAB_TOKEN", src)
 }
@@ -253,8 +253,8 @@ func TestResolveTokenNoSources(t *testing.T) {
 	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN", "OCTOCOMPOSE_FORGE_TOKEN", "GITLAB_TOKEN", "GITEA_TOKEN", "FORGEJO_TOKEN", "BITBUCKET_TOKEN"} {
 		t.Setenv(k, "")
 	}
-	tok, src := forge.ResolveToken(context.Background(), "github.com", "github")
+	tok, src := git.ResolveToken(context.Background(), "github.com", "github")
 	require.Empty(t, tok)
 	require.Empty(t, src)
-	require.True(t, errors.Is(forge.ErrNoAuth, forge.ErrNoAuth))
+	require.True(t, errors.Is(git.ErrNoAuth, git.ErrNoAuth))
 }

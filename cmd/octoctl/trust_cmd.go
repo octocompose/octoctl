@@ -14,6 +14,7 @@ import (
 
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
+	"github.com/octocompose/octoctl/internal/shared"
 	"github.com/octocompose/octoctl/internal/trust"
 )
 
@@ -107,7 +108,7 @@ func trustCommand(eng *octo.Engine) *cli.Command {
 				Usage:     "List trusted SSH signers",
 				ArgsUsage: "[repo]",
 				Action: func(_ context.Context, cmd *cli.Command) error {
-					rootDir := filepath.Join(eng.Cwd, "octocompose", "signers")
+					rootDir := filepath.Join(eng.Cwd, shared.DeploymentDir, shared.SignersDir)
 					if cmd.NArg() > 0 {
 						repo := strings.Trim(cmd.Args().Get(0), "/")
 						signers, err := trust.LoadSigners(trust.SignersDir(eng.Cwd, repo))
@@ -292,9 +293,9 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 			modPrefix = ""
 		}
 	}
-	signersGitPath := git.PrefixPath(modPrefix, "signers")
+	signersGitPath := git.PrefixPath(modPrefix, shared.SignersDir)
 
-	signersDir := filepath.Join(modRoot, "signers")
+	signersDir := filepath.Join(modRoot, shared.SignersDir)
 	signers, err := trust.LoadSigners(signersDir)
 	if err != nil {
 		return err
@@ -365,7 +366,7 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 		return fmt.Errorf("preflight trust chain check failed: %w", err)
 	}
 
-	signersOut, err := runGitCLI(ctx, gitRoot, "rev-list", "--first-parent", "HEAD", "--", signersGitPath)
+	signersOut, err := git.Run(ctx, gitRoot, "rev-list", "--first-parent", "HEAD", "--", signersGitPath)
 	if err != nil {
 		return fmt.Errorf("walking signers history: %w", err)
 	}
@@ -398,7 +399,7 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 		)
 	}
 
-	allCommitsOut, err := runGitCLI(ctx, gitRoot, "rev-list", "--first-parent", "HEAD")
+	allCommitsOut, err := git.Run(ctx, gitRoot, "rev-list", "--first-parent", "HEAD")
 	if err != nil {
 		return fmt.Errorf("listing commits: %w", err)
 	}
@@ -420,7 +421,7 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 		}
 
 		invalidatedSHAs = append(invalidatedSHAs, sha)
-		diffOut, diffErr := runGitCLI(ctx, gitRoot, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha)
+		diffOut, diffErr := git.Run(ctx, gitRoot, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha)
 		if diffErr != nil {
 			return fmt.Errorf("listing files in %s: %w", sha, diffErr)
 		}
@@ -485,13 +486,13 @@ func runChartSignersRevoke(ctx context.Context, out io.Writer, args revokeArgs) 
 	}
 
 	addArgs := append([]string{"add", "--"}, stagePaths...)
-	_, err = runGitCLI(ctx, gitRoot, addArgs...)
+	_, err = git.Run(ctx, gitRoot, addArgs...)
 	if err != nil {
 		return fmt.Errorf("staging revocation files: %w", err)
 	}
 
 	msg := fmt.Sprintf("chore(signers): revoke %s until %s", matched[0].Name, until.Format(time.RFC3339))
-	_, err = runGitCLI(ctx, gitRoot, "commit", "-S", "-m", msg)
+	_, err = git.Run(ctx, gitRoot, "commit", "-S", "-m", msg)
 	if err != nil {
 		return fmt.Errorf("creating signed revocation commit: %w", err)
 	}
@@ -530,7 +531,7 @@ func resolveSignerFingerprint(signers []trust.Signer, target string) (string, er
 func extractReleaseDir(path string, modPrefix string) string {
 	parts := strings.Split(filepath.ToSlash(path), "/")
 	if modPrefix == "" {
-		if len(parts) < 4 || parts[0] != "apps" {
+		if len(parts) < 4 || parts[0] != shared.AppsDir {
 			return ""
 		}
 		_, err := git.ParseVersion(parts[2] + "/" + parts[3])

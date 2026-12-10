@@ -22,7 +22,6 @@ set dotenv-load
 VERSION := env("VERSION", `git describe --tags --always --long --dirty="-dirty" 2>/dev/null || echo dev`)
 
 import 'just/build.just'
-import 'just/incus.just'
 import 'just/test.just'
 import 'just/checks.just'
 import 'just/docs.just'

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +24,7 @@ import (
 	"github.com/octocompose/octoctl/internal/operator"
 	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/secrets"
+	"github.com/octocompose/octoctl/internal/shared"
 	"github.com/octocompose/octoctl/internal/trust"
 )
 
@@ -164,7 +164,7 @@ func initVendorModule(ctx context.Context, eng *octo.Engine, dir string, module 
 	}
 
 	if !moduleSet {
-		urlOut, err := runGitCLI(ctx, dir, "remote", "get-url", "origin")
+		urlOut, err := git.Run(ctx, dir, "remote", "get-url", "origin")
 		if err != nil {
 			return fmt.Errorf("deriving module path from the origin remote of %s (pass --module to set it explicitly): %w", dir, err)
 		}
@@ -297,7 +297,7 @@ func initChartsRepo(ctx context.Context, eng *octo.Engine, dir string, module st
 	if err != nil {
 		return err
 	}
-	for _, sub := range []string{"library", "apps"} {
+	for _, sub := range []string{shared.LibraryDir, shared.AppsDir} {
 		err = os.MkdirAll(filepath.Join(dir, sub), 0o750)
 		if err != nil {
 			return fmt.Errorf("creating %s: %w", sub, err)
@@ -309,7 +309,7 @@ func initChartsRepo(ctx context.Context, eng *octo.Engine, dir string, module st
 }
 
 func initChartModuleRoot(ctx context.Context, dir string, module string) error {
-	for _, sub := range []string{"cue.mod", "signers"} {
+	for _, sub := range []string{shared.CueModDir, shared.SignersDir} {
 		err := os.MkdirAll(filepath.Join(dir, sub), 0o750)
 		if err != nil {
 			return fmt.Errorf("creating %s: %w", sub, err)
@@ -317,7 +317,7 @@ func initChartModuleRoot(ctx context.Context, dir string, module string) error {
 	}
 
 	modContent := fmt.Sprintf("module: %q\nlanguage: {\n\tversion: \"v0.18.0\"\n}\n", module)
-	err := os.WriteFile(filepath.Join(dir, "cue.mod", "module.cue"), []byte(modContent), 0o600)
+	err := os.WriteFile(filepath.Join(dir, shared.CueModDir, "module.cue"), []byte(modContent), 0o600)
 	if err != nil {
 		return fmt.Errorf("writing cue.mod/module.cue: %w", err)
 	}
@@ -449,7 +449,7 @@ func initChartVersion(eng *octo.Engine, fromDir string, newVerArg string, force 
 		return err
 	}
 
-	err = copyDir(fromDir, destDir)
+	err = os.CopyFS(destDir, os.DirFS(fromDir))
 	if err != nil {
 		return fmt.Errorf("copying %s to %s: %w", fromDir, destDir, err)
 	}
@@ -758,7 +758,7 @@ func initTarget(ctx context.Context, eng *octo.Engine, leading globalFlags, cmd 
 		return err
 	}
 
-	targetsDir := filepath.Join(eng.Cwd, "octocompose", "targets")
+	targetsDir := filepath.Join(eng.Cwd, shared.DeploymentDir, shared.TargetsDir)
 	entries, readErr := os.ReadDir(targetsDir)
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		return fmt.Errorf("reading targets dir %s: %w", targetsDir, readErr)
@@ -972,7 +972,7 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 		return gitChartPin{}, fmt.Errorf("verifying chart repo trust chain: %w", err)
 	}
 
-	signersHash, err := git.TreeHash(ctx, repoDir, headRev, git.PrefixPath(modPrefix, "signers"))
+	signersHash, err := git.TreeHash(ctx, repoDir, headRev, git.PrefixPath(modPrefix, shared.SignersDir))
 	if err != nil {
 		return gitChartPin{}, fmt.Errorf("reading signers tree hash: %w", err)
 	}
@@ -1792,12 +1792,12 @@ func parseTrailingVersion(dir string) (git.Version, bool) {
 func findChartRepoRoot(dir string) string {
 	cur := filepath.Clean(dir)
 	for {
-		_, err := os.Stat(filepath.Join(cur, "cue.mod", "module.cue")) //nolint:gosec // walking up from user cwd to locate module root
+		_, err := os.Stat(filepath.Join(cur, shared.CueModDir, "module.cue")) //nolint:gosec // walking up from user cwd to locate module root
 		if err == nil {
 			return cur
 		}
 		for _, prefix := range git.ModuleRootPrefixes {
-			_, err = os.Stat(filepath.Join(cur, filepath.FromSlash(prefix), "cue.mod", "module.cue")) //nolint:gosec // walking up from user cwd to locate module root
+			_, err = os.Stat(filepath.Join(cur, filepath.FromSlash(prefix), shared.CueModDir, "module.cue")) //nolint:gosec // walking up from user cwd to locate module root
 			if err == nil {
 				return filepath.Join(cur, filepath.FromSlash(prefix))
 			}
@@ -1817,7 +1817,7 @@ func readCueModulePath(repoRoot string) string {
 	}
 	defer func() { _ = root.Close() }()
 
-	data, err := root.ReadFile(filepath.Join("cue.mod", "module.cue"))
+	data, err := root.ReadFile(filepath.Join(shared.CueModDir, "module.cue"))
 	if err != nil {
 		return ""
 	}
@@ -1852,7 +1852,7 @@ func populateGitSigner(ctx context.Context, repoRoot string) {
 	}
 
 	userName := sanitizeChartName(gitConfigValue(ctx, repoRoot, "user.name"))
-	_ = trust.WriteSigner(filepath.Join(repoRoot, "signers"), userName+"/key1.pub", pubLine)
+	_ = trust.WriteSigner(filepath.Join(repoRoot, shared.SignersDir), userName+"/key1.pub", pubLine)
 }
 
 func gitConfigValue(ctx context.Context, dir string, key string) string {
@@ -2100,50 +2100,6 @@ func validateExampleWithChart(ctx context.Context, chartDir string, exampleFile 
 	}
 
 	return renderComposeBytes(ctx, data, chartDirs)
-}
-
-func copyDir(src string, dst string) error {
-	srcRoot, err := os.OpenRoot(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = srcRoot.Close() }()
-
-	err = os.MkdirAll(dst, 0o750) //nolint:gosec // destination dir validated by caller
-	if err != nil {
-		return err
-	}
-	dstRoot, err := os.OpenRoot(dst)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = dstRoot.Close() }()
-
-	return fs.WalkDir(srcRoot.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if rel == "." {
-			return nil
-		}
-		if d.IsDir() {
-			return dstRoot.MkdirAll(rel, 0o750)
-		}
-
-		data, err := srcRoot.ReadFile(rel)
-		if err != nil {
-			return err
-		}
-		parent := filepath.Dir(rel)
-		if parent != "." {
-			err = dstRoot.MkdirAll(parent, 0o750)
-			if err != nil {
-				return err
-			}
-		}
-
-		return dstRoot.WriteFile(rel, data, 0o600)
-	})
 }
 
 var errAlreadyPublished = errors.New("chart version already exists on remote")

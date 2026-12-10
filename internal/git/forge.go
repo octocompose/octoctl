@@ -1,6 +1,4 @@
-// Package forge wraps github.com/git-pkgs/forge with octoctl's remote-URL
-// resolution and auth precedence: gh first, GITHUB_TOKEN second.
-package forge
+package git
 
 import (
 	"context"
@@ -51,15 +49,15 @@ type Target struct {
 	TokenSource string
 }
 
-// ResolveOpts configures Resolve.
-type ResolveOpts struct {
+// ForgeOpts configures Resolve.
+type ForgeOpts struct {
 	// RequireAuth fails with ErrNoAuth when no token resolves; otherwise an
 	// unauthenticated backend is built for public reads.
 	RequireAuth bool
 }
 
-// Resolve maps a git remote URL to a forge Target; unknown hosts use OCTOCOMPOSE_FORGE_TYPE + OCTOCOMPOSE_FORGE_API, falling back to auto-detection.
-func Resolve(ctx context.Context, remoteURL string, opts ResolveOpts) (*Target, error) {
+// ResolveForge maps a git remote URL to a forge Target; unknown hosts use OCTOCOMPOSE_FORGE_TYPE + OCTOCOMPOSE_FORGE_API, falling back to auto-detection.
+func ResolveForge(ctx context.Context, remoteURL string, opts ForgeOpts) (*Target, error) {
 	host, owner, repo, err := forges.ParseRepoURL(remoteURL)
 	if err != nil || host == "" || owner == "" || repo == "" {
 		return nil, fmt.Errorf("%w: %s", ErrNoForge, remoteURL)

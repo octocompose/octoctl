@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 const defaultProbeTimeout = 2 * time.Second
@@ -177,7 +179,7 @@ func listTargetDirs(cwd string) ([]string, error) {
 		return nil, nil
 	}
 
-	dir := filepath.Join(cwd, "octocompose", "targets")
+	dir := filepath.Join(cwd, shared.DeploymentDir, shared.TargetsDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

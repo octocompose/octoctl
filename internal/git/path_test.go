@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 func TestParseChartPath(t *testing.T) {
@@ -44,5 +45,26 @@ func TestParseChartPath(t *testing.T) {
 			require.Equal(t, tc.wantDir, chartDir)
 			require.Equal(t, tc.wantVer, ver)
 		})
+	}
+}
+
+func TestChartVersionPathRoundTrip(t *testing.T) {
+	tests := []struct {
+		kind     string
+		chartDir string
+		ver      git.Version
+	}{
+		{kind: "apps", chartDir: "x", ver: git.Version{Semver: "v1.0.0", Revision: 1}},
+		{kind: "apps", chartDir: "vendor/x", ver: git.Version{Semver: "v2.5.4", Revision: 10}},
+		{kind: "library", chartDir: "postgres", ver: git.Version{Semver: "v15.3.0", Revision: 2}},
+	}
+
+	for _, tc := range tests {
+		p := shared.ChartVersionPath(tc.kind, tc.chartDir, tc.ver)
+		kind, chartDir, ver, ok := git.ParseChartPath(p)
+		require.True(t, ok, "ParseChartPath(%q) failed", p)
+		require.Equal(t, tc.kind, kind)
+		require.Equal(t, tc.kind+"/"+tc.chartDir, chartDir)
+		require.Equal(t, tc.ver, ver)
 	}
 }

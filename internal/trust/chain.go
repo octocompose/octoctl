@@ -7,6 +7,9 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 type handoffRecord struct {
@@ -19,7 +22,7 @@ type handoffRecord struct {
 func VerifyRepoAt(ctx context.Context, repoDir string, rev string, modPrefix string) (VerifiedCommit, []Signer, error) {
 	// Do not pass --max-count=1 with --reverse: git applies --max-count before reversing,
 	// which would pick the newest signers/ commit instead of the earliest anchor.
-	out, err := runGit(ctx, repoDir, "rev-list", "--first-parent", "--reverse", rev, "--", signersPath(modPrefix))
+	out, err := git.Run(ctx, repoDir, "rev-list", "--first-parent", "--reverse", rev, "--", shared.PrefixPath(modPrefix, shared.SignersDir))
 	if err != nil {
 		return VerifiedCommit{}, nil, fmt.Errorf("walking signers history: %w", err)
 	}
@@ -82,7 +85,7 @@ func VerifyChain(ctx context.Context, repoDir string, oldRev string, newRev stri
 			return VerifiedCommit{}, nil, fmt.Errorf("checking ancestry %s..%s: %s", oldRev, newRev, err.Error())
 		}
 
-		out, err := runGit(ctx, repoDir, "rev-list", "--first-parent", "--reverse", oldRev+".."+newRev, "--", signersPath(modPrefix))
+		out, err := git.Run(ctx, repoDir, "rev-list", "--first-parent", "--reverse", oldRev+".."+newRev, "--", shared.PrefixPath(modPrefix, shared.SignersDir))
 		if err != nil {
 			return VerifiedCommit{}, nil, fmt.Errorf("walking signers history %s..%s: %w", oldRev, newRev, err)
 		}
@@ -155,7 +158,7 @@ func VerifyChain(ctx context.Context, repoDir string, oldRev string, newRev stri
 
 // FirstRevokeCommitTime returns the committer timestamp of the first commit in rev's history that revoked fingerprint. modPrefix is the repo's module-root prefix ("" or "octo"/".octo").
 func FirstRevokeCommitTime(ctx context.Context, repoDir string, rev string, fingerprint string, modPrefix string) (time.Time, error) {
-	out, err := runGit(ctx, repoDir, "rev-list", "--first-parent", "--reverse", rev, "--", signersPath(modPrefix))
+	out, err := git.Run(ctx, repoDir, "rev-list", "--first-parent", "--reverse", rev, "--", shared.PrefixPath(modPrefix, shared.SignersDir))
 	if err != nil {
 		return time.Time{}, fmt.Errorf("walking signers history for %s: %w", fingerprint, err)
 	}
@@ -170,7 +173,7 @@ func FirstRevokeCommitTime(ctx context.Context, repoDir string, rev string, fing
 		}
 		for _, s := range signers {
 			if s.Fingerprint == fingerprint && s.Revoked() {
-				raw, readErr := runGit(ctx, repoDir, "cat-file", "commit", commitSHA)
+				raw, readErr := git.Run(ctx, repoDir, "cat-file", "commit", commitSHA)
 				if readErr != nil {
 					return time.Time{}, fmt.Errorf("reading revocation commit %s: %w", commitSHA, readErr)
 				}

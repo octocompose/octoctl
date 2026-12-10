@@ -8,12 +8,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/octocompose/octoctl/internal/git"
 )
 
 var (
@@ -72,7 +73,7 @@ func verifyCommit(ctx context.Context, repoDir string, rev string, trusted []Sig
 		return VerifiedCommit{}, ErrNoSigners
 	}
 
-	raw, err := runGit(ctx, repoDir, "cat-file", "commit", rev)
+	raw, err := git.Run(ctx, repoDir, "cat-file", "commit", rev)
 	if err != nil {
 		return VerifiedCommit{}, fmt.Errorf("reading commit %s: %w", rev, err)
 	}
@@ -130,7 +131,7 @@ func verifyCommit(ctx context.Context, repoDir string, rev string, trusted []Sig
 
 // InspectCommitSignature cryptographically verifies rev's SSH signature without checking a trust store.
 func InspectCommitSignature(ctx context.Context, repoDir string, rev string) (VerifiedCommit, error) {
-	raw, err := runGit(ctx, repoDir, "cat-file", "commit", rev)
+	raw, err := git.Run(ctx, repoDir, "cat-file", "commit", rev)
 	if err != nil {
 		return VerifiedCommit{}, fmt.Errorf("reading commit %s: %w", rev, err)
 	}
@@ -299,27 +300,4 @@ func decodeArmoredSSHSig(armored string) ([]byte, error) {
 	}
 
 	return decoded, nil
-}
-
-func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // executes git CLI
-	cmd.Dir = dir
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	err := cmd.Run()
-	if err != nil {
-		// Deliberately drop *exec.ExitError so git failures exit octoctl with 1
-		// instead of leaking git's exit code (engine pass-through keeps its own).
-		msg := strings.TrimSpace(stderr.String())
-		if msg != "" {
-			return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
-		}
-		errStr := err.Error()
-		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), errStr)
-	}
-
-	return stdout.Bytes(), nil
 }

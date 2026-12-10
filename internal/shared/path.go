@@ -1,0 +1,72 @@
+// Package shared holds chart-repo layout constants and path helpers shared
+// across packages without creating import cycles.
+package shared
+
+import (
+	"fmt"
+	"path"
+	"strings"
+
+	"golang.org/x/mod/semver"
+)
+
+// Chart-repo layout directory names.
+const (
+	AppsDir             = "apps"
+	LibraryDir          = "library"
+	SignersDir          = "signers"
+	CueModDir           = "cue.mod"
+	PublishBranchPrefix = "octo/"
+	ModuleRootPrefix    = "octo"
+	ModuleRootPrefixAlt = ".octo"
+)
+
+// Deployment-local layout under the working directory.
+const (
+	DeploymentDir = "octocompose"
+	SourcesDir    = "sources"
+	TargetsDir    = "targets"
+)
+
+// Version identifies an immutable <semver>/r<N> chart directory (Revision 0 means latest r<N>).
+type Version struct {
+	Semver   string
+	Revision int
+}
+
+// String formats v as "<semver>/r<N>" (or "<semver>" when Revision is 0).
+func (v Version) String() string {
+	if v.Semver == "" {
+		return ""
+	}
+	if v.Revision <= 0 {
+		return v.Semver
+	}
+
+	return fmt.Sprintf("%s/r%d", v.Semver, v.Revision)
+}
+
+// Major returns the major version prefix (e.g. "v2" for "v2.5.4").
+func (v Version) Major() string {
+	return semver.Major(v.Semver)
+}
+
+// ChartVersionPath returns the repo-relative path apps/<name>/<semver>/r<N>.
+func ChartVersionPath(kind string, chartDir string, ver Version) string {
+	return path.Join(kind, chartDir, ver.String())
+}
+
+// PublishBranch returns the publish branch name octo/<gitPath>.
+func PublishBranch(gitPath string) string {
+	return PublishBranchPrefix + gitPath
+}
+
+// PrefixPath joins a module-root prefix onto a module-relative git path (prefix "" is the identity).
+func PrefixPath(prefix string, p string) string {
+	cleaned := strings.Trim(p, "/")
+	trimmed := strings.Trim(prefix, "/")
+	if trimmed == "" {
+		return cleaned
+	}
+	return trimmed + "/" + cleaned
+}

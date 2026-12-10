@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 // RepoVerification summarizes a whole-repository verification against per-commit signer sets.
@@ -17,7 +20,7 @@ type RepoVerification struct {
 
 // VerifyRepoAll verifies every commit reachable from every ref in repoDir oldest-first, reloading the signer set only on signers/ changes, and joins all failures with errors.Join.
 func VerifyRepoAll(ctx context.Context, repoDir string, modPrefix string) (RepoVerification, error) {
-	refsOut, err := runGit(ctx, repoDir, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags")
+	refsOut, err := git.Run(ctx, repoDir, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags")
 	if err != nil {
 		return RepoVerification{}, fmt.Errorf("listing refs: %w", err)
 	}
@@ -31,7 +34,7 @@ func VerifyRepoAll(ctx context.Context, repoDir string, modPrefix string) (RepoV
 		return RepoVerification{}, fmt.Errorf("%w: repo has no refs", ErrEmptyRepo)
 	}
 
-	commitsOut, err := runGit(ctx, repoDir, "rev-list", "--all", "--topo-order", "--reverse")
+	commitsOut, err := git.Run(ctx, repoDir, "rev-list", "--all", "--topo-order", "--reverse")
 	if err != nil {
 		return RepoVerification{}, fmt.Errorf("listing commits: %w", err)
 	}
@@ -45,7 +48,7 @@ func VerifyRepoAll(ctx context.Context, repoDir string, modPrefix string) (RepoV
 		return RepoVerification{}, fmt.Errorf("%w: repo has no commits", ErrEmptyRepo)
 	}
 
-	signersOut, err := runGit(ctx, repoDir, "rev-list", "--all", "--topo-order", "--reverse", "--", signersPath(modPrefix))
+	signersOut, err := git.Run(ctx, repoDir, "rev-list", "--all", "--topo-order", "--reverse", "--", shared.PrefixPath(modPrefix, shared.SignersDir))
 	if err != nil {
 		return RepoVerification{}, fmt.Errorf("walking signers history: %w", err)
 	}

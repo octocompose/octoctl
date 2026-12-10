@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 // ModuleRootPrefix is the canonical module-root subdirectory for vendor repos; ModuleRootPrefixAlt is accepted as an alias.
 const (
-	ModuleRootPrefix    = "octo"
-	ModuleRootPrefixAlt = ".octo"
+	ModuleRootPrefix    = shared.ModuleRootPrefix
+	ModuleRootPrefixAlt = shared.ModuleRootPrefixAlt
 )
 
 // ModuleRootPrefixes lists the accepted module-root subdirectory names in
@@ -46,12 +48,7 @@ func DetectModuleRoot(ctx context.Context, repoDir string, rev string) (string, 
 
 // PrefixPath joins a module-root prefix onto a module-relative git path (prefix "" is the identity).
 func PrefixPath(prefix string, path string) string {
-	cleaned := strings.Trim(filepath.ToSlash(path), "/")
-	trimmed := strings.Trim(filepath.ToSlash(prefix), "/")
-	if trimmed == "" {
-		return cleaned
-	}
-	return trimmed + "/" + cleaned
+	return shared.PrefixPath(prefix, path)
 }
 
 // DefaultCacheDir returns the default local cache directory for cloned chart repositories.
@@ -153,7 +150,7 @@ func syncRepo(ctx context.Context, cacheDir string, repo string, cloneURL string
 
 // Checkout detaches repoDir at revision with sparse-checkout of cue.mod, signers, library, their module-root counterparts, and extraPaths.
 func Checkout(ctx context.Context, repoDir string, revision string, extraPaths ...string) error {
-	paths := []string{"cue.mod", "signers", "library"}
+	paths := []string{shared.CueModDir, shared.SignersDir, shared.LibraryDir}
 	for _, prefix := range ModuleRootPrefixes {
 		paths = append(paths, prefix+"/cue.mod", prefix+"/signers", prefix+"/library")
 	}
@@ -256,6 +253,11 @@ func detectDefaultBranch(ctx context.Context, repoDir string) string {
 	}
 
 	return "main"
+}
+
+// Run executes git with args in dir ("" for the current directory) and returns stdout. Errors never carry the git exit code.
+func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return runGit(ctx, dir, args...)
 }
 
 func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {

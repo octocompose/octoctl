@@ -71,15 +71,17 @@ the OctoCompose repositories under one `go.work` and `flake.nix` (`charts/`,
 ```
 octoctl/
   cmd/octoctl/          # CLI entry point, flag parsing, command wiring only
-  octo/                 # Engine, target/operator resolution, exec, target vars
-  operator/             # Operator interface + incus/nerdctl/podman/docker drivers
-  config/               # Compose file discovery, YAML merge, registry/repo rewriting
-  render/               # CUE unification, path normalization, secret materialization
-  schema/               # Embedded schema/v1 (Compose Spec + x-octocompose)
-  secrets/              # .age resolution, decryption, recipients, generation
-  git/                  # Chart refs, <semver>/r<N> versions, pins, sparse clones, upgrade plans
-  trust/                # SSH signer store, commit verification, trust chain, GitHub import
-  tools/                # Built-in check tools (planned)
+  internal/
+    shared/             # Chart-repo and deployment layout constants, Version, path helpers (leaf)
+    schema/             # Embedded schema/v1 (Compose Spec + x-octocompose)
+    config/             # Compose file discovery, YAML merge, registry/repo rewriting
+    secrets/            # .age resolution, decryption, recipients, generation
+    git/                # Chart refs, <semver>/r<N> versions, pins, sparse clones, forge resolution, upgrade plans
+    trust/              # SSH signer store, commit verification, trust chain, GitHub import
+    render/             # CUE unification, path normalization, secret materialization
+    octo/               # Engine, target/operator resolution, exec, target vars
+    operator/           # Operator interface + incus/nerdctl/podman/docker drivers
+    testutil/           # Shared test helpers (fixtures, local git repos)
 ```
 
 **Package Guidelines**:
@@ -87,9 +89,10 @@ octoctl/
 - `cmd/octoctl/` - CLI flag parsing, command handlers, wiring only
 - Keep the package layout flat and shallow; direct, domain-scoped packages
 - Root package - No Go code at root level (all in packages)
-- Import direction is one-way: `cmd/octoctl` -> `operator` -> `operator/<name>`
-  -> `octo` -> `render` -> `{config, secrets, schema, git, trust}` (`just
-boundary` enforces it)
+- Import direction is one-way: `cmd/octoctl` -> `internal/operator` ->
+  `internal/operator/<name>` -> `internal/octo` -> `internal/render` ->
+  `{internal/config, internal/secrets, internal/schema, internal/git,
+  internal/trust}` -> `internal/shared` (`just boundary` enforces it)
 
 **Don't create**: deep nesting like `pkg/application/container/`, or abstraction
 layers "for future flexibility".
@@ -109,7 +112,6 @@ just lint             # golangci-lint run ./...
 just fix <path>       # golangci-lint run --fix <path>
 just boundary         # Check one-way package import boundaries
 just pre-commit       # tidy + boundary + lint + test
-just incus <args>     # incus CLI against $INCUS_REMOTE
 ```
 
 ## Code Style

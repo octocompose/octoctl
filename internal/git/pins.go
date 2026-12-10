@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 // SourcePin records a pinned Git repository under octocompose/sources/<repo>/; Aliases lists vanity prefixes resolving to it.
@@ -21,7 +23,7 @@ type SourcePin struct {
 
 // ReadSourcePin reads octocompose/sources/<repo>/{url,branch,revision,signers-hash} under cwd.
 func ReadSourcePin(cwd string, repo string) (SourcePin, error) {
-	dir := filepath.Join(cwd, "octocompose", "sources", filepath.FromSlash(repo))
+	dir := filepath.Join(cwd, shared.DeploymentDir, shared.SourcesDir, filepath.FromSlash(repo))
 
 	urlVal, err := readPinFile(filepath.Join(dir, "url"))
 	if err != nil {
@@ -59,7 +61,7 @@ func WriteSourcePin(cwd string, repo string, pin SourcePin) error {
 		return fmt.Errorf("source pin requires url, branch, and revision")
 	}
 
-	dir := filepath.Join(cwd, "octocompose", "sources", filepath.FromSlash(repo))
+	dir := filepath.Join(cwd, shared.DeploymentDir, shared.SourcesDir, filepath.FromSlash(repo))
 	err := os.MkdirAll(dir, 0o750)
 	if err != nil {
 		return fmt.Errorf("creating source pin dir %s: %w", dir, err)
@@ -107,17 +109,17 @@ func WriteSourcePin(cwd string, repo string, pin SourcePin) error {
 
 // ListSourcePins returns all pinned chart sources under octocompose/sources/, keyed by slash-separated repo path.
 func ListSourcePins(cwd string) (map[string]SourcePin, error) {
-	sourcesDir := filepath.Join(cwd, "octocompose", "sources")
+	sourcesPath := filepath.Join(cwd, shared.DeploymentDir, shared.SourcesDir)
 	pins := map[string]SourcePin{}
 
-	err := filepath.WalkDir(sourcesDir, func(p string, d fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(sourcesPath, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			if errors.Is(walkErr, os.ErrNotExist) && p == sourcesDir {
+			if errors.Is(walkErr, os.ErrNotExist) && p == sourcesPath {
 				return nil
 			}
 			return walkErr
 		}
-		if !d.IsDir() || p == sourcesDir {
+		if !d.IsDir() || p == sourcesPath {
 			return nil
 		}
 
@@ -145,7 +147,7 @@ func ListSourcePins(cwd string) (map[string]SourcePin, error) {
 			return err
 		}
 
-		repo, err := filepath.Rel(sourcesDir, p)
+		repo, err := filepath.Rel(sourcesPath, p)
 		if err != nil {
 			return err
 		}
@@ -174,13 +176,13 @@ type TargetVersion struct {
 
 // ListTargetVersions returns all pinned chart versions for repo across octocompose/targets/*/versions/<repo>/.
 func ListTargetVersions(cwd string, repo string) ([]TargetVersion, error) {
-	targetsDir := filepath.Join(cwd, "octocompose", "targets")
-	entries, err := os.ReadDir(targetsDir)
+	targetsPath := filepath.Join(cwd, shared.DeploymentDir, shared.TargetsDir)
+	entries, err := os.ReadDir(targetsPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("reading targets dir %s: %w", targetsDir, err)
+		return nil, fmt.Errorf("reading targets dir %s: %w", targetsPath, err)
 	}
 
 	var out []TargetVersion
@@ -189,7 +191,7 @@ func ListTargetVersions(cwd string, repo string) ([]TargetVersion, error) {
 			continue
 		}
 
-		base := filepath.Join(targetsDir, entry.Name(), "versions", filepath.FromSlash(repo))
+		base := filepath.Join(targetsPath, entry.Name(), "versions", filepath.FromSlash(repo))
 		err = filepath.WalkDir(base, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				if errors.Is(walkErr, os.ErrNotExist) && p == base {
@@ -267,7 +269,7 @@ func WriteTargetVersion(cwd string, target string, repo string, subpath string, 
 }
 
 func targetVersionPath(cwd string, target string, repo string, subpath string) string {
-	base := filepath.Join(cwd, "octocompose", "targets", target, "versions", filepath.FromSlash(repo))
+	base := filepath.Join(cwd, shared.DeploymentDir, shared.TargetsDir, target, "versions", filepath.FromSlash(repo))
 	if subpath == "" {
 		return filepath.Join(base, "version")
 	}

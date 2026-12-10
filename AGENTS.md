@@ -22,6 +22,12 @@ Keep project policy in CONTRIBUTING.md. This file adds AI-specific execution
 rules and repository-specific clarifications. Everything not fixed here is
 discussable - always ask before guessing.
 
+## Humans first
+
+Any agent must optimize for humans. Tools are LLM-first but not LLM-only:
+help text, error messages (including the suggested fix), and docs must stay
+fully usable by a human without an LLM.
+
 ## Legal
 
 Licensing is in [CONTRIBUTING.md](CONTRIBUTING.md). What is specific to you:

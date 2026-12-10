@@ -3,12 +3,14 @@ package git
 import (
 	"path"
 	"strings"
+
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 // ParseChartPath splits a repo-relative path into kind ("apps"|"library"), the chart directory (everything before the trailing <semver>/r<N>), and the version. ok is false when no <semver>/r<N> pair is found after the kind segment.
 func ParseChartPath(rel string) (kind, chartDir string, ver Version, ok bool) {
 	parts := strings.Split(path.Clean(rel), "/")
-	if len(parts) < 3 || (parts[0] != "apps" && parts[0] != "library") {
+	if len(parts) < 3 || (parts[0] != shared.AppsDir && parts[0] != shared.LibraryDir) {
 		return "", "", Version{}, false
 	}
 

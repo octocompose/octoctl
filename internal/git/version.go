@@ -10,30 +10,12 @@ import (
 	"strings"
 
 	"golang.org/x/mod/semver"
+
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 // Version identifies an immutable <semver>/r<N> chart directory (Revision 0 means latest r<N>).
-type Version struct {
-	Semver   string
-	Revision int
-}
-
-// String formats v as "<semver>/r<N>" (or "<semver>" when Revision is 0).
-func (v Version) String() string {
-	if v.Semver == "" {
-		return ""
-	}
-	if v.Revision <= 0 {
-		return v.Semver
-	}
-
-	return fmt.Sprintf("%s/r%d", v.Semver, v.Revision)
-}
-
-// Major returns the major version prefix (e.g. "v2" for "v2.5.4").
-func (v Version) Major() string {
-	return semver.Major(v.Semver)
-}
+type Version = shared.Version
 
 // ParseVersion parses "<semver>/r<N>" or "<semver>" and enforces CUE import-path conformance.
 func ParseVersion(raw string) (Version, error) {
