@@ -67,7 +67,9 @@ an explicit `start_period` (e.g. `10m`) on slow-starting services.
 
 `octo init` prompts only for values that are required (no `*default`) or marked
 `@init(prompt)`; everything else is emitted as commented lines in the generated
-`compose.yaml`. Fields with a CUE doc comment show that comment above the
+`compose.yaml`. A field marked `@init(on="values.x.y")` is conditional: it is
+prompted only when `values.x.y` was answered `true`, and emitted commented
+otherwise. Fields with a CUE doc comment show that comment above the
 prompt, and string-disjunction fields (e.g. `*"cpu" | "vaapi" | ...`) show their
 allowed values inline:
 

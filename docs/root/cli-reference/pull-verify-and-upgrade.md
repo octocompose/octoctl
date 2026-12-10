@@ -46,7 +46,7 @@ their SSH signature chain.
 ## `octoctl octo verify`
 
 ```bash
-octoctl octo verify [--repo <host>/<owner>/<repo>] [--cache-dir <dir>]
+octoctl octo verify [--repo <host>/<owner>/<repo> | --dir <dir>] [--cache-dir <dir>]
 ```
 
 Verifies SSH signatures and pinned chart paths.
@@ -57,18 +57,25 @@ Verifies SSH signatures and pinned chart paths.
   recorded under `octocompose/targets/*/versions/` exists at that revision.
 - **Standalone (`--repo` with no pinned sources):** Syncs
   `<host>/<owner>/<repo>` into the cache **with all refs (branches and tags)**
-  and verifies **every commit reachable from every ref** against the signer
-  set active at that commit (revocation-cutoff-aware). Any unsigned,
-  untrusted, or post-revocation commit fails the run and is named by SHA.
-  Afterwards, every `<semver>/r<N>` chart version at the default-branch tip is
-  CUE-validated. Output:
+  and verifies **every commit reachable from every ref** against the signer set
+  active at that commit (revocation-cutoff-aware). Any unsigned, untrusted, or
+  post-revocation commit fails the run and is named by SHA. Afterwards, every
+  `<semver>/r<N>` chart version at the default-branch tip is CUE-validated, then
+  the module as a whole is vetted (`module vets clean at <sha>`): the sparse
+  cache clone is expanded first so `library/`, `packages/`, and cross-package
+  imports are covered. Output:
   `<repo>: N commits across M refs verified, K active signer(s), tip <sha> (<branch>) signed by <name> <fp>`
   followed by `K chart versions valid at <sha>`.
+- **Local module (`--dir`):** Vets a chart module on the working tree - every
+  CUE package under it plus every `<semver>/r<N>` chart version - with no git or
+  trust checks, since uncommitted work has no signatures yet. Mutually exclusive
+  with `--repo`.
 
-| Flag                           | Description                                                               |
-| ------------------------------ | ------------------------------------------------------------------------- |
-| `--repo <host>/<owner>/<repo>` | Filter to one pinned source, or verify an arbitrary chart repo standalone |
-| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)       |
+| Flag                           | Description                                                                            |
+| ------------------------------ | -------------------------------------------------------------------------------------- |
+| `--repo <host>/<owner>/<repo>` | Filter to one pinned source, or verify an arbitrary chart repo standalone              |
+| `--dir <dir>`                  | Vet a local chart module on the working tree (`--repo` and `--dir` cannot be combined) |
+| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                    |
 
 ---
 

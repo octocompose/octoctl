@@ -120,12 +120,12 @@ directory (or `-P`). It never touches `compose.yaml`/`compose.cue`, `secrets/`,
 
 ## `octoctl octo chart` (authoring)
 
-| Command                                           | Purpose                                                                                                                              |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `library/`, `apps/`)                                              |
-| `octoctl octo chart init --vendor <dir>`          | Scaffold a vendor `octo/` module root inside an existing repo (`octo/cue.mod`, `octo/signers/`, `octo/v1.0.0/r1/`)                   |
-| `octoctl octo chart init <dir>`                   | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default/values.yaml`)           |
-| `octoctl octo chart version <from-dir> <new-ver>` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE |
+| Command                                           | Purpose                                                                                                                                                                             |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `library/`, `apps/`)                                                                                             |
+| `octoctl octo chart init --vendor <dir>`          | Scaffold a vendor `octo/` module root inside an existing repo (`octo/cue.mod`, `octo/signers/`, `octo/v1.0.0/r1/`)                                                                  |
+| `octoctl octo chart init <dir>`                   | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default/values.yaml`)                                                          |
+| `octoctl octo chart version <from-dir> [new-ver]` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE; without `new-ver`, report findings and prompt |
 
 Use `--module <path>` with `octo chart init` to set the CUE module path
 (default: `github.com/octocompose/charts`; with `--vendor`, defaults to
@@ -133,16 +133,28 @@ Use `--module <path>` with `octo chart init` to set the CUE module path
 `user.signingkey`) is used to populate maintainer metadata and the initial
 signer key under `signers/` (under `octo/signers/` with `--vendor`).
 
+Without `<new-ver>`, `octo chart version` first reports, for the app directory
+containing `<from-dir>`: open pull requests whose head branch publishes that app
+(`octo/<app-dir>/...`), local changes under the app directory relative to the
+remote base branch, and the highest SemVer tag of the chart's first service
+image, queried anonymously from its OCI registry. It then prompts for the SemVer
+and revision, defaulting to `<current-semver>/r<N+1>`, or to the upstream tag at
+`r1` when that tag is a newer valid SemVer. With piped stdin the defaults are
+used without prompting.
+
 ### `octoctl octo chart push`
 
 ```bash
-octoctl octo chart push [--dry-run] [--remote <name>] [--base <branch>] [--title <t>] [--body <b>] [--draft] <version-dir>
+octoctl octo chart push [--dry-run] [--remote <name>] [--base <branch>] [--title <t>] [--body <b>] [--draft] <dir>
 ```
 
 Validates a new `<semver>/r<N>` directory (under `apps/`, at the module root of
 a standalone chart repo, or under `octo/` in a vendor repo), pushes it as an
 SSH-signed commit on a publish branch, and opens a pull request against the
-remote's default branch. `octoctl octo chart merge <pr-id>` then lands it.
+remote's default branch. `octoctl octo chart merge <pr-id>` then lands it. A
+`<dir>` that does not end in `<semver>/r<N>` selects the partitioned monorepo
+push described below instead, where `--title` and `--body` do not apply because
+each bucket names its own commit and PR.
 
 | Flag              | Default                        | Description                                                                  |
 | ----------------- | ------------------------------ | ---------------------------------------------------------------------------- |
@@ -181,6 +193,42 @@ Execution steps:
 8. On an interactive terminal, asks whether to delete the local
    `<version-dir>` after the successful push (the signed commit stays on the
    publish branch); piped stdin (CI) never prompts and keeps it.
+
+### Pushing a whole monorepo
+
+```bash
+octoctl octo chart push --dry-run .          # a monorepo root, or any dir inside it
+octoctl octo chart push .
+octoctl octo chart push --draft apps/penpot  # only pending changes under one app
+```
+
+A partitioned push collects every pending change under `<dir>` - `git diff`
+against the remote base branch, uncommitted edits, and untracked files - and
+splits it by ownership: a path under `apps/<name>/` belongs to that app, every
+other path (`signers/`, `library/`, `packages/`, `apps/` itself) to one
+repo-wide bucket. It is monorepo-only: a vendor `octo/` module root is refused.
+
+Validation runs once, before anything is committed: the whole module is vetted,
+every `<semver>/r<N>` chart version on disk is validated, the local signing key
+is checked against `signers/`, and an added app version directory that already
+exists on the remote base is rejected (removals are allowed, since immutability
+covers additions). `--remote`, `--base`, and `--draft` apply to every bucket.
+
+Each bucket is then committed, pushed, and opened as a PR from a temporary
+detached worktree, so your working tree is never touched:
+
+1. The repo-wide bucket goes first, on a fresh `octo/<8-hex>` branch titled
+   `chore(charts): repo-wide changes`.
+2. Each app follows in name order, on the publish branch of its highest changed
+   version directory (`octo/apps/<name>/<semver>/r<N>`, or `octo/apps/<name>`
+   when no version directory changed), titled
+   `chore(charts): publish <path>`. When the repo-wide PR has a number, each app
+   PR body notes the dependency on it.
+
+`--dry-run` prints the buckets, their branches, and the validation result
+without committing or pushing. Nothing is deleted locally afterwards: the
+post-push "delete this version directory?" question belongs to single-version
+pushes.
 
 ### `octoctl octo chart merge`
 

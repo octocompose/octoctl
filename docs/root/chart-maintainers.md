@@ -159,6 +159,9 @@ Use the `@init(...)` field attribute to control `octo init` prompting:
   while pre-filling a suggested default at the `octo init` prompt.
 - `@init(prompt)` - forces `octo init` to prompt for a field that already has a
   CUE `*default`, pre-filling that `*default`.
+- `@init(on="values.x.y")` - keeps a field conditional on an earlier answer: it
+  is prompted only when `values.x.y` was answered `true` (any case), and emitted
+  as a commented line otherwise.
 
 A blank answer keeps the pre-filled default. To clear a string default, answer
 `""` or `''`; string fields only, since other kinds have no empty value.
@@ -362,6 +365,16 @@ octoctl octo chart version charts/apps/penpot/v2.19.5/r1 r2
 octoctl octo chart version charts/apps/penpot/v2.19.5/r2 v2.20.0/r1
 ```
 
+Omit the new version and `octo chart version` gathers what goes into it: open
+pull requests publishing the app, local changes under the app directory, and the
+highest upstream SemVer tag of the chart's first service image. It suggests
+`r<N+1>` of the current SemVer, or the upstream tag at `r1` when that tag is
+newer, then prompts for both values:
+
+```bash
+octoctl octo chart version charts/apps/penpot/v2.19.5/r2
+```
+
 Edit the new directory, then validate and publish.
 
 ## Validating and publishing (`octo chart push`)
@@ -390,6 +403,25 @@ Publish when ready:
 ```bash
 octoctl octo chart push charts/apps/penpot/v2.19.5/r2
 ```
+
+### Publishing a whole monorepo
+
+Changes that span apps - a `library/` bump, a new signer, a `packages/` update -
+are pushed as one partitioned batch, pointed at the monorepo root (or any
+directory inside it):
+
+```bash
+octoctl octo chart push --dry-run .   # show the buckets, validate the module
+octoctl octo chart push .
+```
+
+The pending changes under the directory are split into one repo-wide bucket and
+one bucket per `apps/<name>`, then each bucket gets its own signed commit,
+branch, and PR - the repo-wide one first, with the app PRs noting their
+dependency on it. The module is vetted and every chart version validated once,
+before any branch is pushed. See
+[the CLI reference](/cli-reference/init-and-push#pushing-a-whole-monorepo) for
+the bucket and branch rules.
 
 ## Managing `signers/`
 

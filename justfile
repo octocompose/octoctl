@@ -3,7 +3,6 @@
 # Quick start:
 #   just build          # Build dist/octoctl
 #   just run <args>     # Run octoctl from source
-#   just incus <args>   # Run incus CLI commands on the configured remote
 #   just test           # Run tests with coverage, then report it
 #   just test-e2e       # Also run remote end-to-end tests against a real engine
 #   just test-log       # Plain text of the newest run's log
