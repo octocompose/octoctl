@@ -218,7 +218,7 @@ OctoCompose commands:
   octoctl octo secrets rekey|generate-identity  Re-encrypt .age secrets, or generate an age identity
   octoctl octo trust add|remove|list           Manage trusted SSH signers per chart repo
   octoctl octo chart init [--repo] <dir>       Scaffold a new chart (or charts monorepo root)
-  octoctl octo chart version <from> <new-ver>  Copy an existing chart version to a new revision/version
+  octoctl octo chart version <from> [new-ver]  Copy an existing chart version to a new revision/version (prompts when omitted)
   octoctl octo chart push <version-dir>        Validate, SSH-sign, push a branch, and open a PR for a chart version
   octoctl octo chart merge <pr-id>             Validate, SSH-sign, and merge a chart pull request
   octoctl octo chart revoke <signer>           Revoke a chart repository SSH signer key

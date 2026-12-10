@@ -235,15 +235,7 @@ func runPush(ctx context.Context, eng *octo.Engine, args pushArgs) error {
 // pushed version dir locally after a successful publish. Piped stdin (CI)
 // never prompts and keeps the chart.
 func maybeDeleteLocalChart(eng *octo.Engine, versionDir string, gitPath string) error {
-	interactive := true
-	f, ok := eng.In.(*os.File)
-	if ok {
-		fi, statErr := f.Stat()
-		if statErr == nil && fi.Mode()&os.ModeCharDevice == 0 {
-			interactive = false
-		}
-	}
-	if !interactive {
+	if !isInteractive(eng) {
 		return nil
 	}
 

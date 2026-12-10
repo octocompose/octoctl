@@ -37,16 +37,18 @@ boundary:
         fi
     }
 
-    for pkg in ./internal/schema/... ./internal/config/... ./internal/secrets/... ./internal/shared/... ./internal/git/... ./internal/trust/...; do
+    for pkg in ./internal/schema/... ./internal/config/... ./internal/secrets/... ./internal/shared/... ./internal/registry/... ./internal/git/... ./internal/trust/...; do
         check "$pkg" "^${mod}/(internal/(render|octo|operator)|cmd)(/|$)" "internal render, octo, operator, or cmd"
     done
 
-    shared_deps=$(go list -deps ./internal/shared/... 2>/dev/null | grep "^${mod}/internal/" | grep -v "^${mod}/internal/shared" || true)
-    if [ -n "$shared_deps" ]; then
-        echo "==> ./internal/shared/... must not import any internal package other than itself"
-        echo "$shared_deps" | sed 's/^/    /'
-        failed+=("./internal/shared/...")
-    fi
+    for pkg in ./internal/shared/... ./internal/registry/...; do
+        leaf_deps=$(go list -deps "$pkg" 2>/dev/null | grep "^${mod}/internal/" | grep -v "^${mod}/internal/$(basename $pkg)" || true)
+        if [ -n "$leaf_deps" ]; then
+            echo "==> $pkg must not import any internal package other than itself"
+            echo "$leaf_deps" | sed 's/^/    /'
+            failed+=("$pkg")
+        fi
+    done
 
     check ./internal/render/... "^${mod}/(internal/(octo|operator)|cmd)(/|$)" "internal octo, operator, or cmd"
     check ./internal/octo/... "^${mod}/(internal/operator|cmd)(/|$)" "internal operator or cmd"

@@ -34,6 +34,7 @@ type PRInfo struct {
 	Draft       bool
 	Merged      bool
 	BaseRef     string
+	HeadRef     string
 	HeadSHA     string
 	HTMLURL     string
 	AuthorLogin string
@@ -241,6 +242,19 @@ func (t *Target) FindOpenPR(ctx context.Context, head string) (*PRInfo, error) {
 	return nil, nil
 }
 
+// ListOpenPRs returns all open pull requests on the repository.
+func (t *Target) ListOpenPRs(ctx context.Context) ([]PRInfo, error) {
+	prs, err := t.Forge.PullRequests().List(ctx, t.Owner, t.Repo, forges.ListPROpts{State: "open"})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PRInfo, 0, len(prs))
+	for i := range prs {
+		out = append(out, *toPRInfo(&prs[i]))
+	}
+	return out, nil
+}
+
 // GetPR fetches pull request metadata by number.
 func (t *Target) GetPR(ctx context.Context, number int) (*PRInfo, error) {
 	pr, err := t.Forge.PullRequests().Get(ctx, t.Owner, t.Repo, number)
@@ -286,6 +300,7 @@ func toPRInfo(pr *forges.PullRequest) *PRInfo {
 		Draft:       pr.Draft,
 		Merged:      pr.Merged,
 		BaseRef:     pr.Base.Ref,
+		HeadRef:     pr.Head.Ref,
 		HeadSHA:     pr.Head.SHA,
 		HTMLURL:     pr.HTMLURL,
 		AuthorLogin: pr.Author.Login,
