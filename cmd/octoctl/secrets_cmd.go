@@ -20,6 +20,7 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 		Usage:    "Manage age-encrypted deployment secrets",
 		Commands: []*cli.Command{
 			secretsEditCommand(eng, leading),
+			secretsEncryptCommand(eng, leading),
 			{
 				Name:      "rekey",
 				Usage:     "Re-encrypt .age secrets for current recipients",
@@ -37,7 +38,7 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 					},
 					&cli.BoolFlag{
 						Name:  "root-only",
-						Usage: "Restrict rekeying to root secrets/ only",
+						Usage: "Restrict rekeying to root octocompose/secrets/ only",
 					},
 					&cli.StringSliceFlag{
 						Name:    "identity",

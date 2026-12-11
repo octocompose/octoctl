@@ -209,15 +209,14 @@ On every `deploy` or `render` command, `octoctl` compiles your deployment into
 builds/
   default@incus/
     my-penpot/
-      compose.yaml       # complete Compose-Spec file (explicit name:, registries rewritten, x-octocompose stripped)
+      compose.yaml       # complete Compose-Spec file (explicit name:, registries rewritten, x-octocompose metadata kept)
       secrets/           # decrypted runtime secret files (mode 0600)
 ```
 
 - Relative host bind-mount sources (`services.*.volumes`), `env_file`,
   `build.context`, and `configs.*.file` are normalized to absolute paths against
   your deployment root (`cwd`).
-- Engine extensions such as `x-incus` are preserved; `x-octocompose`, `meta`,
-  and `values` are stripped.
+- Engine extensions such as `x-incus` are preserved; `meta` and `values` are stripped; `x-octocompose` metadata is kept.
 - `compose.yaml` is written atomically (temp file + rename), and stale sibling
   project directories under `builds/<target>/` are cleaned.
 - `builds/` is always gitignored.

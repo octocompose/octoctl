@@ -904,7 +904,7 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 	recipients := secrets.Recipients(loadedRecs)
 
 	for _, task := range tasks {
-		dest := filepath.Join(destDir, "secrets", task.name+".age")
+		dest := filepath.Join(destDir, "octocompose", "secrets", task.name+".age")
 		if task.generate != "" {
 			val, genErr := secrets.GenerateSecret(task.generate)
 			if genErr != nil {
@@ -914,7 +914,7 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(eng.Out, "generated and encrypted secrets/%s.age (%s)\n", task.name, task.generate)
+			_, _ = fmt.Fprintf(eng.Out, "generated and encrypted octocompose/secrets/%s.age (%s)\n", task.name, task.generate)
 			continue
 		}
 
@@ -929,7 +929,7 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(eng.Out, "encrypted secrets/%s.age\n", task.name)
+		_, _ = fmt.Fprintf(eng.Out, "encrypted octocompose/secrets/%s.age\n", task.name)
 	}
 
 	return nil

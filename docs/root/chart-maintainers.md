@@ -197,11 +197,11 @@ import (
 
 secrets: {
 	app_secret: {
-		file: *"./secrets/app_secret" | string
+		file: *"./octocompose/secrets/app_secret" | string
 		"x-octocompose": generate: "urlsafe:64"
 	}
 	smtp_password: {
-		file: *"./secrets/smtp_password" | string
+		file: *"./octocompose/secrets/smtp_password" | string
 		"x-octocompose": prompt: "SMTP password"
 	}
 }

@@ -25,15 +25,15 @@ leafwiki_last_author_id: system
 ```yaml
 secrets:
   db_password:
-    file: ./secrets/db_password
+    file: ./octocompose/secrets/db_password
 ```
 
 When `octoctl` materializes secrets for a target `<name>@<operator>`:
 
-1. **Per-target lookup first:** Relative paths under `secrets/` resolve in
+1. **Per-target lookup first:** Relative paths under `octocompose/secrets/` resolve in
    order:
    - `octocompose/targets/<name>@<operator>/secrets/<rel>`
-   - root `secrets/<rel>` This lets `staging@incus` and `prod@incus` hold
+   - root `octocompose/secrets/<rel>` This lets `staging@incus` and `prod@incus` hold
      different secret values without modifying `compose.yaml`.
 2. **Automatic `.age` detection:**
    - If `file:` ends in `.age`, `octoctl` decrypts it directly.
@@ -64,7 +64,7 @@ secrets:
 ```
 
 At deploy time (`up`, `down`, `exec`, ...), `octoctl` decrypts
-`secrets/db_password.age` (same per-target lookup rules as `file:`) and passes
+`octocompose/secrets/db_password.age` (same per-target lookup rules as `file:`) and passes
 `DB_PASSWORD` in the operator process environment, so `${DB_PASSWORD}`
 interpolation in the rendered `compose.yaml` resolves inside the operator. The
 plaintext never lands in `builds/<target>/<project>/compose.yaml`. If the
@@ -193,7 +193,7 @@ printf 'tok' | octoctl octo secrets edit --create extra     # new secret
   wait, e.g. `code --wait`; a forked editor reads as unchanged.
 - **Addressing:** the rendered top-level `secrets.<name>` decides where the
   value lands - a `file:` secret edits that path (repo-relative), a managed
-  `environment:` secret (with `x-octocompose`) edits `secrets/<name>`, while
+  `environment:` secret (with `x-octocompose`) edits `octocompose/secrets/<name>`, while
   unmanaged `environment:`, `external: true`, and source-less entries are
   refused. An explicit `-t <target>` scopes the edit to
   `octocompose/targets/<target>/secrets/<name>` only - it never edits or
@@ -201,7 +201,7 @@ printf 'tok' | octoctl octo secrets edit --create extra     # new secret
 - **`.age` only:** a secret that resolves to a plaintext file is refused;
   octoctl manages `.age`. Names are Compose secret keys (`[A-Za-z0-9._-]+`, no
   leading dot, no `.age` suffix); anything else errors.
-- **`--create`:** writes `.age` at the addressed path (`secrets/<name>.age`
+- **`--create`:** writes `.age` at the addressed path (`octocompose/secrets/<name>.age`
   for undeclared names) and refuses with an error when a file already exists
   there, so it neither shadows nor clobbers. Without `--create`, a missing
   file is an error naming the path.
@@ -213,6 +213,15 @@ printf 'tok' | octoctl octo secrets edit --create extra     # new secret
 After editing, `up`/`render` pick the new value up; `start`/`restart` reuse the
 cached build, so the previous plaintext copy survives under
 `builds/<target>/<project>/secrets/` until the next render.
+
+To migrate an existing plaintext secret file to `.age` in place, use
+`octoctl octo secrets encrypt <name>`. The value is preserved as-is - no pipe or
+editor needed. The plaintext is removed only after the fresh `.age` ciphertext
+verifies against your current identities, so a failed run leaves the
+plaintext untouched (and never leaves both files behind silently: if both
+exist, the next render fails with the ambiguity guard). Already-encrypted,
+undeclared, external, unmanaged-`environment:`, and source-less names are
+refused; `-t <target>` scopes the migration to the target's file only.
 
 ## Rotating keys and re-encrypting secrets
 
@@ -230,10 +239,10 @@ octoctl octo secrets rekey --verify --identity ~/.config/octocompose/identities/
 # Scope to one target or root secrets only:
 octoctl octo secrets rekey --target dev@incus
 octoctl octo secrets rekey --root-only
-octoctl octo secrets rekey secrets/db_password.age
+octoctl octo secrets rekey octocompose/secrets/db_password.age
 ```
 
-- **Per-scope isolation:** Root `secrets/**/*.age` files are re-encrypted for
+- **Per-scope isolation:** Root `octocompose/secrets/**/*.age` files are re-encrypted for
   global recipients only, while `octocompose/targets/<target>/secrets/**/*.age`
   files are re-encrypted for global + that target's recipients.
 - **All-or-nothing recipient kinds:** One `age` file holds either an
@@ -257,15 +266,15 @@ Charts can declare secret generation or interactive prompts under
 ```cue
 secrets: {
 	penpot_secret_key: {
-		file: *"./secrets/penpot_secret_key" | string
+		file: *"./octocompose/secrets/penpot_secret_key" | string
 		"x-octocompose": generate: "urlsafe:64"
 	}
 	postgres_password: {
-		file: *"./secrets/postgres_password" | string
+		file: *"./octocompose/secrets/postgres_password" | string
 		"x-octocompose": generate: "password:32"
 	}
 	smtp_password: {
-		file: *"./secrets/smtp_password" | string
+		file: *"./octocompose/secrets/smtp_password" | string
 		"x-octocompose": prompt: "SMTP password"
 	}
 }
@@ -273,7 +282,7 @@ secrets: {
 
 Supported `generate` formats: `urlsafe:<len>`, `password:<len>`, and
 `hex:<len>`. During `octoctl octo init`, generated and prompted secrets are
-encrypted directly into `secrets/<name>.age`.
+encrypted directly into `octocompose/secrets/<name>.age`.
 
 In multi-chart deployments, secret names come from each chart's own `secrets:`
 block and must be prefixed (via `values.prefix`) like every other top-level

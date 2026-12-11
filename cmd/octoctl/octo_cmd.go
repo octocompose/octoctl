@@ -31,13 +31,16 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 		}
 	}
 
-	resolveCmdTarget := func(ctx context.Context, cmd *cli.Command) (string, error) {
+	resolveCmdOp := func(ctx context.Context, cmd *cli.Command) (string, octo.Operator, error) {
 		targetArg, operatorArg, err := mergeOctoFlags(leading, cmd)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
-		target, _, err := resolveForEngine(ctx, eng, targetArg, operatorArg, false)
-		return target, err
+		target, op, err := resolveForEngine(ctx, eng, targetArg, operatorArg, false)
+		if err != nil {
+			return "", nil, err
+		}
+		return target, op, nil
 	}
 
 	commands := []*cli.Command{
@@ -55,7 +58,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 						Usage: "Emit structured JSON output",
 					}),
 					Action: func(ctx context.Context, cmd *cli.Command) error {
-						target, err := resolveCmdTarget(ctx, cmd)
+						target, op, err := resolveCmdOp(ctx, cmd)
 						if err != nil {
 							return err
 						}
@@ -64,6 +67,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 							Cwd:              eng.Cwd,
 							Target:           target,
 							GlobalConfigPath: eng.GlobalConfigPath,
+							ContextResolver:  op.ContextName,
 							DryRun:           true,
 						})
 						if err != nil {
@@ -94,7 +98,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 					Usage: "Render merged compose.yaml to stdout without decrypting secrets",
 					Flags: targetFlags(),
 					Action: func(ctx context.Context, cmd *cli.Command) error {
-						target, err := resolveCmdTarget(ctx, cmd)
+						target, op, err := resolveCmdOp(ctx, cmd)
 						if err != nil {
 							return err
 						}
@@ -103,6 +107,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 							Cwd:              eng.Cwd,
 							Target:           target,
 							GlobalConfigPath: eng.GlobalConfigPath,
+							ContextResolver:  op.ContextName,
 							DryRun:           true,
 						})
 						if err != nil {
@@ -118,7 +123,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 					Usage: "Show diff between last rendered build and current configuration",
 					Flags: targetFlags(),
 					Action: func(ctx context.Context, cmd *cli.Command) error {
-						target, err := resolveCmdTarget(ctx, cmd)
+						target, op, err := resolveCmdOp(ctx, cmd)
 						if err != nil {
 							return err
 						}
@@ -127,6 +132,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 							Cwd:              eng.Cwd,
 							Target:           target,
 							GlobalConfigPath: eng.GlobalConfigPath,
+							ContextResolver:  op.ContextName,
 							DryRun:           true,
 						})
 						if err != nil {

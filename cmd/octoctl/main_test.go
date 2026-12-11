@@ -174,11 +174,11 @@ services:
     secrets: [db_pass]
 secrets:
   db_pass:
-    file: ./secrets/db_pass
+    file: ./octocompose/secrets/db_pass
 `), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "secrets"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "secrets"), 0o750))
 	require.NoError(t, os.WriteFile(
-		filepath.Join(cwd, "secrets", "db_pass.age"),
+		filepath.Join(cwd, "octocompose", "secrets", "db_pass.age"),
 		encryptSecret(t, []byte("super-secret-do-not-leak"), id.Recipient()),
 		0o600,
 	))

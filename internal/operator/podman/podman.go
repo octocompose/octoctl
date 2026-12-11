@@ -20,9 +20,7 @@ type Operator struct {
 
 // New constructs a podman compose operator bound to eng.
 func New(eng *octo.Engine) *Operator {
-	op := &Operator{eng: eng}
-	eng.SetContextResolver(op.ContextName)
-	return op
+	return &Operator{eng: eng}
 }
 
 // Name returns "podman".

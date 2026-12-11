@@ -97,10 +97,10 @@ func TestRekeyBasicRotationAndPayloadEdgeCases(t *testing.T) {
 	largeBuf := bytes.Repeat([]byte("0123456789abcdef"), 16*1024)
 
 	payloads := map[string][]byte{
-		"secrets/empty.age":     []byte(""),
-		"secrets/multiline.age": []byte("line1\nline2\n"),
-		"secrets/binary.age":    binaryBuf,
-		"secrets/large.age":     largeBuf,
+		"octocompose/secrets/empty.age":     []byte(""),
+		"octocompose/secrets/multiline.age": []byte("line1\nline2\n"),
+		"octocompose/secrets/binary.age":    binaryBuf,
+		"octocompose/secrets/large.age":     largeBuf,
 	}
 
 	for rel, plain := range payloads {
@@ -143,7 +143,7 @@ func TestRekeyBasicRotationAndPayloadEdgeCases(t *testing.T) {
 	}
 
 	// No leftover temp files.
-	entries, err := os.ReadDir(filepath.Join(cwd, "secrets"))
+	entries, err := os.ReadDir(filepath.Join(cwd, "octocompose", "secrets"))
 	require.NoError(t, err)
 	require.Len(t, entries, len(payloads))
 }
@@ -158,7 +158,7 @@ func TestRekeyKeyTypeMigrations(t *testing.T) {
 		require.NoError(t, err)
 
 		cwd := t.TempDir()
-		secPath := filepath.Join(cwd, "secrets", "db.age")
+		secPath := filepath.Join(cwd, "octocompose", "secrets", "db.age")
 		require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("pg-pass"), []age.Recipient{legacyID.Recipient()}))
 		writePub(t, filepath.Join(cwd, "octocompose", "recipients", "ops", "pq.pub"), pqID.Recipient().String())
 
@@ -188,7 +188,7 @@ func TestRekeyKeyTypeMigrations(t *testing.T) {
 		require.NoError(t, err)
 
 		cwd := t.TempDir()
-		secPath := filepath.Join(cwd, "secrets", "api.age")
+		secPath := filepath.Join(cwd, "octocompose", "secrets", "api.age")
 		require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("api-token"), []age.Recipient{sshRec}))
 
 		sshKeyFile := filepath.Join(t.TempDir(), "id_ed25519")
@@ -241,7 +241,7 @@ func TestRekeyKeyTypeMigrations(t *testing.T) {
 		require.NoError(t, err)
 
 		cwd := t.TempDir()
-		secPath := filepath.Join(cwd, "secrets", "db.age")
+		secPath := filepath.Join(cwd, "octocompose", "secrets", "db.age")
 		require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("pg-pass"), []age.Recipient{legacyID.Recipient()}))
 		writePub(t, filepath.Join(cwd, "octocompose", "recipients", "ops", "pq.pub"), pqID.Recipient().String())
 		writePub(t, filepath.Join(cwd, "octocompose", "recipients", "ops", "classic.pub"), legacyID.Recipient().String())
@@ -274,7 +274,7 @@ func TestRekeyMultiRecipientAddAndRevoke(t *testing.T) {
 	require.NoError(t, err)
 
 	cwd := t.TempDir()
-	secPath := filepath.Join(cwd, "secrets", "master.age")
+	secPath := filepath.Join(cwd, "octocompose", "secrets", "master.age")
 	require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("master-secret"), []age.Recipient{ops1.Recipient()}))
 
 	// Add ops2 and alice.
@@ -330,8 +330,8 @@ func TestRekeyMultiTargetScopeIsolation(t *testing.T) {
 	require.NoError(t, err)
 
 	cwd := t.TempDir()
-	sharedPath := filepath.Join(cwd, "secrets", "shared.age")
-	nestedPath := filepath.Join(cwd, "secrets", "tls", "cert.age")
+	sharedPath := filepath.Join(cwd, "octocompose", "secrets", "shared.age")
+	nestedPath := filepath.Join(cwd, "octocompose", "secrets", "tls", "cert.age")
 	devPath := filepath.Join(cwd, "octocompose", "targets", "dev@incus", "secrets", "db.age")
 	prodPath := filepath.Join(cwd, "octocompose", "targets", "prod@incus", "secrets", "db.age")
 
@@ -355,8 +355,8 @@ func TestRekeyMultiTargetScopeIsolation(t *testing.T) {
 	for _, f := range res.Files {
 		byPath[f.Path] = f
 	}
-	require.Equal(t, secrets.RekeyEntry{Path: "secrets/shared.age", Scope: "root", RecipientCount: 1}, byPath["secrets/shared.age"])
-	require.Equal(t, secrets.RekeyEntry{Path: "secrets/tls/cert.age", Scope: "root", RecipientCount: 1}, byPath["secrets/tls/cert.age"])
+	require.Equal(t, secrets.RekeyEntry{Path: "octocompose/secrets/shared.age", Scope: "root", RecipientCount: 1}, byPath["octocompose/secrets/shared.age"])
+	require.Equal(t, secrets.RekeyEntry{Path: "octocompose/secrets/tls/cert.age", Scope: "root", RecipientCount: 1}, byPath["octocompose/secrets/tls/cert.age"])
 	require.Equal(t, secrets.RekeyEntry{Path: "octocompose/targets/dev@incus/secrets/db.age", Scope: "dev@incus", RecipientCount: 2}, byPath["octocompose/targets/dev@incus/secrets/db.age"])
 	require.Equal(t, secrets.RekeyEntry{Path: "octocompose/targets/prod@incus/secrets/db.age", Scope: "prod@incus", RecipientCount: 2}, byPath["octocompose/targets/prod@incus/secrets/db.age"])
 
@@ -402,10 +402,10 @@ func TestRekeyScopeFiltersDryRunAndExplicitPaths(t *testing.T) {
 	require.NoError(t, err)
 
 	cwd := t.TempDir()
-	rootPath := filepath.Join(cwd, "secrets", "root.age")
+	rootPath := filepath.Join(cwd, "octocompose", "secrets", "root.age")
 	devPath := filepath.Join(cwd, "octocompose", "targets", "dev@incus", "secrets", "dev.age")
 	prodPath := filepath.Join(cwd, "octocompose", "targets", "prod@incus", "secrets", "prod.age")
-	plainPath := filepath.Join(cwd, "secrets", "readme.txt")
+	plainPath := filepath.Join(cwd, "octocompose", "secrets", "readme.txt")
 	buildSecret := filepath.Join(cwd, "builds", "dev@incus", "app", "secrets", "ignored.age")
 
 	require.NoError(t, secrets.WriteEncryptedSecret(rootPath, []byte("root"), []age.Recipient{idA.Recipient()}))
@@ -463,7 +463,7 @@ func TestRekeyScopeFiltersDryRunAndExplicitPaths(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
-	require.Equal(t, "secrets/root.age", res.Files[0].Path)
+	require.Equal(t, "octocompose/secrets/root.age", res.Files[0].Path)
 
 	require.Equal(t, origProd, mustReadFile(t, prodPath))
 	_, err = readAndDecrypt(t, rootPath, idB)
@@ -498,7 +498,7 @@ func TestRekeyVerifyLockoutGuardAndPreflightAtomicity(t *testing.T) {
 
 	t.Run("verify rejects lockout when new identity cannot decrypt", func(t *testing.T) {
 		cwd := t.TempDir()
-		secPath := filepath.Join(cwd, "secrets", "app.age")
+		secPath := filepath.Join(cwd, "octocompose", "secrets", "app.age")
 		require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("secret"), []age.Recipient{idOld.Recipient()}))
 		origBytes, err := os.ReadFile(secPath)
 		require.NoError(t, err)
@@ -522,7 +522,7 @@ func TestRekeyVerifyLockoutGuardAndPreflightAtomicity(t *testing.T) {
 
 	t.Run("verify with ExtraIdentities proves base IdentityOptions can decrypt", func(t *testing.T) {
 		cwd := t.TempDir()
-		secPath := filepath.Join(cwd, "secrets", "app.age")
+		secPath := filepath.Join(cwd, "octocompose", "secrets", "app.age")
 		require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("secret"), []age.Recipient{idOld.Recipient()}))
 		origBytes, err := os.ReadFile(secPath)
 		require.NoError(t, err)
@@ -549,9 +549,9 @@ func TestRekeyVerifyLockoutGuardAndPreflightAtomicity(t *testing.T) {
 
 	t.Run("corrupt file aborts before modifying valid sibling files", func(t *testing.T) {
 		cwd := t.TempDir()
-		s1 := filepath.Join(cwd, "secrets", "a.age")
-		s2 := filepath.Join(cwd, "secrets", "b.age")
-		corrupt := filepath.Join(cwd, "secrets", "c.age")
+		s1 := filepath.Join(cwd, "octocompose", "secrets", "a.age")
+		s2 := filepath.Join(cwd, "octocompose", "secrets", "b.age")
+		corrupt := filepath.Join(cwd, "octocompose", "secrets", "c.age")
 
 		require.NoError(t, secrets.WriteEncryptedSecret(s1, []byte("one"), []age.Recipient{idOld.Recipient()}))
 		require.NoError(t, secrets.WriteEncryptedSecret(s2, []byte("two"), []age.Recipient{idOld.Recipient()}))
@@ -575,8 +575,8 @@ func TestRekeyVerifyLockoutGuardAndPreflightAtomicity(t *testing.T) {
 
 	t.Run("unheld key file aborts before modifying valid sibling files", func(t *testing.T) {
 		cwd := t.TempDir()
-		s1 := filepath.Join(cwd, "secrets", "a.age")
-		unheld := filepath.Join(cwd, "secrets", "z.age")
+		s1 := filepath.Join(cwd, "octocompose", "secrets", "a.age")
+		unheld := filepath.Join(cwd, "octocompose", "secrets", "z.age")
 
 		require.NoError(t, secrets.WriteEncryptedSecret(s1, []byte("one"), []age.Recipient{idOld.Recipient()}))
 		require.NoError(t, secrets.WriteEncryptedSecret(unheld, []byte("locked"), []age.Recipient{idOther.Recipient()}))
@@ -604,13 +604,13 @@ func TestRekeyVerifyLockoutGuardAndPreflightAtomicity(t *testing.T) {
 		// Conflicting flags.
 		_, err = secrets.Rekey(secrets.RekeyOptions{Cwd: cwd, Target: "dev@incus", RootOnly: true})
 		require.Error(t, err)
-		_, err = secrets.Rekey(secrets.RekeyOptions{Cwd: cwd, Target: "dev@incus", Paths: []string{"secrets/a.age"}})
+		_, err = secrets.Rekey(secrets.RekeyOptions{Cwd: cwd, Target: "dev@incus", Paths: []string{"octocompose/secrets/a.age"}})
 		require.Error(t, err)
-		_, err = secrets.Rekey(secrets.RekeyOptions{Cwd: cwd, RootOnly: true, Paths: []string{"secrets/a.age"}})
+		_, err = secrets.Rekey(secrets.RekeyOptions{Cwd: cwd, RootOnly: true, Paths: []string{"octocompose/secrets/a.age"}})
 		require.Error(t, err)
 
 		// Create a secret for remaining error checks.
-		secPath := filepath.Join(cwd, "secrets", "a.age")
+		secPath := filepath.Join(cwd, "octocompose", "secrets", "a.age")
 		require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("one"), []age.Recipient{idOld.Recipient()}))
 
 		// No identities.
@@ -625,9 +625,9 @@ func TestRekeyVerifyLockoutGuardAndPreflightAtomicity(t *testing.T) {
 		require.ErrorIs(t, err, secrets.ErrNoRecipients)
 
 		// Invalid explicit paths: traversal, builds/, .git/, missing file, non-.age file.
-		plainPath := filepath.Join(cwd, "secrets", "plain.txt")
+		plainPath := filepath.Join(cwd, "octocompose", "secrets", "plain.txt")
 		require.NoError(t, os.WriteFile(plainPath, []byte("x"), 0o600))
-		for _, bad := range []string{"../escape.age", "builds/x.age", ".git/x.age", "secrets/missing.age", "secrets/plain.txt"} {
+		for _, bad := range []string{"../escape.age", "builds/x.age", ".git/x.age", "octocompose/secrets/missing.age", "octocompose/secrets/plain.txt"} {
 			_, err = secrets.Rekey(secrets.RekeyOptions{
 				Cwd:             cwd,
 				Paths:           []string{bad},
@@ -650,7 +650,7 @@ func TestRekeyHostLocalRecipientsFallback(t *testing.T) {
 	writePub(t, filepath.Join(cfgHome, "octocompose", "recipients", "default.pub"), idB.Recipient().String())
 
 	cwd := t.TempDir()
-	secPath := filepath.Join(cwd, "secrets", "db.age")
+	secPath := filepath.Join(cwd, "octocompose", "secrets", "db.age")
 	require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("fallback-secret"), []age.Recipient{idA.Recipient()}))
 
 	res, err := secrets.Rekey(secrets.RekeyOptions{

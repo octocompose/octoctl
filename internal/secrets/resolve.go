@@ -35,7 +35,7 @@ func Resolve(cwd string, target string, filePath string) (Resolved, error) {
 	} else {
 		rel := filepath.Clean(filePath)
 		if target != "" {
-			inner, ok := strings.CutPrefix(filepath.ToSlash(rel), "secrets/")
+			inner, ok := strings.CutPrefix(filepath.ToSlash(rel), "octocompose/secrets/")
 			if ok && inner != "" {
 				targetPath := filepath.Join(cwd, "octocompose", "targets", target, "secrets", filepath.FromSlash(inner))
 				candidates = append(candidates, targetPath)
@@ -59,7 +59,7 @@ func Resolve(cwd string, target string, filePath string) (Resolved, error) {
 
 // ResolveStrict locates a secret file without falling back from the target
 // override to the root file: with a target, only the target candidate is
-// probed (paths outside secrets/ have no target override and resolve globally).
+// probed (paths outside octocompose/secrets/ have no target override and resolve globally).
 func ResolveStrict(cwd string, target string, filePath string) (Resolved, error) {
 	if filePath == "" {
 		return Resolved{}, fmt.Errorf("%w: empty path", ErrNotFound)
@@ -69,7 +69,7 @@ func ResolveStrict(cwd string, target string, filePath string) (Resolved, error)
 	}
 
 	rel := filepath.Clean(filePath)
-	inner, ok := strings.CutPrefix(filepath.ToSlash(rel), "secrets/")
+	inner, ok := strings.CutPrefix(filepath.ToSlash(rel), "octocompose/secrets/")
 	if !ok || inner == "" {
 		return Resolve(cwd, "", filePath)
 	}

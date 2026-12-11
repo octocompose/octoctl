@@ -113,7 +113,7 @@ octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r1 ./my-penpot
 4. Prompting for required `values:` fields from the chart's CUE schema and
    emitting defaults as commented documentation.
 5. Generating or prompting for chart-defined secrets and encrypting them into
-   `secrets/*.age` (when recipients are configured).
+   `octocompose/secrets/*.age` (when recipients are configured).
 6. Writing `.gitignore` (ignoring `builds/` and `octocompose/` by default).
 
 Then validate and start the stack:

@@ -95,7 +95,7 @@ configs:
     file: ./app.toml
 secrets:
   api_key:
-    file: ./secrets/api_key
+    file: ./octocompose/secrets/api_key
     x-octocompose:
       generate: password:32
 `)
@@ -109,7 +109,7 @@ services:
 `)
 
 	secretPlain := []byte("top-secret-api-key")
-	secretPath := filepath.Join(cwd, "secrets", "api_key.age")
+	secretPath := filepath.Join(cwd, "octocompose", "secrets", "api_key.age")
 	require.NoError(t, os.MkdirAll(filepath.Dir(secretPath), 0o750))
 	require.NoError(t, os.WriteFile(secretPath, encryptSecret(t, secretPlain, id.Recipient()), 0o600))
 
@@ -253,7 +253,7 @@ import pg "github.com/octocompose/charts/library/postgres/v15:postgres"
 
 secrets: {
 	postgres_password: {
-		file: *"./secrets/postgres_password" | string
+		file: *"./octocompose/secrets/postgres_password" | string
 		"x-octocompose": generate: "password:32"
 	}
 }
@@ -306,7 +306,7 @@ services:
     image: ghcr.io/custom/penpot-backend:2.5.4
 `)
 
-	secretPath := filepath.Join(deployDir, "secrets", "postgres_password.age")
+	secretPath := filepath.Join(deployDir, "octocompose", "secrets", "postgres_password.age")
 	require.NoError(t, os.MkdirAll(filepath.Dir(secretPath), 0o750))
 	require.NoError(t, os.WriteFile(secretPath, encryptSecret(t, []byte("pg-pass"), id.Recipient()), 0o600))
 
@@ -739,18 +739,18 @@ services:
     secrets: [db_pass, plain_tok]
 secrets:
   db_pass:
-    file: ./secrets/db_pass
+    file: ./octocompose/secrets/db_pass
   plain_tok:
-    file: ./secrets/plain_tok
+    file: ./octocompose/secrets/plain_tok
 `)
 
-	rootAge := filepath.Join(cwd, "secrets", "db_pass.age")
+	rootAge := filepath.Join(cwd, "octocompose", "secrets", "db_pass.age")
 	prodAge := filepath.Join(cwd, "octocompose", "targets", "prod@incus", "secrets", "db_pass.age")
 	require.NoError(t, os.MkdirAll(filepath.Dir(rootAge), 0o750))
 	require.NoError(t, os.MkdirAll(filepath.Dir(prodAge), 0o750))
 	require.NoError(t, os.WriteFile(rootAge, encryptSecret(t, []byte("root-secret"), id.Recipient()), 0o600))
 	require.NoError(t, os.WriteFile(prodAge, encryptSecret(t, []byte("prod-secret"), id.Recipient()), 0o600))
-	writeFile(t, filepath.Join(cwd, "secrets", "plain_tok"), "plain-token-value")
+	writeFile(t, filepath.Join(cwd, "octocompose", "secrets", "plain_tok"), "plain-token-value")
 
 	// prod@incus picks target-specific secret and loads age identity from compose.yaml config.
 	prodRes, err := render.Build(context.Background(), render.Options{
@@ -791,7 +791,7 @@ services:
     secrets: [db_pass]
 secrets:
   db_pass:
-    file: ./secrets/db_pass
+    file: ./octocompose/secrets/db_pass
 `)
 	_, err = render.Build(context.Background(), render.Options{
 		Cwd:             cwd,
@@ -826,7 +826,7 @@ secrets:
     external: true
 `)
 
-	secretPath := filepath.Join(cwd, "secrets", "db_password.age")
+	secretPath := filepath.Join(cwd, "octocompose", "secrets", "db_password.age")
 	require.NoError(t, os.MkdirAll(filepath.Dir(secretPath), 0o750))
 	require.NoError(t, os.WriteFile(secretPath, encryptSecret(t, []byte("s3cr3t-value"), id.Recipient()), 0o600))
 
@@ -874,7 +874,7 @@ services:
     secrets: [db_password]
 secrets:
   db_password:
-    file: ./secrets/db_password
+    file: ./octocompose/secrets/db_password
     environment: "DB_PASSWORD"
 `)
 
@@ -1135,7 +1135,7 @@ services:
     secrets: [pw]
 secrets:
   pw:
-    file: ./secrets/missing_pw
+    file: ./octocompose/secrets/missing_pw
 `)
 		_, err := render.Build(context.Background(), render.Options{
 			Cwd:    cwd,
@@ -1154,10 +1154,10 @@ services:
     secrets: [pw]
 secrets:
   pw:
-    file: ./secrets/pw
+    file: ./octocompose/secrets/pw
 `)
-		writeFile(t, filepath.Join(cwd, "secrets", "pw"), "plain")
-		writeFile(t, filepath.Join(cwd, "secrets", "pw.age"), "enc")
+		writeFile(t, filepath.Join(cwd, "octocompose", "secrets", "pw"), "plain")
+		writeFile(t, filepath.Join(cwd, "octocompose", "secrets", "pw.age"), "enc")
 
 		_, err := render.Build(context.Background(), render.Options{
 			Cwd:    cwd,
@@ -1350,7 +1350,7 @@ _opencloudServices: antivirus: true
 volumes: "clamav-socket": {}
 
 secrets: clamav_token: {
-	file: *"./secrets/clamav_token" | string
+	file: *"./octocompose/secrets/clamav_token" | string
 	"x-octocompose": generate: "hex:16"
 }
 

@@ -106,7 +106,7 @@ func secretsEditCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 			if err != nil {
 				return err
 			}
-			fullTarget, _, err := resolveForEngine(ctx, eng, targetArg, operatorArg, false)
+			fullTarget, op, err := resolveForEngine(ctx, eng, targetArg, operatorArg, false)
 			if err != nil {
 				return err
 			}
@@ -132,6 +132,7 @@ func secretsEditCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				Cwd:              eng.Cwd,
 				Target:           fullTarget,
 				GlobalConfigPath: eng.GlobalConfigPath,
+				ContextResolver:  op.ContextName,
 				DryRun:           true,
 			})
 			var composeYAML []byte
@@ -139,7 +140,7 @@ func secretsEditCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				if !create {
 					return renderErr
 				}
-				_, warnErr := fmt.Fprintf(eng.Err, "warning: render failed (%v); falling back to the secrets/%s convention\n", renderErr, name)
+				_, warnErr := fmt.Fprintf(eng.Err, "warning: render failed (%v); falling back to the octocompose/secrets/%s convention\n", renderErr, name)
 				if warnErr != nil {
 					return warnErr
 				}
@@ -221,7 +222,7 @@ func addressEditSecret(cwd string, scopeTarget string, composeYAML []byte, name 
 		case octo.SecretFileSource:
 			return addressSecretFile(cwd, scopeTarget, val, name, true, create)
 		case octo.SecretEnvManaged:
-			return addressSecretFile(cwd, scopeTarget, "secrets/"+name, name, true, create)
+			return addressSecretFile(cwd, scopeTarget, "octocompose/secrets/"+name, name, true, create)
 		case octo.SecretEnvUnmanaged:
 			return "", false, nil, fmt.Errorf("secret %q is an unmanaged environment: secret - provided by your shell, not a file", name)
 		case octo.SecretExternalSource:
@@ -234,12 +235,12 @@ func addressEditSecret(cwd string, scopeTarget string, composeYAML []byte, name 
 				if namesErr != nil {
 					return "", false, nil, namesErr
 				}
-				return "", false, nil, fmt.Errorf("secret %q is not declared in the rendered compose (declared: %s); use --create to write secrets/%s.age", name, strings.Join(names, ", "), name)
+				return "", false, nil, fmt.Errorf("secret %q is not declared in the rendered compose (declared: %s); use --create to write octocompose/secrets/%s.age", name, strings.Join(names, ", "), name)
 			}
 		}
 	}
 
-	return addressSecretFile(cwd, scopeTarget, "secrets/"+name, name, false, create)
+	return addressSecretFile(cwd, scopeTarget, "octocompose/secrets/"+name, name, false, create)
 }
 
 func addressSecretFile(cwd string, scopeTarget string, secretPath string, name string, declared bool, create bool) (string, bool, *secrets.Resolved, error) {
@@ -278,7 +279,7 @@ func addressSecretFile(cwd string, scopeTarget string, secretPath string, name s
 
 	createPath := agePath
 	if scopeTarget != "" {
-		if inner, ok := strings.CutPrefix(filepath.ToSlash(filepath.Clean(agePath)), "secrets/"); ok && inner != "" {
+		if inner, ok := strings.CutPrefix(filepath.ToSlash(filepath.Clean(agePath)), "octocompose/secrets/"); ok && inner != "" {
 			createPath = path.Join("octocompose", "targets", scopeTarget, "secrets", inner)
 		}
 	}

@@ -164,9 +164,9 @@ secrets:
       generate: "urlsafe:32"
 `), 0o600))
 
-	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "secrets"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "secrets"), 0o750))
 	err = secrets.WriteEncryptedSecret(
-		filepath.Join(cwd, "secrets", "db_password.age"),
+		filepath.Join(cwd, "octocompose", "secrets", "db_password.age"),
 		[]byte("managed-secret"),
 		[]age.Recipient{id.Recipient()},
 	)

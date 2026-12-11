@@ -11,7 +11,7 @@ name: my-app
 
 x-octocompose:
   charts:
-    - chart: octocompose.dev/apps/penpot
+    - chart: octocompose.dev/apps/penpot/v2.19.5/r2
       values:
         public_uri: https://penpot.example.com
 

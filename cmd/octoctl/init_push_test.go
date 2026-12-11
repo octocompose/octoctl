@@ -163,11 +163,11 @@ values: {
 	require.NoError(t, os.WriteFile(filepath.Join(chartVerDir, "services.cue"), []byte(`package demo
 secrets: {
 	app_key: {
-		file: *"./secrets/app_key" | string
+		file: *"./octocompose/secrets/app_key" | string
 		"x-octocompose": generate: "urlsafe:32"
 	}
 	smtp_pass: {
-		file: *"./secrets/smtp_pass" | string
+		file: *"./octocompose/secrets/smtp_pass" | string
 		"x-octocompose": prompt: "SMTP password"
 	}
 }
@@ -241,13 +241,13 @@ services: web: {
 	require.Contains(t, string(gitignoreBytes), "octocompose/")
 
 	// Decrypt generated & prompted secrets using our age identity.
-	resAppKey, err := secrets.Resolve(deployDir, "default@incus", "./secrets/app_key")
+	resAppKey, err := secrets.Resolve(deployDir, "default@incus", "./octocompose/secrets/app_key")
 	require.NoError(t, err)
 	plainAppKey, err := secrets.ReadSecret(resAppKey, []age.Identity{ageID})
 	require.NoError(t, err)
 	require.Len(t, string(plainAppKey), 32)
 
-	resSMTP, err := secrets.Resolve(deployDir, "default@incus", "./secrets/smtp_pass")
+	resSMTP, err := secrets.Resolve(deployDir, "default@incus", "./octocompose/secrets/smtp_pass")
 	require.NoError(t, err)
 	plainSMTP, err := secrets.ReadSecret(resSMTP, []age.Identity{ageID})
 	require.NoError(t, err)
@@ -557,7 +557,7 @@ func TestOctoInitGuidesOrCreatesAgeIdentity(t *testing.T) {
 
 secrets: {
 	api_token: {
-		file: *"./secrets/api_token" | string
+		file: *"./octocompose/secrets/api_token" | string
 		"x-octocompose": generate: "urlsafe:32"
 	}
 }
@@ -599,7 +599,7 @@ services: {
 		require.FileExists(t, idPath)
 		require.FileExists(t, recPath)
 		require.FileExists(t, filepath.Join(deployDir, "octocompose", "recipients", "default.pub"))
-		require.FileExists(t, filepath.Join(deployDir, "secrets", "api_token.age"))
+		require.FileExists(t, filepath.Join(deployDir, "octocompose", "secrets", "api_token.age"))
 		require.Contains(t, out.String(), "Encrypting secrets for 1 recipient(s):")
 		require.Contains(t, out.String(), "pinned recipient to octocompose/recipients/default.pub")
 
@@ -633,7 +633,7 @@ services: {
 		require.Contains(t, out.String(), "Skipped secret encryption")
 		require.FileExists(t, filepath.Join(deployDir, "compose.yaml"))
 		require.FileExists(t, filepath.Join(deployDir, ".gitignore"))
-		require.NoFileExists(t, filepath.Join(deployDir, "secrets", "api_token.age"))
+		require.NoFileExists(t, filepath.Join(deployDir, "octocompose", "secrets", "api_token.age"))
 	})
 
 	t.Run("mixed recipients fail before pinning", func(t *testing.T) {
@@ -667,7 +667,7 @@ services: {
 		require.Contains(t, err.Error(), "pq.pub")
 		require.Contains(t, err.Error(), "yubi.pub")
 		require.NoDirExists(t, filepath.Join(deployDir, "octocompose", "recipients"))
-		require.NoFileExists(t, filepath.Join(deployDir, "secrets", "api_token.age"))
+		require.NoFileExists(t, filepath.Join(deployDir, "octocompose", "secrets", "api_token.age"))
 	})
 }
 

@@ -34,13 +34,13 @@ services:
     secrets: [db_pass]
 secrets:
   db_pass:
-    file: ./secrets/db_pass
+    file: ./octocompose/secrets/db_pass
     x-octocompose:
       generate: password:32
 `)
 
 	secretPlain := []byte("meta-secret-never-printed")
-	writeFile(t, filepath.Join(cwd, "secrets", "db_pass.age"), string(encryptSecret(t, secretPlain, id.Recipient())))
+	writeFile(t, filepath.Join(cwd, "octocompose", "secrets", "db_pass.age"), string(encryptSecret(t, secretPlain, id.Recipient())))
 
 	idOpts := &secrets.IdentityOptions{InlineKey: id.String()}
 	for _, dryRun := range []bool{true, false} {
@@ -124,9 +124,9 @@ secrets:
 	})
 
 	t.Run("symlinked final component", func(t *testing.T) {
-		cwd := newDeploy(t, "./secrets/tok")
-		require.NoError(t, os.MkdirAll(filepath.Join(cwd, "secrets"), 0o750))
-		require.NoError(t, os.Symlink(filepath.Join(symlinkTarget, "linked.age"), filepath.Join(cwd, "secrets", "tok.age")))
+		cwd := newDeploy(t, "./octocompose/secrets/tok")
+		require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "secrets"), 0o750))
+		require.NoError(t, os.Symlink(filepath.Join(symlinkTarget, "linked.age"), filepath.Join(cwd, "octocompose", "secrets", "tok.age")))
 		err := buildErr(t, cwd)
 		require.ErrorIs(t, err, render.ErrSecretOutsideDeployment)
 		require.Contains(t, err.Error(), "symlink")
@@ -141,9 +141,9 @@ secrets:
 	})
 
 	t.Run("normal repo-relative secret still renders", func(t *testing.T) {
-		cwd := newDeploy(t, "./secrets/tok")
-		require.NoError(t, os.MkdirAll(filepath.Join(cwd, "secrets"), 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(cwd, "secrets", "tok.age"), encryptSecret(t, []byte("ok-secret"), id.Recipient()), 0o600))
+		cwd := newDeploy(t, "./octocompose/secrets/tok")
+		require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "secrets"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, "octocompose", "secrets", "tok.age"), encryptSecret(t, []byte("ok-secret"), id.Recipient()), 0o600))
 		res, err := render.Build(context.Background(), render.Options{
 			Cwd:             cwd,
 			Target:          "default@incus",

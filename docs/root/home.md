@@ -27,7 +27,7 @@ name: my-penpot
 
 x-octocompose:
   charts:
-    - chart: octocompose.dev/apps/penpot
+    - chart: octocompose.dev/apps/penpot/v2.19.5/r2
       values:
         public_uri: https://penpot.example.com
         smtp:
@@ -50,7 +50,7 @@ flowchart LR
         direction TB
         CF["compose.yaml / compose.cue<br/>+ compose.&lt;op&gt;.yaml overlay"]
         CH["Signed Git CUE chart<br/>(optional)"]
-        SE["secrets/*.age<br/>(root or per-target)"]
+        SE["octocompose/secrets/*.age<br/>(root or per-target)"]
     end
 
     IN --> OC[octoctl]
@@ -90,7 +90,7 @@ versions. See [Operators and Targets](/operators-and-targets).
 
 ### Encrypted secrets
 
-Drop `<name>.age` files into `secrets/` or
+Drop `<name>.age` files into `octocompose/secrets/` or
 `octocompose/targets/<target>/secrets/`. `octoctl` auto-detects `.age`
 extensions, decrypts natively in Go via `filippo.io/age`, and never prints
 plaintext in `octo config show` or `octo config diff`. See [Secrets](/secrets).
@@ -131,7 +131,7 @@ cd my-penpot && octoctl up -d
 | [Charts and Trust](/charts-and-trust)           | Monorepo layout, `<semver>/r<N>` immutability, SSH signers, and cache        |
 | [Chart Maintainers](/chart-maintainers)         | Authoring, `@init(...)` defaults, versioning, signing, and publishing charts |
 | [Environment Variables](/environment-variables) | Complete reference of `OCTOCOMPOSE_*` and engine env vars                    |
-| [FAQ](/faq)                                     | Engine differences: healthchecks, `service_healthy`, init prompts           |
+| [FAQ](/faq)                                     | Engine differences: healthchecks, `service_healthy`, init prompts            |
 
 ## Contributing
 

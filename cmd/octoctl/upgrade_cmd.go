@@ -78,12 +78,13 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 			}
 
 			return upgrade.Run(ctx, eng, upgrade.Options{
-				Target:   target,
-				OpName:   op.Name(),
-				CacheDir: cacheDir,
-				Goal:     goal,
-				ChartSel: strings.TrimSpace(cmd.String("chart")),
-				DryRun:   cmd.Bool("dry-run"),
+				Target:          target,
+				OpName:          op.Name(),
+				CacheDir:        cacheDir,
+				Goal:            goal,
+				ChartSel:        strings.TrimSpace(cmd.String("chart")),
+				DryRun:          cmd.Bool("dry-run"),
+				ContextResolver: op.ContextName,
 			})
 		},
 	}

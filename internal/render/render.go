@@ -1050,7 +1050,7 @@ func resolveAndReadSecrets(
 			if mapValue(sec, "x-octocompose") == nil {
 				continue
 			}
-			secretPath = "secrets/" + name
+			secretPath = "octocompose/secrets/" + name
 		}
 
 		err := secrets.EnsureInsideDeployment(cwd, secretPath)

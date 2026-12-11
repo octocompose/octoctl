@@ -95,6 +95,8 @@ func run(ctx context.Context, eng *octo.Engine) error {
 		return err
 	}
 
+	eng.SetContextResolver(op.ContextName)
+
 	return op.Run(ctx, target)
 }
 
@@ -212,20 +214,25 @@ the selected Compose engine (to pass an engine flag spelled like a global
 option, put it after the subcommand: octoctl up --target x).
 
 OctoCompose commands:
-  octoctl octo init [<chart-ref> [dir]]          Initialize a deployment, or add a target
-  octoctl octo pull [--repo <repo>]            Fetch+verify pinned sources, or any repo via --repo
-  octoctl octo verify [--repo <repo>]          Verify pinned sources, or a whole repo (all refs, every commit) via --repo
-  octoctl octo upgrade [--dry-run]             Safely step deployment across chart versions
-  octoctl octo config validate [--json]        Validate compose file and chart schema
-  octoctl octo config show                     Render merged compose.yaml (secrets redacted)
-  octoctl octo config diff                     Diff rendered compose.yaml against last build
-  octoctl octo secrets edit|rekey|generate-identity  Set or re-encrypt .age secrets, or generate an age identity
-  octoctl octo trust add|remove|list           Manage trusted SSH signers per chart repo
-  octoctl octo chart init [--repo] <dir>       Scaffold a new chart (or charts monorepo root)
-  octoctl octo chart version <from> [new-ver]  Copy an existing chart version to a new revision/version (prompts when omitted)
-  octoctl octo chart push <dir>                 Push a chart version dir, or a monorepo root (one PR per app + one repo-wide PR)
-  octoctl octo chart merge <pr-id>             Validate, SSH-sign, and merge a chart pull request
-  octoctl octo chart revoke <signer>           Revoke a chart repository SSH signer key
+  octoctl octo init [<chart-ref> [dir]]     Initialize a deployment from a chart, or add a target
+  octoctl octo pull [--repo <repo>]         Fetch and verify pinned chart sources
+  octoctl octo verify [--repo <repo>]       Verify pinned sources, or a whole chart repo
+  octoctl octo upgrade [--dry-run]          Safely step a deployment across chart versions
+  octoctl octo config validate [--json]     Validate compose file, overlays, and chart schema
+  octoctl octo config show                  Render merged compose.yaml (secrets redacted)
+  octoctl octo config diff                  Diff rendered compose.yaml against last build
+  octoctl octo secrets edit <name>          Set a secret from a pipe or editor (.age in place)
+  octoctl octo secrets encrypt <name>       Migrate a plaintext secret file to .age in place
+  octoctl octo secrets rekey [path...]       Re-encrypt .age secrets for current recipients
+  octoctl octo secrets generate-identity    Generate an age identity and pin its recipient
+  octoctl octo trust add <repo> <source>    Pin SSH signer keys for a chart repository
+  octoctl octo trust remove <repo> <sign>   Remove a trusted signer key
+  octoctl octo trust list [repo]            List trusted SSH signers
+  octoctl octo chart init [--repo] <dir>    Scaffold a new chart or charts monorepo root
+  octoctl octo chart version <from> [new]   Copy a chart version to a new revision/version
+  octoctl octo chart push <dir>             Validate, SSH-sign, push a chart version, open a PR
+  octoctl octo chart merge <pr-id>          Validate, SSH-sign, and merge a chart pull request
+  octoctl octo chart revoke <signer>        Revoke a chart repository SSH signer key
 
 `, version)
 	return err

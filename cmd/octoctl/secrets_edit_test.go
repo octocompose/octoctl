@@ -59,7 +59,7 @@ services:
     secrets: [db_password]
 secrets:
   db_password:
-    file: ./secrets/db_password
+    file: ./octocompose/secrets/db_password
 `
 
 func writeAgeSecret(t *testing.T, cwd string, rel string, value string, id *age.HybridIdentity) {
@@ -80,7 +80,7 @@ func decryptAgeFile(t *testing.T, cwd string, rel string, id *age.HybridIdentity
 
 func TestOctoSecretsEditPipeOverwrite(t *testing.T) {
 	cwd, id := editTestDeploy(t, "compose.yaml", editComposeYAML)
-	writeAgeSecret(t, cwd, "secrets/db_password.age", "old-value", id)
+	writeAgeSecret(t, cwd, "octocompose/secrets/db_password.age", "old-value", id)
 
 	for i, tc := range []struct {
 		stdin string
@@ -93,9 +93,9 @@ func TestOctoSecretsEditPipeOverwrite(t *testing.T) {
 	} {
 		out, errOut, err := runSecretsCLIStdin(t, cwd, strings.NewReader(tc.stdin), "octo", "secrets", "edit", "db_password")
 		require.NoError(t, err, "case %d stderr: %s", i, errOut)
-		require.Contains(t, out, "wrote secrets/db_password.age (scope: root, recipients: 1)")
+		require.Contains(t, out, "wrote octocompose/secrets/db_password.age (scope: root, recipients: 1)")
 		require.NotContains(t, out+errOut, "hunter2")
-		require.Equal(t, tc.want, decryptAgeFile(t, cwd, "secrets/db_password.age", id), "case %d", i)
+		require.Equal(t, tc.want, decryptAgeFile(t, cwd, "octocompose/secrets/db_password.age", id), "case %d", i)
 	}
 
 	for _, stdin := range []string{"", "\n", "\r\n"} {
@@ -103,12 +103,12 @@ func TestOctoSecretsEditPipeOverwrite(t *testing.T) {
 		require.ErrorIs(t, err, secrets.ErrEmptySecret, "stdin %q", stdin)
 		require.Contains(t, err.Error(), "printf %s")
 	}
-	require.Equal(t, "hunter2", decryptAgeFile(t, cwd, "secrets/db_password.age", id), "failed pipes must not write")
+	require.Equal(t, "hunter2", decryptAgeFile(t, cwd, "octocompose/secrets/db_password.age", id), "failed pipes must not write")
 }
 
 func TestOctoSecretsEditDevNullNeverOpensEditor(t *testing.T) {
 	cwd, id := editTestDeploy(t, "compose.yaml", editComposeYAML)
-	writeAgeSecret(t, cwd, "secrets/db_password.age", "old-value", id)
+	writeAgeSecret(t, cwd, "octocompose/secrets/db_password.age", "old-value", id)
 
 	sentinel := filepath.Join(t.TempDir(), "sentinel")
 	script := filepath.Join(t.TempDir(), "editor.sh")
@@ -142,9 +142,9 @@ func TestOctoSecretsEditEditorMode(t *testing.T) {
 	cwd := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "recipients"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "octocompose", "recipients", "k.pub"), []byte(id.Recipient().String()+"\n"), 0o644))
-	writeAgeSecret(t, cwd, "secrets/db_password.age", "original-secret", id)
+	writeAgeSecret(t, cwd, "octocompose/secrets/db_password.age", "original-secret", id)
 
-	resolved, err := secrets.Resolve(cwd, "", "secrets/db_password")
+	resolved, err := secrets.Resolve(cwd, "", "octocompose/secrets/db_password")
 	require.NoError(t, err)
 
 	writeScript := func(t *testing.T, body string) string {
@@ -158,7 +158,7 @@ func TestOctoSecretsEditEditorMode(t *testing.T) {
 		return editArgs{
 			cwd:              cwd,
 			name:             "db_password",
-			relPath:          "secrets/db_password.age",
+			relPath:          "octocompose/secrets/db_password.age",
 			declared:         true,
 			existing:         &resolved,
 			editor:           editor,
@@ -172,45 +172,45 @@ func TestOctoSecretsEditEditorMode(t *testing.T) {
 		var out, errBuf bytes.Buffer
 		err := editSecret(context.Background(), strings.NewReader(""), &out, &errBuf, editModeEditor, baseArgs(editor))
 		require.NoError(t, err)
-		require.Contains(t, out.String(), "wrote secrets/db_password.age")
-		require.Equal(t, "brand-new", decryptAgeFile(t, cwd, "secrets/db_password.age", id))
+		require.Contains(t, out.String(), "wrote octocompose/secrets/db_password.age")
+		require.Equal(t, "brand-new", decryptAgeFile(t, cwd, "octocompose/secrets/db_password.age", id))
 	})
 
 	t.Run("untouched save is unchanged", func(t *testing.T) {
-		before, err := os.ReadFile(filepath.Join(cwd, "secrets", "db_password.age"))
+		before, err := os.ReadFile(filepath.Join(cwd, "octocompose", "secrets", "db_password.age"))
 		require.NoError(t, err)
 		editor := writeScript(t, "exit 0")
 		var out, errBuf bytes.Buffer
 		err = editSecret(context.Background(), strings.NewReader(""), &out, &errBuf, editModeEditor, baseArgs(editor))
 		require.NoError(t, err)
-		require.Contains(t, out.String(), "unchanged secrets/db_password.age")
-		after, err := os.ReadFile(filepath.Join(cwd, "secrets", "db_password.age"))
+		require.Contains(t, out.String(), "unchanged octocompose/secrets/db_password.age")
+		after, err := os.ReadFile(filepath.Join(cwd, "octocompose", "secrets", "db_password.age"))
 		require.NoError(t, err)
 		require.Equal(t, before, after, "unchanged must not write")
 	})
 
 	t.Run("exit 1 errors and leaves file untouched", func(t *testing.T) {
-		before, err := os.ReadFile(filepath.Join(cwd, "secrets", "db_password.age"))
+		before, err := os.ReadFile(filepath.Join(cwd, "octocompose", "secrets", "db_password.age"))
 		require.NoError(t, err)
 		editor := writeScript(t, "exit 1")
 		var out, errBuf bytes.Buffer
 		err = editSecret(context.Background(), strings.NewReader(""), &out, &errBuf, editModeEditor, baseArgs(editor))
 		require.Error(t, err)
-		after, err := os.ReadFile(filepath.Join(cwd, "secrets", "db_password.age"))
+		after, err := os.ReadFile(filepath.Join(cwd, "octocompose", "secrets", "db_password.age"))
 		require.NoError(t, err)
 		require.Equal(t, before, after)
 	})
 
 	t.Run("corrupt prefill warns then repairs", func(t *testing.T) {
-		require.NoError(t, os.WriteFile(filepath.Join(cwd, "secrets", "db_password.age"), []byte("not-age"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, "octocompose", "secrets", "db_password.age"), []byte("not-age"), 0o600))
 		editor := writeScript(t, `printf 'repaired' > "$1"`)
 		var out, errBuf bytes.Buffer
 		err := editSecret(context.Background(), strings.NewReader(""), &out, &errBuf, editModeEditor, baseArgs(editor))
 		require.NoError(t, err)
 		require.Contains(t, errBuf.String(), "warning: cannot read current value")
-		require.Contains(t, out.String(), "wrote secrets/db_password.age")
-		require.Equal(t, "repaired", decryptAgeFile(t, cwd, "secrets/db_password.age", id))
-		writeAgeSecret(t, cwd, "secrets/db_password.age", "original-secret", id)
+		require.Contains(t, out.String(), "wrote octocompose/secrets/db_password.age")
+		require.Equal(t, "repaired", decryptAgeFile(t, cwd, "octocompose/secrets/db_password.age", id))
+		writeAgeSecret(t, cwd, "octocompose/secrets/db_password.age", "original-secret", id)
 	})
 
 	t.Run("no editor configured names all three", func(t *testing.T) {
@@ -227,7 +227,7 @@ func TestOctoSecretsEditEditorMode(t *testing.T) {
 
 func TestOctoSecretsEditEditorFlagInPipeModeErrors(t *testing.T) {
 	cwd, id := editTestDeploy(t, "compose.yaml", editComposeYAML)
-	writeAgeSecret(t, cwd, "secrets/db_password.age", "old", id)
+	writeAgeSecret(t, cwd, "octocompose/secrets/db_password.age", "old", id)
 
 	_, _, err := runSecretsCLIStdin(t, cwd, strings.NewReader("x\n"), "octo", "secrets", "edit", "db_password", "--editor", "vim")
 	require.Error(t, err)
@@ -241,13 +241,13 @@ services: app: {
 	image: "nginx:1.27"
 	secrets: ["api_key"]
 }
-secrets: api_key: file: "./secrets/api_key"
+secrets: api_key: file: "./octocompose/secrets/api_key"
 `)
 
 	out, errOut, err := runSecretsCLIStdin(t, cwd, strings.NewReader("cue-secret\n"), "octo", "secrets", "edit", "api_key", "--create")
 	require.NoError(t, err, "stderr: %s", errOut)
-	require.Contains(t, out, "created secrets/api_key.age")
-	require.Equal(t, "cue-secret", decryptAgeFile(t, cwd, "secrets/api_key.age", id))
+	require.Contains(t, out, "created octocompose/secrets/api_key.age")
+	require.Equal(t, "cue-secret", decryptAgeFile(t, cwd, "octocompose/secrets/api_key.age", id))
 }
 
 func TestOctoSecretsEditFilePathAndEnvSecrets(t *testing.T) {
@@ -265,7 +265,7 @@ secrets:
     x-octocompose: {}
 `)
 	writeAgeSecret(t, cwd, "certs/tls.pem.age", "old-cert", id)
-	writeAgeSecret(t, cwd, "secrets/db_env.age", "old-env", id)
+	writeAgeSecret(t, cwd, "octocompose/secrets/db_env.age", "old-env", id)
 
 	out, errOut, err := runSecretsCLIStdin(t, cwd, strings.NewReader("new-cert\n"), "octo", "secrets", "edit", "tls")
 	require.NoError(t, err, "stderr: %s", errOut)
@@ -274,8 +274,8 @@ secrets:
 
 	out, errOut, err = runSecretsCLIStdin(t, cwd, strings.NewReader("new-env\n"), "octo", "secrets", "edit", "db_env")
 	require.NoError(t, err, "stderr: %s", errOut)
-	require.Contains(t, out, "wrote secrets/db_env.age")
-	require.Equal(t, "new-env", decryptAgeFile(t, cwd, "secrets/db_env.age", id))
+	require.Contains(t, out, "wrote octocompose/secrets/db_env.age")
+	require.Equal(t, "new-env", decryptAgeFile(t, cwd, "octocompose/secrets/db_env.age", id))
 }
 
 func TestOctoSecretsEditAddressingRefusalsAndCreate(t *testing.T) {
@@ -292,10 +292,10 @@ secrets:
     external: true
   bare: {}
   plain:
-    file: ./secrets/plain
+    file: ./octocompose/secrets/plain
 `)
-	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "secrets"), 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(cwd, "secrets", "plain"), []byte("plaintext-value"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "secrets"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "octocompose", "secrets", "plain"), []byte("plaintext-value"), 0o600))
 
 	cases := []struct {
 		name   string
@@ -326,8 +326,8 @@ secrets:
 
 	out, errOut, err := runSecretsCLIStdin(t, cwd, strings.NewReader("extra-val\n"), "octo", "secrets", "edit", "--create", "extra")
 	require.NoError(t, err, "stderr: %s", errOut)
-	require.Contains(t, out, "created secrets/extra.age")
-	require.Equal(t, "extra-val", decryptAgeFile(t, cwd, "secrets/extra.age", id))
+	require.Contains(t, out, "created octocompose/secrets/extra.age")
+	require.Equal(t, "extra-val", decryptAgeFile(t, cwd, "octocompose/secrets/extra.age", id))
 
 	_, _, err = runSecretsCLIStdin(t, cwd, strings.NewReader("again\n"), "octo", "secrets", "edit", "--create", "extra")
 	require.ErrorIs(t, err, secrets.ErrSecretExists)
@@ -339,8 +339,8 @@ secrets:
 
 func TestOctoSecretsEditStrictTargetScoping(t *testing.T) {
 	cwd, id := editTestDeploy(t, "compose.yaml", editComposeYAML)
-	writeAgeSecret(t, cwd, "secrets/db_password.age", "global-val", id)
-	globalBefore, err := os.ReadFile(filepath.Join(cwd, "secrets", "db_password.age"))
+	writeAgeSecret(t, cwd, "octocompose/secrets/db_password.age", "global-val", id)
+	globalBefore, err := os.ReadFile(filepath.Join(cwd, "octocompose", "secrets", "db_password.age"))
 	require.NoError(t, err)
 
 	// Explicit -t with no target file: ErrNotFound naming the target path, global untouched.
@@ -363,7 +363,7 @@ func TestOctoSecretsEditStrictTargetScoping(t *testing.T) {
 	require.NoError(t, err, "stderr: %s", errOut)
 	require.Contains(t, out, "wrote octocompose/targets/dev@incus/secrets/db_password.age")
 	require.Equal(t, "dev-val-2", decryptAgeFile(t, cwd, "octocompose/targets/dev@incus/secrets/db_password.age", id))
-	globalAfter, err := os.ReadFile(filepath.Join(cwd, "secrets", "db_password.age"))
+	globalAfter, err := os.ReadFile(filepath.Join(cwd, "octocompose", "secrets", "db_password.age"))
 	require.NoError(t, err)
 	require.Equal(t, globalBefore, globalAfter, "target-scoped edit must not touch the global file")
 }
@@ -375,26 +375,26 @@ func TestOctoSecretsEditJSONAndDryRun(t *testing.T) {
 	require.NoError(t, err, "stderr: %s", errOut)
 	var res secrets.EditResult
 	require.NoError(t, json.Unmarshal([]byte(out), &res))
-	require.Equal(t, "secrets/db_password.age", res.Path)
+	require.Equal(t, "octocompose/secrets/db_password.age", res.Path)
 	require.Equal(t, "root", res.Scope)
 	require.True(t, res.Created)
 	require.True(t, res.Declared)
 	require.False(t, res.Unchanged)
 	require.False(t, res.DryRun)
-	require.Equal(t, "json-val", decryptAgeFile(t, cwd, "secrets/db_password.age", id))
+	require.Equal(t, "json-val", decryptAgeFile(t, cwd, "octocompose/secrets/db_password.age", id))
 
 	// Dry-run leaves the tree untouched but still emits JSON.
-	before, err := os.ReadFile(filepath.Join(cwd, "secrets", "db_password.age"))
+	before, err := os.ReadFile(filepath.Join(cwd, "octocompose", "secrets", "db_password.age"))
 	require.NoError(t, err)
 	out, errOut, err = runSecretsCLIStdin(t, cwd, strings.NewReader("dry-val\n"), "octo", "secrets", "edit", "--dry-run", "--json", "db_password")
 	require.NoError(t, err, "stderr: %s", errOut)
 	require.NoError(t, json.Unmarshal([]byte(out), &res))
 	require.True(t, res.DryRun)
 	require.False(t, res.Created)
-	after, err := os.ReadFile(filepath.Join(cwd, "secrets", "db_password.age"))
+	after, err := os.ReadFile(filepath.Join(cwd, "octocompose", "secrets", "db_password.age"))
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	require.Equal(t, "json-val", decryptAgeFile(t, cwd, "secrets/db_password.age", id))
+	require.Equal(t, "json-val", decryptAgeFile(t, cwd, "octocompose/secrets/db_password.age", id))
 }
 
 func TestOctoSecretsEditCreateToleratesBrokenRender(t *testing.T) {
@@ -411,8 +411,8 @@ services:
 	out, errOut, err := runSecretsCLIStdin(t, cwd, strings.NewReader("fallback-val\n"), "octo", "secrets", "edit", "--create", "extra")
 	require.NoError(t, err)
 	require.Contains(t, errOut, "warning: render failed")
-	require.Contains(t, out, "created secrets/extra.age")
-	require.Equal(t, "fallback-val", decryptAgeFile(t, cwd, "secrets/extra.age", id))
+	require.Contains(t, out, "created octocompose/secrets/extra.age")
+	require.Equal(t, "fallback-val", decryptAgeFile(t, cwd, "octocompose/secrets/extra.age", id))
 
 	// Without --create the render error surfaces.
 	_, _, err = runSecretsCLIStdin(t, cwd, strings.NewReader("x\n"), "octo", "secrets", "edit", "extra")

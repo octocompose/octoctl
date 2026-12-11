@@ -72,11 +72,11 @@ meta: {
 	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "services.cue"), []byte(`package app
 secrets: {
 	app_key: {
-		file: *"./secrets/app_key" | string
+		file: *"./octocompose/secrets/app_key" | string
 		"x-octocompose": generate: "urlsafe:32"
 	}
 	smtp_pass: {
-		file: *"./secrets/smtp_pass" | string
+		file: *"./octocompose/secrets/smtp_pass" | string
 		"x-octocompose": prompt: "SMTP password"
 	}
 }
@@ -99,7 +99,7 @@ services: web: {
 	require.NoError(t, run(context.Background(), initEng))
 
 	// Capture original decrypted app_key using key A.
-	appKeyRes, err := secrets.Resolve(deployDir, "default@podman", "./secrets/app_key")
+	appKeyRes, err := secrets.Resolve(deployDir, "default@podman", "./octocompose/secrets/app_key")
 	require.NoError(t, err)
 	origAppKey, err := secrets.ReadSecret(appKeyRes, []age.Identity{idA})
 	require.NoError(t, err)
@@ -117,26 +117,26 @@ services: web: {
 	require.NoError(t, os.MkdirAll(filepath.Join(repoRecDir, "ops"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(repoRecDir, "ops", "keyB.pub"), []byte(idB.Recipient().String()+"\n"), 0o644))
 
-	origAppKeyCipher, err := os.ReadFile(filepath.Join(deployDir, "secrets", "app_key.age"))
+	origAppKeyCipher, err := os.ReadFile(filepath.Join(deployDir, "octocompose", "secrets", "app_key.age"))
 	require.NoError(t, err)
 
 	// 1. Dry-run with --identity <oldKeyBackup> validates without touching files.
 	out, errOut, err := runSecretsCLI(t, deployDir, "", "octo", "secrets", "rekey", "--dry-run", "--verify", "--identity", oldKeyBackup)
 	require.NoError(t, err, "stderr: %s", errOut)
-	require.Contains(t, out, "dry-run secrets/app_key.age (scope: root, recipients: 1)")
-	require.Contains(t, out, "dry-run secrets/smtp_pass.age (scope: root, recipients: 1)")
+	require.Contains(t, out, "dry-run octocompose/secrets/app_key.age (scope: root, recipients: 1)")
+	require.Contains(t, out, "dry-run octocompose/secrets/smtp_pass.age (scope: root, recipients: 1)")
 	require.NotContains(t, out+errOut, smtpSecret)
 	require.NotContains(t, out+errOut, string(origAppKey))
 
-	afterDryCipher, err := os.ReadFile(filepath.Join(deployDir, "secrets", "app_key.age"))
+	afterDryCipher, err := os.ReadFile(filepath.Join(deployDir, "octocompose", "secrets", "app_key.age"))
 	require.NoError(t, err)
 	require.Equal(t, origAppKeyCipher, afterDryCipher)
 
 	// 2. Real rekey with --verify --identity <oldKeyBackup> re-encrypts to key B.
 	out, errOut, err = runSecretsCLI(t, deployDir, "", "octo", "secrets", "rekey", "--verify", "--identity", oldKeyBackup)
 	require.NoError(t, err, "stderr: %s", errOut)
-	require.Contains(t, out, "rekeyed secrets/app_key.age (scope: root, recipients: 1)")
-	require.Contains(t, out, "rekeyed secrets/smtp_pass.age (scope: root, recipients: 1)")
+	require.Contains(t, out, "rekeyed octocompose/secrets/app_key.age (scope: root, recipients: 1)")
+	require.Contains(t, out, "rekeyed octocompose/secrets/smtp_pass.age (scope: root, recipients: 1)")
 	require.NotContains(t, out+errOut, smtpSecret)
 	require.NotContains(t, out+errOut, string(origAppKey))
 
@@ -176,7 +176,7 @@ func TestOctoSecretsRekeyTargetsAmbientEnvJSONAndAlias(t *testing.T) {
 	require.NoError(t, err)
 
 	cwd := t.TempDir()
-	rootSec := filepath.Join(cwd, "secrets", "root.age")
+	rootSec := filepath.Join(cwd, "octocompose", "secrets", "root.age")
 	devSec := filepath.Join(cwd, "octocompose", "targets", "dev@incus", "secrets", "db.age")
 	prodSec := filepath.Join(cwd, "octocompose", "targets", "prod@incus", "secrets", "db.age")
 
@@ -232,7 +232,7 @@ services:
 	t.Setenv("OCTOCOMPOSE_TARGET", "dev@incus")
 	out, errOut, err = runSecretsCLI(t, cwd, "", "octo", "secrets", "rekey", "--root-only")
 	require.NoError(t, err, "stderr: %s", errOut)
-	require.Contains(t, out, "rekeyed secrets/root.age (scope: root, recipients: 1)")
+	require.Contains(t, out, "rekeyed octocompose/secrets/root.age (scope: root, recipients: 1)")
 	require.NotContains(t, out, "prod@incus")
 
 	// Explicit positional path overrides ambient OCTOCOMPOSE_TARGET.

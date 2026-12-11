@@ -35,7 +35,7 @@ func encryptFor(t *testing.T, plaintext []byte, recipients ...age.Recipient) []b
 func TestResolve(t *testing.T) {
 	t.Run("prefers per-target secret over root fallback", func(t *testing.T) {
 		cwd := t.TempDir()
-		rootSecret := filepath.Join(cwd, "secrets", "db_password.age")
+		rootSecret := filepath.Join(cwd, "octocompose", "secrets", "db_password.age")
 		targetSecret := filepath.Join(cwd, "octocompose", "targets", "prod@incus", "secrets", "db_password.age")
 
 		require.NoError(t, os.MkdirAll(filepath.Dir(rootSecret), 0o750))
@@ -43,13 +43,13 @@ func TestResolve(t *testing.T) {
 		require.NoError(t, os.WriteFile(rootSecret, []byte("root"), 0o600))
 		require.NoError(t, os.WriteFile(targetSecret, []byte("prod"), 0o600))
 
-		res, err := secrets.Resolve(cwd, "prod@incus", "./secrets/db_password")
+		res, err := secrets.Resolve(cwd, "prod@incus", "./octocompose/secrets/db_password")
 		require.NoError(t, err)
 		require.Equal(t, targetSecret, res.Path)
 		require.True(t, res.Encrypted)
 
-		// Another target falls back to root secrets/.
-		resDev, err := secrets.Resolve(cwd, "dev@incus", "./secrets/db_password")
+		// Another target falls back to root octocompose/secrets/.
+		resDev, err := secrets.Resolve(cwd, "dev@incus", "./octocompose/secrets/db_password")
 		require.NoError(t, err)
 		require.Equal(t, rootSecret, resDev.Path)
 		require.True(t, resDev.Encrypted)
@@ -57,11 +57,11 @@ func TestResolve(t *testing.T) {
 
 	t.Run("auto-detects plaintext when only plaintext exists", func(t *testing.T) {
 		cwd := t.TempDir()
-		plain := filepath.Join(cwd, "secrets", "api_key")
+		plain := filepath.Join(cwd, "octocompose", "secrets", "api_key")
 		require.NoError(t, os.MkdirAll(filepath.Dir(plain), 0o750))
 		require.NoError(t, os.WriteFile(plain, []byte("plain-secret"), 0o600))
 
-		res, err := secrets.Resolve(cwd, "default@incus", "./secrets/api_key")
+		res, err := secrets.Resolve(cwd, "default@incus", "./octocompose/secrets/api_key")
 		require.NoError(t, err)
 		require.Equal(t, plain, res.Path)
 		require.False(t, res.Encrypted)
@@ -69,13 +69,13 @@ func TestResolve(t *testing.T) {
 
 	t.Run("explicit .age path resolves directly even if plaintext also exists", func(t *testing.T) {
 		cwd := t.TempDir()
-		plain := filepath.Join(cwd, "secrets", "token")
+		plain := filepath.Join(cwd, "octocompose", "secrets", "token")
 		enc := plain + ".age"
 		require.NoError(t, os.MkdirAll(filepath.Dir(plain), 0o750))
 		require.NoError(t, os.WriteFile(plain, []byte("plain"), 0o600))
 		require.NoError(t, os.WriteFile(enc, []byte("enc"), 0o600))
 
-		res, err := secrets.Resolve(cwd, "default@incus", "./secrets/token.age")
+		res, err := secrets.Resolve(cwd, "default@incus", "./octocompose/secrets/token.age")
 		require.NoError(t, err)
 		require.Equal(t, enc, res.Path)
 		require.True(t, res.Encrypted)
@@ -83,18 +83,18 @@ func TestResolve(t *testing.T) {
 
 	t.Run("rejects ambiguous plaintext and .age files", func(t *testing.T) {
 		cwd := t.TempDir()
-		plain := filepath.Join(cwd, "secrets", "password")
+		plain := filepath.Join(cwd, "octocompose", "secrets", "password")
 		enc := plain + ".age"
 		require.NoError(t, os.MkdirAll(filepath.Dir(plain), 0o750))
 		require.NoError(t, os.WriteFile(plain, []byte("plain"), 0o600))
 		require.NoError(t, os.WriteFile(enc, []byte("enc"), 0o600))
 
-		_, err := secrets.Resolve(cwd, "default@incus", "./secrets/password")
+		_, err := secrets.Resolve(cwd, "default@incus", "./octocompose/secrets/password")
 		require.ErrorIs(t, err, secrets.ErrAmbiguousSecret)
 	})
 
 	t.Run("returns ErrNotFound when secret is missing", func(t *testing.T) {
-		_, err := secrets.Resolve(t.TempDir(), "default@incus", "./secrets/missing")
+		_, err := secrets.Resolve(t.TempDir(), "default@incus", "./octocompose/secrets/missing")
 		require.ErrorIs(t, err, secrets.ErrNotFound)
 	})
 
@@ -105,7 +105,7 @@ func TestResolve(t *testing.T) {
 
 	t.Run("target-level ambiguity fails instead of falling back to root", func(t *testing.T) {
 		cwd := t.TempDir()
-		rootEnc := filepath.Join(cwd, "secrets", "pw.age")
+		rootEnc := filepath.Join(cwd, "octocompose", "secrets", "pw.age")
 		targetPlain := filepath.Join(cwd, "octocompose", "targets", "prod@incus", "secrets", "pw")
 		targetEnc := targetPlain + ".age"
 
@@ -115,7 +115,7 @@ func TestResolve(t *testing.T) {
 		require.NoError(t, os.WriteFile(targetPlain, []byte("plain"), 0o600))
 		require.NoError(t, os.WriteFile(targetEnc, []byte("enc"), 0o600))
 
-		_, err := secrets.Resolve(cwd, "prod@incus", "./secrets/pw")
+		_, err := secrets.Resolve(cwd, "prod@incus", "./octocompose/secrets/pw")
 		require.ErrorIs(t, err, secrets.ErrAmbiguousSecret)
 	})
 
@@ -125,13 +125,13 @@ func TestResolve(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(nested), 0o750))
 		require.NoError(t, os.WriteFile(nested, []byte("enc"), 0o600))
 
-		res, err := secrets.Resolve(cwd, "prod@incus", "./secrets/tls/key.pem")
+		res, err := secrets.Resolve(cwd, "prod@incus", "./octocompose/secrets/tls/key.pem")
 		require.NoError(t, err)
 		require.Equal(t, nested, res.Path)
 		require.True(t, res.Encrypted)
 	})
 
-	t.Run("resolves absolute paths and paths outside secrets/", func(t *testing.T) {
+	t.Run("resolves absolute paths and paths outside octocompose/secrets/", func(t *testing.T) {
 		cwd := t.TempDir()
 		outside := filepath.Join(cwd, "certs", "tls.key.age")
 		require.NoError(t, os.MkdirAll(filepath.Dir(outside), 0o750))
@@ -153,9 +153,9 @@ func TestResolve(t *testing.T) {
 
 	t.Run("ignores directories matching secret name", func(t *testing.T) {
 		cwd := t.TempDir()
-		require.NoError(t, os.MkdirAll(filepath.Join(cwd, "secrets", "not_a_file"), 0o750))
+		require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "secrets", "not_a_file"), 0o750))
 
-		_, err := secrets.Resolve(cwd, "", "./secrets/not_a_file")
+		_, err := secrets.Resolve(cwd, "", "./octocompose/secrets/not_a_file")
 		require.ErrorIs(t, err, secrets.ErrNotFound)
 	})
 }
@@ -165,12 +165,12 @@ func TestAgeDecryptAndIdentities(t *testing.T) {
 	require.NoError(t, err)
 
 	cwd := t.TempDir()
-	secretPath := filepath.Join(cwd, "secrets", "db_pass.age")
+	secretPath := filepath.Join(cwd, "octocompose", "secrets", "db_pass.age")
 	require.NoError(t, os.MkdirAll(filepath.Dir(secretPath), 0o750))
 	ciphertext := encryptFor(t, []byte("super-secret-value\n"), id.Recipient())
 	require.NoError(t, os.WriteFile(secretPath, ciphertext, 0o600))
 
-	resolved, err := secrets.Resolve(cwd, "default@incus", "./secrets/db_pass")
+	resolved, err := secrets.Resolve(cwd, "default@incus", "./octocompose/secrets/db_pass")
 	require.NoError(t, err)
 
 	// Missing identity fails with ErrNoIdentities.
@@ -362,11 +362,11 @@ func TestRecipientsEncryptAndGenerateSecret(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, devRecs, 2)
 
-	secPath := filepath.Join(cwd, "secrets", "app_key.age")
+	secPath := filepath.Join(cwd, "octocompose", "secrets", "app_key.age")
 	require.NoError(t, secrets.WriteEncryptedSecret(secPath, []byte("top-secret"), secrets.Recipients(devRecs)))
 
 	// Both ops and dev can decrypt dev@incus secret.
-	resolved, err := secrets.Resolve(cwd, "dev@incus", "./secrets/app_key")
+	resolved, err := secrets.Resolve(cwd, "dev@incus", "./octocompose/secrets/app_key")
 	require.NoError(t, err)
 	p1, err := secrets.ReadSecret(resolved, []age.Identity{idGlobal})
 	require.NoError(t, err)

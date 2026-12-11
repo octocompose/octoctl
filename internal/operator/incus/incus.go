@@ -28,9 +28,7 @@ type Operator struct {
 
 // New constructs an incus-compose operator bound to eng.
 func New(eng *octo.Engine) *Operator {
-	op := &Operator{eng: eng}
-	eng.SetContextResolver(op.ContextName)
-	return op
+	return &Operator{eng: eng}
 }
 
 // Name returns "incus".
@@ -130,10 +128,18 @@ func (o *Operator) targetEnv(target string) ([]string, error) {
 	return []string{"INCUS_REMOTE=" + remote}, nil
 }
 
-// ContextName returns the incus remote for the target, honoring INCUS_REMOTE.
+// ContextName returns the incus remote for the target, honoring INCUS_REMOTE and defaulting to "local".
 func (o *Operator) ContextName(_ context.Context, target string) (string, error) {
 	if envRemote, _ := os.LookupEnv("INCUS_REMOTE"); envRemote != "" {
 		return envRemote, nil
 	}
-	return octo.ReadVar(o.eng.TargetDir(target), "remote")
+	remote, err := octo.ReadVar(o.eng.TargetDir(target), "remote")
+	if err != nil {
+		return "", err
+	}
+	if remote == "" {
+		return "local", nil
+	}
+
+	return remote, nil
 }

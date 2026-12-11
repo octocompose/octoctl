@@ -263,7 +263,7 @@ func discoverRekeySecrets(root *os.Root, opts RekeyOptions) ([]discoveredSecret,
 			return nil, err
 		}
 	} else {
-		err := walkAgeFiles(root, "secrets", seen)
+		err := walkAgeFiles(root, "octocompose/secrets", seen)
 		if err != nil {
 			return nil, err
 		}

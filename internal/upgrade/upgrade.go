@@ -19,12 +19,13 @@ import (
 
 // Options carries what the upgrade command reads.
 type Options struct {
-	Target   string
-	OpName   string
-	CacheDir string
-	Goal     git.Version
-	ChartSel string
-	DryRun   bool
+	Target          string
+	OpName          string
+	CacheDir        string
+	Goal            git.Version
+	ChartSel        string
+	DryRun          bool
+	ContextResolver func(ctx context.Context, target string) (string, error)
 }
 
 // plannedStep is one preflight-rendered upgrade step of one chart.
@@ -53,6 +54,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		Cwd:              eng.Cwd,
 		Target:           opts.Target,
 		GlobalConfigPath: eng.GlobalConfigPath,
+		ContextResolver:  opts.ContextResolver,
 		CacheDir:         opts.CacheDir,
 		DryRun:           true,
 	})
@@ -249,6 +251,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				Cwd:              eng.Cwd,
 				Target:           opts.Target,
 				GlobalConfigPath: eng.GlobalConfigPath,
+				ContextResolver:  opts.ContextResolver,
 				CacheDir:         opts.CacheDir,
 				ChartDirs:        map[string]string{p.chart.Ref: chartDirAt(rp, p, step)},
 				DryRun:           true,
@@ -282,6 +285,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		Cwd:              eng.Cwd,
 		Target:           opts.Target,
 		GlobalConfigPath: eng.GlobalConfigPath,
+		ContextResolver:  opts.ContextResolver,
 		CacheDir:         opts.CacheDir,
 		ChartDirs:        finalDirs,
 		DryRun:           true,

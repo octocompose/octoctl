@@ -67,7 +67,7 @@ values: collabora: {
 }
 
 secrets: collabora_key: {
-	file: *"./secrets/collabora_key" | string
+	file: *"./octocompose/secrets/collabora_key" | string
 	"x-octocompose": generate: "hex:16"
 }
 
@@ -84,7 +84,7 @@ values: clamav: {
 }
 
 secrets: clamav_key: {
-	file: *"./secrets/clamav_key" | string
+	file: *"./octocompose/secrets/clamav_key" | string
 	"x-octocompose": generate: "hex:16"
 }
 
@@ -148,8 +148,8 @@ func TestOctoInitExtensions(t *testing.T) {
 	assert.Contains(t, composeYAML, "domain: cloud.example.com")
 	assert.Contains(t, composeYAML, "domain: office.example.com")
 	assert.NotContains(t, composeYAML, "mirror:")
-	require.FileExists(t, filepath.Join(interactiveDir, "secrets", "collabora_key.age"))
-	require.NoFileExists(t, filepath.Join(interactiveDir, "secrets", "clamav_key.age"))
+	require.FileExists(t, filepath.Join(interactiveDir, "octocompose", "secrets", "collabora_key.age"))
+	require.NoFileExists(t, filepath.Join(interactiveDir, "octocompose", "secrets", "clamav_key.age"))
 
 	// 2. --yes without --ext selects default: true extensions (collabora) and writes CUE format.
 	yesDir := filepath.Join(workDir, "yes-cue")
@@ -164,8 +164,8 @@ func TestOctoInitExtensions(t *testing.T) {
 	cueBytes, err := os.ReadFile(filepath.Join(yesDir, "compose.cue"))
 	require.NoError(t, err)
 	assert.Contains(t, string(cueBytes), "extensions: [\n\t\t\t\t\"collabora\",\n\t\t\t]")
-	require.FileExists(t, filepath.Join(yesDir, "secrets", "collabora_key.age"))
-	require.NoFileExists(t, filepath.Join(yesDir, "secrets", "clamav_key.age"))
+	require.FileExists(t, filepath.Join(yesDir, "octocompose", "secrets", "collabora_key.age"))
+	require.NoFileExists(t, filepath.Join(yesDir, "octocompose", "secrets", "clamav_key.age"))
 
 	// 3. --yes --ext none disables defaults and omits extensions: from compose.yaml.
 	noneDir := filepath.Join(workDir, "none-yaml")
@@ -179,7 +179,7 @@ func TestOctoInitExtensions(t *testing.T) {
 	noneBytes, err := os.ReadFile(filepath.Join(noneDir, "compose.yaml"))
 	require.NoError(t, err)
 	assert.NotContains(t, string(noneBytes), "extensions:")
-	require.NoFileExists(t, filepath.Join(noneDir, "secrets", "collabora_key.age"))
+	require.NoFileExists(t, filepath.Join(noneDir, "octocompose", "secrets", "collabora_key.age"))
 
 	// 4. Repeated --ext flags work together.
 	repDir := filepath.Join(workDir, "rep-yaml")
@@ -193,8 +193,8 @@ func TestOctoInitExtensions(t *testing.T) {
 	repBytes, err := os.ReadFile(filepath.Join(repDir, "compose.yaml"))
 	require.NoError(t, err)
 	assert.Contains(t, string(repBytes), "extensions:\n        - clamav\n        - web/drawio\n")
-	require.FileExists(t, filepath.Join(repDir, "secrets", "clamav_key.age"))
-	require.NoFileExists(t, filepath.Join(repDir, "secrets", "collabora_key.age"))
+	require.FileExists(t, filepath.Join(repDir, "octocompose", "secrets", "clamav_key.age"))
+	require.NoFileExists(t, filepath.Join(repDir, "octocompose", "secrets", "collabora_key.age"))
 
 	// 5. Invalid --ext combinations fail loudly.
 	errStdin := strings.Join([]string{"err-app"}, "\n") + "\n"

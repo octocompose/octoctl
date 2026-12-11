@@ -318,7 +318,7 @@ func TestDocGettingStartedOffline(t *testing.T) {
 		}
 		runner.execCommands(context.Background(), chartCmds)
 		assert.FileExists(t, filepath.Join(dir, "my-penpot", "compose.yaml"))
-		assert.FileExists(t, filepath.Join(dir, "my-penpot", "secrets", "penpot_secret_key.age"))
+		assert.FileExists(t, filepath.Join(dir, "my-penpot", "octocompose", "secrets", "penpot_secret_key.age"))
 	})
 }
 

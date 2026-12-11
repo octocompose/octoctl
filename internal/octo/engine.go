@@ -55,7 +55,7 @@ type Operator interface {
 
 	// ContextName returns the operator's connection context for the target
 	// (incus remote, docker context, podman connection, nerdctl namespace),
-	// honoring env overrides, or "" when unset.
+	// honoring env overrides, or the operator default when unset.
 	ContextName(ctx context.Context, target string) (string, error)
 }
 
@@ -73,8 +73,8 @@ type Engine struct {
 	// the engine itself never imports the renderer. Nil means no render step.
 	RenderFunc RenderFunc
 
-	// contextResolver is set by the operator before Run and resolves the
-	// connection context for feature gating during render.
+	// contextResolver resolves the connection context for feature gating; the
+	// caller sets it from the resolved operator before rendering.
 	contextResolver func(ctx context.Context, target string) (string, error)
 
 	// envSecrets holds decrypted environment: secrets as KEY=VAL entries,
@@ -217,7 +217,7 @@ type RenderResult struct {
 	EnvSecrets  map[string]string
 }
 
-// SetContextResolver registers the operator's context resolver for feature gating.
+// SetContextResolver registers the resolved operator's context resolver for feature gating.
 func (e *Engine) SetContextResolver(f func(ctx context.Context, target string) (string, error)) {
 	e.contextResolver = f
 }
