@@ -6,6 +6,22 @@ secrets, registry rewriting, and a safe upgrade lifecycle on top of the
 Compose runtimes you already run - `incus-compose`, `nerdctl compose`,
 `podman compose`, and `docker compose`.
 
+Start from a signed chart. `octo init` checks the chart out, verifies its SSH
+signatures, prompts for the chart's `values:`, writes the secrets, and lays out
+the deployment:
+
+```bash
+octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r2 ./my-app --yes
+cd my-app && octoctl up -d
+```
+
+`--yes` takes every prompt's default; drop it to answer them yourself, or pass
+`--values <file>`. A chart is optional though - if you already have a
+`compose.yaml`, skip init and run `octoctl up -d`.
+
+Either way `octoctl` renders `builds/<target>@<operator>/<project>/compose.yaml`
+and hands it to the selected engine, and your file stays a plain Compose file:
+
 ```yaml
 name: my-app
 
@@ -14,21 +30,7 @@ x-octocompose:
     - chart: octocompose.dev/apps/penpot/v2.19.5/r2
       values:
         public_uri: https://penpot.example.com
-
-services:
-  web:
-    image: docker.io/penpotapp/frontend:2.5.4
-    ports:
-      - "8080:8080"
 ```
-
-```bash
-octoctl up -d
-```
-
-A plain compose file, running unchanged - `octoctl` renders
-`builds/<target>@<operator>/<project>/compose.yaml` and hands it to the
-selected engine.
 
 ## Why octoctl?
 
@@ -108,20 +110,20 @@ git clone https://github.com/octocompose/octoctl.git && cd octoctl
 go build -o dist/octoctl ./cmd/octoctl   # or: just build
 ```
 
-Then point it at an existing deployment:
+Then initialize a deployment from a signed chart:
+
+```bash
+octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r2 ./my-app --yes
+cd my-app && octoctl up -d
+```
+
+Or point it at the `compose.yaml` you already have:
 
 ```bash
 octoctl up -d                 # render + start via the auto-detected engine
 octoctl ps                    # pass-through to the engine
 octoctl down                  # stop and remove
 octoctl octo config show      # rendered compose.yaml, secrets redacted
-```
-
-Or initialize a deployment from a signed chart:
-
-```bash
-octoctl octo init octocompose.dev/apps/penpot ./my-penpot
-cd my-penpot && octoctl up
 ```
 
 ## Development

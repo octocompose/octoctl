@@ -22,6 +22,26 @@ secrets, registry and Git repo rewriting, and a safe stepped upgrade lifecycle
 on top of the Compose runtimes you already use - `incus-compose`,
 `nerdctl compose`, `podman compose`, and `docker compose`.
 
+Start from a signed chart. `octo init` checks the chart out, verifies its SSH
+signatures, prompts for the chart's `values:`, writes the secrets, and lays out
+the deployment:
+
+```bash
+octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r2 ./my-penpot --yes
+cd my-penpot && octoctl up -d
+```
+
+`--yes` takes every prompt's default; drop it to answer the chart's `values:`
+yourself. A chart is optional though - if you already have a `compose.yaml`,
+skip init:
+
+```bash
+octoctl up -d
+```
+
+Either way you end up with a standard Compose file, running unchanged - here
+with a few answers filled in:
+
 ```yaml
 name: my-penpot
 
@@ -31,18 +51,14 @@ x-octocompose:
       values:
         public_uri: https://penpot.example.com
         smtp:
+          enabled: true
           host: mail.example.com
           from: penpot@example.com
 ```
 
-```bash
-octoctl up -d
-```
-
-A standard Compose file, running unchanged. `octoctl` compiles charts, overlays,
-registry rewrites, and secrets into a self-contained directory at
-`builds/<name>@<operator>/<project>/` and hands the generated `compose.yaml`
-directly to the selected Compose engine.
+`octoctl` compiles charts, overlays, registry rewrites, and secrets into a
+self-contained directory at `builds/<name>@<operator>/<project>/` and hands the
+generated `compose.yaml` directly to the selected Compose engine.
 
 ```mermaid
 flowchart LR
@@ -74,12 +90,13 @@ Everything except `octoctl octo ...` and the leading `-t/--target` and
 `down`, `logs -f`, `exec`, `run --rm -- bash`, and top-level
 `--help`/`--version`. See the [CLI Reference](/cli-reference).
 
-### Standalone or chart-backed
+### Chart-backed or standalone
 
-`x-octocompose.charts` is optional. Point `octoctl` at a plain `compose.yaml` to
+Add a signed CUE chart when you want versioned vendor stacks with typed
+`values:` schemas - `octo init` writes the `x-octocompose.charts` block for you.
+`x-octocompose.charts` is optional: point `octoctl` at a plain `compose.yaml` to
 get `.age` secrets, per-engine `<stem>.<operator>.yaml` overlays, and
-`registries.rewrite` immediately. Add a signed CUE chart when you want versioned
-vendor stacks with typed `values:` schemas. See [Configuration](/configuration).
+`registries.rewrite` immediately. See [Configuration](/configuration).
 
 ### Multi-engine and multi-target
 
@@ -104,26 +121,26 @@ releases, preflight-rendering every step before touching a single container. See
 
 ## Quick Start
 
-See [Getting Started](/getting-started) for building from source, running a
-standalone stack, and initializing a chart-backed deployment.
+See [Getting Started](/getting-started) for building from source, initializing
+a chart-backed deployment, and running a standalone stack.
 
 ```bash
-# Standalone stack
+# From a signed chart (writes compose.yaml, targets, and secrets)
+octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r2 ./my-penpot --yes
+cd my-penpot && octoctl up -d
+
+# Standalone: a plain compose.yaml is enough
 octoctl up -d
 octoctl ps
 octoctl octo config show
 octoctl down
-
-# Chart-backed deployment
-octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r1 ./my-penpot
-cd my-penpot && octoctl up -d
 ```
 
 ## Documentation map
 
 | Section                                         | What it covers                                                               |
 | ----------------------------------------------- | ---------------------------------------------------------------------------- |
-| [Getting Started](/getting-started)             | Building `octoctl`, standalone and chart-backed walkthroughs                 |
+| [Getting Started](/getting-started)             | Building `octoctl`, chart-backed and standalone walkthroughs                  |
 | [CLI Reference](/cli-reference)                 | Command routing, global flags, and every `octoctl octo` command              |
 | [Configuration](/configuration)                 | File discovery, `x-octocompose`, overlays, `compose.cue`, and rewrites       |
 | [Operators and Targets](/operators-and-targets) | Engine drivers, 5-step resolution, target vars, and remote engines           |

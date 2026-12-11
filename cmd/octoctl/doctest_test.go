@@ -297,7 +297,8 @@ func TestDocGettingStartedOffline(t *testing.T) {
 
 		dir := t.TempDir()
 		project := "octoctl-doc-penpot-" + randHex(4)
-		// Prompts: trust signers, format, project name, docker context, prefix, public_uri, smtp.host, smtp.from.
+		// Prompts: trust signers, format, project name, docker context, prefix,
+		// public_uri, then admin_console, mcp, exporter and smtp.enabled (default no).
 		stdin := strings.Join([]string{
 			"y",
 			"yaml",
@@ -305,8 +306,10 @@ func TestDocGettingStartedOffline(t *testing.T) {
 			"",
 			"",
 			"https://penpot.example.com",
-			"mail.example.com",
-			"penpot@example.com",
+			"",
+			"",
+			"",
+			"",
 		}, "\n") + "\n"
 
 		runner := &docRunner{
@@ -381,8 +384,10 @@ func TestE2EDocGettingStarted(t *testing.T) {
 					"",
 					"",
 					"https://penpot.example.com",
-					"mail.example.com",
-					"penpot@example.com",
+					"",
+					"",
+					"",
+					"",
 				}, "\n") + "\n"
 
 				runHeavy := os.Getenv(envE2EHeavy) != ""
