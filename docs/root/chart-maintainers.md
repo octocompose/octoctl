@@ -76,7 +76,7 @@ This creates:
 - `cue.mod/module.cue` - CUE module root so `cue vet`, `cue fmt`, and CUE LSP
   work natively
 - `signers/` - populated with your local Git `user.signingkey` if configured
-- `library/` - mutable reusable service tracks (`<name>/<track>/<name>.cue`)
+- `packages/library/` - mutable reusable service tracks (`<name>/<track>/<name>.cue`)
 - `apps/` - immutable deployable app charts (`<name>/<semver>/r<N>/`)
 
 ### New app chart
@@ -183,7 +183,7 @@ values: {
 
 ### `services.cue` and engine-specific files
 
-App charts import shared building blocks from `library/<name>/<track>/`. Because
+App charts import shared building blocks from `packages/library/<name>/<track>/`. Because
 the trailing directory segment (`v15`, `v8`, `v18-alpine`) differs from the
 package name, include the `:pkg` qualifier:
 
@@ -191,8 +191,8 @@ package name, include the `:pkg` qualifier:
 package myapp
 
 import (
-	pg "github.com/octocompose/charts/library/postgres/v15:postgres"
-	vk "github.com/octocompose/charts/library/valkey/v8:valkey"
+	pg "github.com/octocompose/charts/packages/library/postgres/v15:postgres"
+	vk "github.com/octocompose/charts/packages/library/valkey/v8:valkey"
 )
 
 secrets: {
@@ -406,7 +406,7 @@ octoctl octo chart push charts/apps/penpot/v2.19.5/r2
 
 ### Publishing a whole monorepo
 
-Changes that span apps - a `library/` bump, a new signer, a `packages/` update -
+Changes that span apps - a `packages/library/` bump, a new signer, a `packages/` update -
 are pushed as one partitioned batch, pointed at the monorepo root (or any
 directory inside it):
 

@@ -216,7 +216,7 @@ language: {
 	version: "v0.18.0"
 }
 `)
-	writeFile(t, filepath.Join(root, "library", "postgres", "v15", "postgres.cue"), `
+	writeFile(t, filepath.Join(root, "packages", "library", "postgres", "v15", "postgres.cue"), `
 package postgres
 
 #Service: {
@@ -249,7 +249,7 @@ values: {
 	writeFile(t, filepath.Join(appDir, "services.cue"), `
 package penpot
 
-import pg "github.com/octocompose/charts/library/postgres/v15:postgres"
+import pg "github.com/octocompose/charts/packages/library/postgres/v15:postgres"
 
 secrets: {
 	postgres_password: {
@@ -1260,7 +1260,7 @@ language: {
 	version: "v0.18.0"
 }
 `)
-	writeFile(t, filepath.Join(root, "library", "clamav", "v1", "clamav.cue"), `
+	writeFile(t, filepath.Join(root, "packages", "library", "clamav", "v1", "clamav.cue"), `
 package clamav
 
 #Service: {
@@ -1342,7 +1342,7 @@ services: collabora: "x-incus": profiles: ["collabora"]
 	writeFile(t, filepath.Join(appDir, "extensions", "clamav", "clamav.cue"), `
 package opencloud
 
-import cl "github.com/octocompose/charts/library/clamav/v1:clamav"
+import cl "github.com/octocompose/charts/packages/library/clamav/v1:clamav"
 
 _opencloudVolumes: clamav: "clamav-socket:/var/run/clamav"
 _opencloudServices: antivirus: true

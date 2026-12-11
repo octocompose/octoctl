@@ -160,8 +160,8 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 		return err
 	}
 
-	// Whole-module vet at the tip: library/, packages/, and cross-package
-	// imports are not covered by the per-version checks above. The cache clone
+	// Whole-module vet at the tip: packages/library/, other packages, and
+	// cross-package imports are not covered by the per-version checks above. The cache clone
 	// is sparse, so materialize the full tree first.
 	err = git.CheckoutFull(ctx, repoDir, headRev)
 	if err != nil {

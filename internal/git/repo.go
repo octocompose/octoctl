@@ -213,7 +213,7 @@ func syncRepo(ctx context.Context, cacheDir string, repo string, cloneURL string
 	return repoDir, branch, sha.Hash().String(), nil
 }
 
-// Checkout detaches repoDir at revision with a sparse checkout of cue.mod, signers, library, their module-root counterparts, and extraPaths.
+// Checkout detaches repoDir at revision with a sparse checkout of cue.mod, signers, packages/library, their module-root counterparts, and extraPaths.
 func Checkout(ctx context.Context, repoDir string, revision string, extraPaths ...string) error {
 	return cacheOpErr(repoDir, func(c *Cache) error { return c.Checkout(ctx, revision, extraPaths...) })
 }
@@ -224,7 +224,12 @@ func Checkout(ctx context.Context, repoDir string, revision string, extraPaths .
 func (c *Cache) Checkout(ctx context.Context, revision string, extraPaths ...string) error {
 	paths := []string{shared.CueModDir, shared.SignersDir, shared.LibraryDir, shared.FeaturesDir}
 	for _, prefix := range ModuleRootPrefixes {
-		paths = append(paths, prefix+"/cue.mod", prefix+"/signers", prefix+"/library", prefix+"/features")
+		paths = append(paths,
+			prefix+"/"+shared.CueModDir,
+			prefix+"/"+shared.SignersDir,
+			prefix+"/"+shared.LibraryDir,
+			prefix+"/"+shared.FeaturesDir,
+		)
 	}
 	for _, p := range extraPaths {
 		cleaned := strings.Trim(filepath.ToSlash(p), "/")

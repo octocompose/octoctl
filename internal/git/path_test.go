@@ -22,9 +22,10 @@ func TestParseChartPath(t *testing.T) {
 		{rel: "apps/a/b/c/v2.5.4/r10", wantKind: "apps", wantDir: "apps/a/b/c", wantVer: git.Version{Semver: "v2.5.4", Revision: 10}, wantOK: true},
 		{rel: "apps/x/v1.0.0/r1/examples/y/compose.yaml", wantKind: "apps", wantDir: "apps/x", wantVer: git.Version{Semver: "v1.0.0", Revision: 1}, wantOK: true},
 		{rel: "apps/vendor/x/v2.0.0-beta.1/r2/extensions/y/a.cue", wantKind: "apps", wantDir: "apps/vendor/x", wantVer: git.Version{Semver: "v2.0.0-beta.1", Revision: 2}, wantOK: true},
-		{rel: "library/apps-like/v1.0.0/r1", wantKind: "library", wantDir: "library/apps-like", wantVer: git.Version{Semver: "v1.0.0", Revision: 1}, wantOK: true},
+		{rel: "packages/library/apps-like/v1.0.0/r1", wantKind: "library", wantDir: "packages/library/apps-like", wantVer: git.Version{Semver: "v1.0.0", Revision: 1}, wantOK: true},
+		{rel: "packages/library/postgres/v15/postgres.cue", wantOK: false},
+		{rel: "packages/library/vendor/postgres/v15/postgres.cue", wantOK: false},
 		{rel: "library/postgres/v15/postgres.cue", wantOK: false},
-		{rel: "library/vendor/postgres/v15/postgres.cue", wantOK: false},
 		{rel: "apps/x", wantOK: false},
 		{rel: "apps/x/v1.0.0", wantOK: false},
 		{rel: "apps/x/v1.0.0/foo", wantOK: false},
@@ -51,20 +52,21 @@ func TestParseChartPath(t *testing.T) {
 func TestChartVersionPathRoundTrip(t *testing.T) {
 	tests := []struct {
 		kind     string
+		kindDir  string
 		chartDir string
 		ver      git.Version
 	}{
-		{kind: "apps", chartDir: "x", ver: git.Version{Semver: "v1.0.0", Revision: 1}},
-		{kind: "apps", chartDir: "vendor/x", ver: git.Version{Semver: "v2.5.4", Revision: 10}},
-		{kind: "library", chartDir: "postgres", ver: git.Version{Semver: "v15.3.0", Revision: 2}},
+		{kind: "apps", kindDir: shared.AppsDir, chartDir: "x", ver: git.Version{Semver: "v1.0.0", Revision: 1}},
+		{kind: "apps", kindDir: shared.AppsDir, chartDir: "vendor/x", ver: git.Version{Semver: "v2.5.4", Revision: 10}},
+		{kind: "library", kindDir: shared.LibraryDir, chartDir: "postgres", ver: git.Version{Semver: "v15.3.0", Revision: 2}},
 	}
 
 	for _, tc := range tests {
-		p := shared.ChartVersionPath(tc.kind, tc.chartDir, tc.ver)
+		p := shared.ChartVersionPath(tc.kindDir, tc.chartDir, tc.ver)
 		kind, chartDir, ver, ok := git.ParseChartPath(p)
 		require.True(t, ok, "ParseChartPath(%q) failed", p)
 		require.Equal(t, tc.kind, kind)
-		require.Equal(t, tc.kind+"/"+tc.chartDir, chartDir)
+		require.Equal(t, tc.kindDir+"/"+tc.chartDir, chartDir)
 		require.Equal(t, tc.ver, ver)
 	}
 }

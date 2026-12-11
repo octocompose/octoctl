@@ -13,9 +13,17 @@ import (
 
 // Chart-repo layout directory names.
 const (
-	AppsDir             = "apps"
-	FeaturesDir         = "features"
-	LibraryDir          = "library"
+	AppsDir     = "apps"
+	FeaturesDir = "features"
+
+	// PackagesDir holds the chart kinds that are not apps, so the tree mirrors
+	// the module paths charts import (github.com/<owner>/<repo>/packages/...).
+	PackagesDir = "packages"
+
+	// LibraryDir is the library kind's repo-relative directory: mutable
+	// reusable tracks live at packages/library/<name>/<track>/<name>.cue.
+	LibraryDir = PackagesDir + "/library"
+
 	SignersDir          = "signers"
 	CueModDir           = "cue.mod"
 	PublishBranchPrefix = "octo/"
@@ -53,9 +61,11 @@ func (v Version) Major() string {
 	return semver.Major(v.Semver)
 }
 
-// ChartVersionPath returns the repo-relative path apps/<name>/<semver>/r<N>.
-func ChartVersionPath(kind string, chartDir string, ver Version) string {
-	return path.Join(kind, chartDir, ver.String())
+// ChartVersionPath returns the repo-relative path of a chart version, where
+// kindDir is the kind's directory (shared.AppsDir for apps, shared.LibraryDir
+// for library tracks) and chartDir is the chart directory relative to it.
+func ChartVersionPath(kindDir string, chartDir string, ver Version) string {
+	return path.Join(kindDir, chartDir, ver.String())
 }
 
 // PublishBranch returns the publish branch name octo/<gitPath>.

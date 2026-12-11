@@ -113,7 +113,7 @@ func chartInitCommand(eng *octo.Engine) *cli.Command {
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:  "repo",
-				Usage: "Scaffold a charts monorepo root (cue.mod/, signers/, library/, apps/)",
+				Usage: "Scaffold a charts monorepo root (cue.mod/, signers/, packages/library/, apps/)",
 			},
 			&cli.BoolFlag{
 				Name:  "vendor",

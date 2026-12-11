@@ -15,7 +15,7 @@ func TestCheckExampleChartRefs(t *testing.T) {
 	})
 
 	t.Run("other repo ref with version passes", func(t *testing.T) {
-		require.NoError(t, checkExampleChartRefs([]string{"example.com/other/charts/library/redis@v7.0.0/r1"}, expected))
+		require.NoError(t, checkExampleChartRefs([]string{"example.com/other/charts/packages/library/redis@v7.0.0/r1"}, expected))
 	})
 
 	t.Run("bare ref is rejected", func(t *testing.T) {

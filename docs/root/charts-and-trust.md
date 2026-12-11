@@ -61,7 +61,7 @@ charts/
   signers/                          # root trust dir, one .pub file per key
     jochumdev/
       yubikey-1.pub
-  library/                          # mutable tracks: <name>/<track>/<name>.cue
+  packages/library/                 # mutable tracks: <name>/<track>/<name>.cue
     postgres/{v15,v18-alpine,latest}/
     redis/{v7,latest}/
   apps/                             # strictly immutable (<semver>/r<N>)
@@ -78,7 +78,7 @@ charts/
           compose.yaml            # full deployment, for extensions/octoctl/multi-chart
 ```
 
-- **Fixed kind segments, free depth below:** `apps/` and `library/` are the
+- **Fixed kind segments, free depth below:** `apps/` and `packages/library/` are the
   only fixed path segments; below them any depth is allowed, and a release is
   the directory ending in `<semver>/r<N>` (e.g. `apps/vendor/immich/v3.4.2/r1`).
 - **Two-level `<semver>/r<N>` versioning:** Parent directories are pure SemVer
@@ -87,11 +87,11 @@ charts/
 - **Strict immutability:** Already-released directories under `apps/` are never
   modified - always bump to `r<N+1>` (or a new SemVer) using
   `octoctl octo chart version`. Enforced by `octo chart push`,
-  `octo chart merge`, and CI. Reusable tracks under `library/<name>/<track>/`
+  `octo chart merge`, and CI. Reusable tracks under `packages/library/<name>/<track>/`
   are updated in place for drop-in patch bumps; deployments remain isolated by
   their pinned Git commit SHA.
 - **Native CUE imports:** Because the repo root is a standard CUE module, apps
-  import `library/<name>/<track>/` directly, and `cue vet` / CUE LSP work out of
+  import `packages/library/<name>/<track>/` directly, and `cue vet` / CUE LSP work out of
   the box.
 
 ## Vendor repo layout (`octo/`)
@@ -108,7 +108,7 @@ immich/
       module.cue                    # module: "github.com/immich-app/immich/octo"
     signers/                        # trust anchor, sibling of cue.mod
       <name>/<key>.pub
-    library/                        # optional own tracks (same-module imports)
+    packages/library/               # optional own tracks (same-module imports)
     apps/<app>/vX/rN/               # optional multi-app layout
     v3.4.2/r1/                      # single-app layout
       chart.cue

@@ -1,6 +1,6 @@
 package demo
 
-import "example.com/team/charts/library/postgres/v15:postgres"
+import "example.com/team/charts/packages/library/postgres/v15:postgres"
 
 services: {
 	db: postgres.#Service

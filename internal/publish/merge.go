@@ -321,9 +321,10 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 	}
 	if len(libChanges) > 0 {
 		libTrackSet := make(map[string]struct{})
-		trackDepth := 3 // <modPrefix>/library/<pkg>/<track>
+		// <modPrefix>/<library dir>/<pkg>/<track>
+		trackDepth := len(strings.Split(shared.LibraryDir, "/")) + 2
 		if modPrefix != "" {
-			trackDepth = 4
+			trackDepth++
 		}
 		for _, e := range libChanges {
 			parts := strings.Split(e.path, "/")
@@ -553,7 +554,7 @@ func splitNonEmpty(in []string) []string {
 
 func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string, fetchHead string, isFF bool, modPrefix string) ([]string, error) {
 	// Monorepos keep chart versions under apps/; vendor repos under the
-	// module root itself (octo/vX/rN), excluding cue.mod/signers/library.
+	// module root itself (octo/vX/rN), excluding cue.mod/signers/library packages.
 	pathspec := shared.AppsDir
 	if modPrefix != "" {
 		pathspec = modPrefix
@@ -563,7 +564,7 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 		return nil, err
 	}
 
-	skipPrefixes := []string{"cue.mod/", "signers/", "library/"}
+	skipPrefixes := []string{shared.CueModDir + "/", shared.SignersDir + "/", shared.LibraryDir + "/"}
 	if modPrefix != "" {
 		for i, p := range skipPrefixes {
 			skipPrefixes[i] = modPrefix + "/" + p

@@ -300,11 +300,11 @@ meta: {
 	// Publish library/postgres/v15 first so apps can import it.
 	testutil.RunGit(t, f.contribRepo, "fetch", "origin")
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-pg-lib", "origin/main")
-	pgLibDir := filepath.Join(f.contribRepo, "library", "postgres", "v15")
+	pgLibDir := filepath.Join(f.contribRepo, "packages", "library", "postgres", "v15")
 	require.NoError(t, os.MkdirAll(pgLibDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(pgLibDir, "postgres.cue"),
 		[]byte("package postgres\n#Service: { image: *\"docker.io/library/postgres:15.8\" | string, ... }\n"), 0o600))
-	testutil.RunGit(t, f.contribRepo, "add", "library/postgres/v15")
+	testutil.RunGit(t, f.contribRepo, "add", "packages/library/postgres/v15")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(postgres): add library v15")
 	pushPRBranch(t, f.contribRepo, 69, "pr-pg-lib")
 	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "69")
@@ -318,7 +318,7 @@ meta: {
 	require.NoError(t, os.WriteFile(filepath.Join(libAppDir, "chart.cue"),
 		[]byte("package libext\nmeta: name: \"libext\"\nservices: app: image: \"nginx:1.27\"\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(libAppDir, "extensions", "db", "db.cue"),
-		[]byte("package libext\nimport pg \"github.com/octocompose/charts/library/postgres/v15:postgres\"\nservices: db: pg.#Service & { restart: \"always\" }\n"), 0o600))
+		[]byte("package libext\nimport pg \"github.com/octocompose/charts/packages/library/postgres/v15:postgres\"\nservices: db: pg.#Service & { restart: \"always\" }\n"), 0o600))
 	testutil.RunGit(t, f.contribRepo, "add", "apps/libext")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(libext): add extension importing library/postgres")
 	pushPRBranch(t, f.contribRepo, 71, "pr-ext-lib")
@@ -328,9 +328,9 @@ meta: {
 	// Now submit a PR updating library/postgres/v15 with a conflicting constraint -> validateAllApps catches the broken extension!
 	testutil.RunGit(t, f.contribRepo, "fetch", "origin")
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-break-lib", "origin/main")
-	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "library", "postgres", "v15", "postgres.cue"),
+	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "packages", "library", "postgres", "v15", "postgres.cue"),
 		[]byte("package postgres\n#Service: { image: *\"docker.io/library/postgres:15.9\" | string, restart: \"no\" }\n"), 0o600))
-	testutil.RunGit(t, f.contribRepo, "add", "library/postgres/v15")
+	testutil.RunGit(t, f.contribRepo, "add", "packages/library/postgres/v15")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(postgres): breaking library update")
 	pushPRBranch(t, f.contribRepo, 72, "pr-break-lib")
 

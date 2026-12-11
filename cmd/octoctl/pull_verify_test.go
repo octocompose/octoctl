@@ -261,7 +261,7 @@ func TestOctoVerifyDirLocalVet(t *testing.T) {
 	require.Contains(t, out, "module vets clean, 1 chart versions valid")
 
 	// Broken library cross-file reference fails the vet, naming the package.
-	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "library", "broken.cue"), []byte("package library\n\nx: missingField\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "packages", "library", "broken.cue"), []byte("package library\n\nx: missingField\n"), 0o600))
 	_, err = runOcto(repoDir, "verify", "--dir", repoDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "library")
