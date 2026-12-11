@@ -170,6 +170,50 @@ chmod 600 ~/.config/octocompose/identities/yubikey.key
 - Put `AGE-PLUGIN-YUBIKEY-...` only in `~/.config/octocompose/identities/`,
   where it is used solely during decryption (`octoctl up`).
 
+## Editing secrets
+
+`octoctl octo secrets edit <name>` sets one secret in place. Everything on
+disk stays `.age`, stays inside the deployment, and plaintext never reaches
+stdout, logs, or disk outside a `0600` editor temp file:
+
+```bash
+echo -n 'hunter2' | octoctl octo secrets edit db_password   # pipe overwrites
+octoctl octo secrets edit db_password                     # terminal -> $VISUAL/$EDITOR
+printf 'tok' | octoctl octo secrets edit --create extra     # new secret
+```
+
+- **Pipe mode:** any non-terminal stdin (including `/dev/null`) is read as the
+  value. Exactly one trailing newline (and a `\r` before it) is stripped, so
+  `echo 'x'` and `printf 'x'` write the same value; `"x\n\n"` keeps one
+  newline. Empty input is an error and never opens an editor.
+- **Editor mode:** a terminal opens `$VISUAL`, `$EDITOR`, or `--editor` on the
+  decrypted current value (an unreadable or corrupt file warns and opens an
+  empty buffer, so a damaged secret is repairable). Saving the buffer
+  unchanged reports `unchanged` and writes nothing. Editors that fork must
+  wait, e.g. `code --wait`; a forked editor reads as unchanged.
+- **Addressing:** the rendered top-level `secrets.<name>` decides where the
+  value lands - a `file:` secret edits that path (repo-relative), a managed
+  `environment:` secret (with `x-octocompose`) edits `secrets/<name>`, while
+  unmanaged `environment:`, `external: true`, and source-less entries are
+  refused. An explicit `-t <target>` scopes the edit to
+  `octocompose/targets/<target>/secrets/<name>` only - it never edits or
+  shadows the root file.
+- **`.age` only:** a secret that resolves to a plaintext file is refused;
+  octoctl manages `.age`. Names are Compose secret keys (`[A-Za-z0-9._-]+`, no
+  leading dot, no `.age` suffix); anything else errors.
+- **`--create`:** writes `.age` at the addressed path (`secrets/<name>.age`
+  for undeclared names) and refuses with an error when a file already exists
+  there, so it neither shadows nor clobbers. Without `--create`, a missing
+  file is an error naming the path.
+- **`--verify`** decrypts the fresh ciphertext with the base identities only
+  (excluding `-i` extras) before writing; **`--dry-run`** encrypts in memory
+  and changes nothing; **`--json`** emits a structured result in every state,
+  including `unchanged` and dry-run.
+
+After editing, `up`/`render` pick the new value up; `start`/`restart` reuse the
+cached build, so the previous plaintext copy survives under
+`builds/<target>/<project>/secrets/` until the next render.
+
 ## Rotating keys and re-encrypting secrets
 
 When you add or revoke a recipient key, rotate identities, or migrate to

@@ -189,6 +189,24 @@ func loadIdentitiesDir(dir string) ([]age.Identity, error) {
 	return identities, nil
 }
 
+// LoadIdentityFiles loads additional identity files (e.g. --identity extras).
+func LoadIdentityFiles(paths []string) ([]age.Identity, error) {
+	var identities []age.Identity
+	for _, rawPath := range paths {
+		trimmed := strings.TrimSpace(rawPath)
+		if trimmed == "" {
+			continue
+		}
+		expanded := expandHome(trimmed)
+		ids, err := loadIdentityFile(expanded, false)
+		if err != nil {
+			return nil, fmt.Errorf("loading identity %s: %w", expanded, err)
+		}
+		identities = append(identities, ids...)
+	}
+	return identities, nil
+}
+
 func loadIdentityFile(path string, optional bool) ([]age.Identity, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

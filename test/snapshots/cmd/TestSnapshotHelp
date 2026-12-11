@@ -20,7 +20,7 @@ OctoCompose commands:
   octoctl octo config validate [--json]        Validate compose file and chart schema
   octoctl octo config show                     Render merged compose.yaml (secrets redacted)
   octoctl octo config diff                     Diff rendered compose.yaml against last build
-  octoctl octo secrets rekey|generate-identity  Re-encrypt .age secrets, or generate an age identity
+  octoctl octo secrets edit|rekey|generate-identity  Set or re-encrypt .age secrets, or generate an age identity
   octoctl octo trust add|remove|list           Manage trusted SSH signers per chart repo
   octoctl octo chart init [--repo] <dir>       Scaffold a new chart (or charts monorepo root)
   octoctl octo chart version <from> [new-ver]  Copy an existing chart version to a new revision/version (prompts when omitted)

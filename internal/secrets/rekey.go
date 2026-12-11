@@ -86,18 +86,9 @@ func Rekey(opts RekeyOptions) (RekeyResult, error) {
 		return RekeyResult{}, err
 	}
 
-	var extraIDs []age.Identity
-	for _, rawPath := range opts.ExtraIdentities {
-		trimmed := strings.TrimSpace(rawPath)
-		if trimmed == "" {
-			continue
-		}
-		expanded := expandHome(trimmed)
-		ids, loadErr := loadIdentityFile(expanded, false)
-		if loadErr != nil {
-			return RekeyResult{}, fmt.Errorf("loading identity %s: %w", expanded, loadErr)
-		}
-		extraIDs = append(extraIDs, ids...)
+	extraIDs, err := LoadIdentityFiles(opts.ExtraIdentities)
+	if err != nil {
+		return RekeyResult{}, err
 	}
 
 	decryptIDs := make([]age.Identity, 0, len(baseIDs)+len(extraIDs))
@@ -240,7 +231,7 @@ func discoverRekeySecrets(root *os.Root, opts RekeyOptions) ([]discoveredSecret,
 
 	if len(opts.Paths) > 0 {
 		for _, raw := range opts.Paths {
-			rel, normErr := normalizeRekeyPath(opts.Cwd, raw)
+			rel, normErr := normalizeSecretPath(opts.Cwd, raw)
 			if normErr != nil {
 				return nil, normErr
 			}
@@ -258,7 +249,7 @@ func discoverRekeySecrets(root *os.Root, opts RekeyOptions) ([]discoveredSecret,
 			if !strings.HasSuffix(rel, ".age") {
 				return nil, fmt.Errorf("secret path %s must end in .age", rel)
 			}
-			target, label := inferSecretScope(rel)
+			target, label := SecretScope(rel)
 			seen[rel] = discoveredSecret{
 				relPath:     rel,
 				scopeTarget: target,
@@ -321,7 +312,7 @@ func walkAgeFiles(root *os.Root, relDir string, seen map[string]discoveredSecret
 		}
 		rel := filepath.ToSlash(p)
 		if d.IsDir() {
-			if isForbiddenRekeyDir(rel) {
+			if isForbiddenSecretDir(rel) {
 				return fs.SkipDir
 			}
 			return nil
@@ -329,7 +320,7 @@ func walkAgeFiles(root *os.Root, relDir string, seen map[string]discoveredSecret
 		if !strings.HasSuffix(d.Name(), ".age") {
 			return nil
 		}
-		target, label := inferSecretScope(rel)
+		target, label := SecretScope(rel)
 		seen[rel] = discoveredSecret{
 			relPath:     rel,
 			scopeTarget: target,
@@ -339,7 +330,39 @@ func walkAgeFiles(root *os.Root, relDir string, seen map[string]discoveredSecret
 	})
 }
 
-func normalizeRekeyPath(cwd string, raw string) (string, error) {
+// ErrOutsideDeployment reports a path that escapes the deployment directory,
+// lands in a protected directory, or traverses a symlink.
+var ErrOutsideDeployment = errors.New("path outside deployment")
+
+// EnsureInsideDeployment rejects p when it resolves outside cwd, inside
+// builds/ or .git/, or behind a symlink. Relative paths resolve against cwd.
+// Symlinks are a no-go for the whole deployment.
+func EnsureInsideDeployment(cwd string, p string) error {
+	abs := p
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(cwd, p)
+	}
+
+	rel, err := filepath.Rel(cwd, abs)
+	if err != nil {
+		return fmt.Errorf("%w: %s", ErrOutsideDeployment, abs)
+	}
+	relSlash := filepath.ToSlash(rel)
+	if relSlash == ".." || strings.HasPrefix(relSlash, "../") {
+		return fmt.Errorf("%w: %s", ErrOutsideDeployment, abs)
+	}
+	if isForbiddenSecretDir(relSlash) {
+		return fmt.Errorf("%w: %s is inside a protected directory", ErrOutsideDeployment, abs)
+	}
+
+	err = rejectSymlinkComponents(cwd, relSlash)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrOutsideDeployment, err)
+	}
+	return nil
+}
+
+func normalizeSecretPath(cwd string, raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", fmt.Errorf("empty secret path")
@@ -359,27 +382,49 @@ func normalizeRekeyPath(cwd string, raw string) (string, error) {
 		return "", err
 	}
 
+	err = EnsureInsideDeployment(absCwd, absPath)
+	if err != nil {
+		return "", fmt.Errorf("path %q: %w", raw, err)
+	}
+
 	rel, err := filepath.Rel(absCwd, absPath)
 	if err != nil {
 		return "", err
 	}
-	rel = filepath.ToSlash(rel)
-	if rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", fmt.Errorf("path %q escapes deployment directory", raw)
-	}
-	if isForbiddenRekeyDir(rel) {
-		return "", fmt.Errorf("path %q is inside a protected directory", raw)
-	}
 
-	return rel, nil
+	return filepath.ToSlash(rel), nil
 }
 
-func isForbiddenRekeyDir(rel string) bool {
+func isForbiddenSecretDir(rel string) bool {
 	return rel == "builds" || strings.HasPrefix(rel, "builds/") ||
 		rel == ".git" || strings.HasPrefix(rel, ".git/")
 }
 
-func inferSecretScope(rel string) (string, string) {
+// rejectSymlinkComponents refuses a path that traverses a symlink. Symlinks are
+// a no-go for the whole deployment.
+func rejectSymlinkComponents(root string, rel string) error {
+	cur := root
+	for _, part := range strings.Split(rel, "/") {
+		if part == "" {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("traverses symlink %s", cur)
+		}
+	}
+	return nil
+}
+
+// SecretScope derives the target and scope label from a cwd-relative secret path.
+func SecretScope(rel string) (string, string) {
 	rest, ok := strings.CutPrefix(rel, "octocompose/targets/")
 	if !ok {
 		return "", "root"

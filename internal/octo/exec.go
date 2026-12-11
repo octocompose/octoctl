@@ -120,22 +120,16 @@ func HasEnvSecrets(composeFile string) (bool, error) {
 		return false, fmt.Errorf("reading %s: %w", composeFile, err)
 	}
 
-	var doc yaml.Node
-	err = yaml.Unmarshal(data, &doc)
+	secrets, err := parseSecretsMap(data)
 	if err != nil {
 		return false, fmt.Errorf("parsing %s: %w", composeFile, err)
 	}
-	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return false, nil
-	}
-
-	secrets := yamlMapVal(doc.Content[0], "secrets")
-	if secrets == nil || secrets.Kind != yaml.MappingNode {
+	if secrets == nil {
 		return false, nil
 	}
 	for i := 0; i+1 < len(secrets.Content); i += 2 {
-		env := yamlMapVal(secrets.Content[i+1], "environment")
-		if env != nil && env.Kind == yaml.ScalarNode && strings.TrimSpace(env.Value) != "" {
+		kind, _ := classifySecret(secrets.Content[i+1])
+		if kind == SecretEnvManaged || kind == SecretEnvUnmanaged {
 			return true, nil
 		}
 	}

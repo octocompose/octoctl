@@ -40,6 +40,9 @@ var ErrUnknownExtension = errors.New("unknown chart extension")
 // ErrSecretSourceConflict reports a secret declaring both file and environment sources.
 var ErrSecretSourceConflict = errors.New("secret declares both file and environment sources")
 
+// ErrSecretOutsideDeployment reports a secret file path that resolves outside the deployment, into a protected directory, or behind a symlink.
+var ErrSecretOutsideDeployment = secrets.ErrOutsideDeployment
+
 // Options configures a render.Build invocation.
 type Options struct {
 	Cwd              string
@@ -222,7 +225,7 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 	}
 
 	initHooks := extractInitHooks(root)
-	stripOctoMetadata(root)
+	stripAuthoringKeys(root)
 
 	outYAML, err := encodeYAML(&doc)
 	if err != nil {
@@ -1050,9 +1053,19 @@ func resolveAndReadSecrets(
 			secretPath = "secrets/" + name
 		}
 
+		err := secrets.EnsureInsideDeployment(cwd, secretPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("secret %s: %w", name, err)
+		}
+
 		resolved, err := secrets.Resolve(cwd, target, secretPath)
 		if err != nil {
 			return nil, nil, fmt.Errorf("resolving secret %s: %w", name, err)
+		}
+
+		err = secrets.EnsureInsideDeployment(cwd, resolved.Path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("secret %s: %w", name, err)
 		}
 
 		if resolved.Encrypted && !identitiesLoaded {
@@ -1145,22 +1158,12 @@ func extractInitHooks(root *yaml.Node) []InitHook {
 	return hooks
 }
 
-func stripOctoMetadata(root *yaml.Node) {
+// stripAuthoringKeys removes chart authoring keys (meta, values) from the
+// rendered document. x-octocompose metadata is kept: it carries no plaintext
+// and lets builds and `config show` stay inspectable.
+func stripAuthoringKeys(root *yaml.Node) {
 	deleteMapKey(root, "meta")
 	deleteMapKey(root, "values")
-	deleteMapKey(root, "x-octocompose")
-
-	for _, section := range []string{"services", "secrets"} {
-		m := mapValue(root, section)
-		if m == nil || m.Kind != yaml.MappingNode {
-			continue
-		}
-		for i := 0; i+1 < len(m.Content); i += 2 {
-			if m.Content[i+1].Kind == yaml.MappingNode {
-				deleteMapKey(m.Content[i+1], "x-octocompose")
-			}
-		}
-	}
 }
 
 func validateComposeSpec(cueCtx *cue.Context, v1Val cue.Value, composeYAML []byte) error {

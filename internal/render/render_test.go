@@ -132,7 +132,13 @@ services:
 	require.NotContains(t, string(dryRes.YAML), "top-secret-api-key")
 	require.Contains(t, string(dryRes.YAML), "harbor.example.com/dockerhub/library/nginx:1.27")
 	require.Contains(t, string(dryRes.YAML), "ghcr.io/org/tool:v1")
-	require.NotContains(t, string(dryRes.YAML), "x-octocompose")
+	// x-octocompose metadata stays inspectable at service and secret level;
+	// authoring keys meta/values are still stripped.
+	require.Contains(t, string(dryRes.YAML), "x-octocompose")
+	require.Contains(t, string(dryRes.YAML), "registry-rewrite: false")
+	require.Contains(t, string(dryRes.YAML), "generate: password:32")
+	require.NotContains(t, string(dryRes.YAML), "meta:")
+	require.NotContains(t, string(dryRes.YAML), "values:")
 	require.DirExists(t, staleDir)
 
 	// Full build materializes secrets, cleans stale dir, and writes builds/default@incus/my-stack/compose.yaml.

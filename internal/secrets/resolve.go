@@ -57,6 +57,35 @@ func Resolve(cwd string, target string, filePath string) (Resolved, error) {
 	return Resolved{}, fmt.Errorf("%w: %s", ErrNotFound, filePath)
 }
 
+// ResolveStrict locates a secret file without falling back from the target
+// override to the root file: with a target, only the target candidate is
+// probed (paths outside secrets/ have no target override and resolve globally).
+func ResolveStrict(cwd string, target string, filePath string) (Resolved, error) {
+	if filePath == "" {
+		return Resolved{}, fmt.Errorf("%w: empty path", ErrNotFound)
+	}
+	if target == "" {
+		return Resolve(cwd, "", filePath)
+	}
+
+	rel := filepath.Clean(filePath)
+	inner, ok := strings.CutPrefix(filepath.ToSlash(rel), "secrets/")
+	if !ok || inner == "" {
+		return Resolve(cwd, "", filePath)
+	}
+
+	candidate := filepath.Join(cwd, "octocompose", "targets", target, "secrets", filepath.FromSlash(inner))
+	resolved, found, err := probeSecret(candidate)
+	if err != nil {
+		return Resolved{}, err
+	}
+	if found {
+		return resolved, nil
+	}
+
+	return Resolved{}, fmt.Errorf("%w: %s", ErrNotFound, candidate)
+}
+
 func probeSecret(base string) (Resolved, bool, error) {
 	if strings.HasSuffix(base, ".age") {
 		ok, err := fileExists(base)

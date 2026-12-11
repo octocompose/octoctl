@@ -19,6 +19,7 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 		Category: "Deployment",
 		Usage:    "Manage age-encrypted deployment secrets",
 		Commands: []*cli.Command{
+			secretsEditCommand(eng, leading),
 			{
 				Name:      "rekey",
 				Usage:     "Re-encrypt .age secrets for current recipients",
