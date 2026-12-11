@@ -19,7 +19,9 @@ type Operator struct {
 
 // New constructs a docker compose operator bound to eng.
 func New(eng *octo.Engine) *Operator {
-	return &Operator{eng: eng}
+	op := &Operator{eng: eng}
+	eng.SetContextResolver(op.ContextName)
+	return op
 }
 
 // Name returns "docker".
@@ -120,20 +122,30 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 }
 
 func (o *Operator) targetEnv(target string) ([]string, bool, error) {
-	hostEnv, _ := os.LookupEnv("DOCKER_HOST")
-	ctxEnv, _ := os.LookupEnv("DOCKER_CONTEXT")
-	host := strings.TrimSpace(hostEnv)
-	envCtx := strings.TrimSpace(ctxEnv)
-
-	if host != "" || envCtx != "" {
-		remote := (envCtx != "" && envCtx != "default") || (host != "" && !strings.HasPrefix(host, "unix://"))
-		return nil, remote, nil
-	}
-
-	ctxName, err := octo.ReadVar(o.eng.TargetDir(target), "context")
-	if err != nil || ctxName == "" {
+	ctxName, err := o.ContextName(context.Background(), target)
+	if err != nil {
 		return nil, false, err
 	}
-
+	host, _ := os.LookupEnv("DOCKER_HOST")
+	envCtx, _ := os.LookupEnv("DOCKER_CONTEXT")
+	if strings.TrimSpace(envCtx) != "" || strings.TrimSpace(host) != "" {
+		remote := (strings.TrimSpace(envCtx) != "" && strings.TrimSpace(envCtx) != "default") ||
+			(strings.TrimSpace(host) != "" && !strings.HasPrefix(strings.TrimSpace(host), "unix://"))
+		return nil, remote, nil
+	}
+	if ctxName == "" {
+		return nil, false, nil
+	}
 	return []string{"DOCKER_CONTEXT=" + ctxName}, ctxName != "default", nil
+}
+
+// ContextName returns the docker context for the target, honoring DOCKER_CONTEXT/DOCKER_HOST.
+func (o *Operator) ContextName(_ context.Context, target string) (string, error) {
+	if envCtx, _ := os.LookupEnv("DOCKER_CONTEXT"); strings.TrimSpace(envCtx) != "" {
+		return strings.TrimSpace(envCtx), nil
+	}
+	if host, _ := os.LookupEnv("DOCKER_HOST"); strings.TrimSpace(host) != "" {
+		return strings.TrimSpace(host), nil
+	}
+	return octo.ReadVar(o.eng.TargetDir(target), "context")
 }

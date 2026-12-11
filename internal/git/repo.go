@@ -222,9 +222,9 @@ func Checkout(ctx context.Context, repoDir string, revision string, extraPaths .
 // every call, so callers with several chart paths from one revision must pass
 // them all in one call.
 func (c *Cache) Checkout(ctx context.Context, revision string, extraPaths ...string) error {
-	paths := []string{shared.CueModDir, shared.SignersDir, shared.LibraryDir}
+	paths := []string{shared.CueModDir, shared.SignersDir, shared.LibraryDir, shared.FeaturesDir}
 	for _, prefix := range ModuleRootPrefixes {
-		paths = append(paths, prefix+"/cue.mod", prefix+"/signers", prefix+"/library")
+		paths = append(paths, prefix+"/cue.mod", prefix+"/signers", prefix+"/library", prefix+"/features")
 	}
 	for _, p := range extraPaths {
 		cleaned := strings.Trim(filepath.ToSlash(p), "/")

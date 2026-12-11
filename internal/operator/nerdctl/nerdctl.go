@@ -18,7 +18,9 @@ type Operator struct {
 
 // New constructs a nerdctl compose operator bound to eng.
 func New(eng *octo.Engine) *Operator {
-	return &Operator{eng: eng}
+	op := &Operator{eng: eng}
+	eng.SetContextResolver(op.ContextName)
+	return op
 }
 
 // Name returns "nerdctl".
@@ -111,16 +113,26 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 }
 
 func (o *Operator) targetEnv(target string) ([]string, error) {
-	envNS, _ := os.LookupEnv("NERDCTL_NAMESPACE")
-	envContainerdNS, _ := os.LookupEnv("CONTAINERD_NAMESPACE")
-	if envNS != "" || envContainerdNS != "" {
-		return nil, nil
-	}
-
-	ns, err := octo.ReadVar(o.eng.TargetDir(target), "namespace")
+	ns, err := o.ContextName(context.Background(), target)
 	if err != nil || ns == "" {
 		return nil, err
 	}
-
+	if v, envSet := os.LookupEnv("NERDCTL_NAMESPACE"); envSet && v != "" {
+		return nil, nil
+	}
+	if v, envSet := os.LookupEnv("CONTAINERD_NAMESPACE"); envSet && v != "" {
+		return nil, nil
+	}
 	return []string{"NERDCTL_NAMESPACE=" + ns}, nil
+}
+
+// ContextName returns the nerdctl namespace for the target, honoring NERDCTL_NAMESPACE/CONTAINERD_NAMESPACE.
+func (o *Operator) ContextName(_ context.Context, target string) (string, error) {
+	if envNS, _ := os.LookupEnv("NERDCTL_NAMESPACE"); envNS != "" {
+		return envNS, nil
+	}
+	if envContainerdNS, _ := os.LookupEnv("CONTAINERD_NAMESPACE"); envContainerdNS != "" {
+		return envContainerdNS, nil
+	}
+	return octo.ReadVar(o.eng.TargetDir(target), "namespace")
 }

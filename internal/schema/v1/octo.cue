@@ -41,6 +41,19 @@ package v1
 		recipients?: [...string]
 		identities?: [...string]
 	}
+	features?: [string]: {
+		incus?:    [string]: #FeatureContext
+		nerdctl?: [string]: #FeatureContext
+		podman?:  [string]: #FeatureContext
+		docker?:  [string]: #FeatureContext
+	}
+}
+
+// #FeatureContext is an open struct: each feature carries its own arbitrary
+// values per operator+context. The conventional `targets` key holds label
+// prefix -> target payload for the templated feature.
+#FeatureContext: {
+	[string]: _
 }
 
 // #XSecret extends a Compose top-level secret entry under secrets.<name>.x-octocompose.

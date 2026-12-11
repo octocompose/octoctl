@@ -52,6 +52,11 @@ type Operator interface {
 
 	// Run parses Engine.Args, renders via Engine, fires Before/After hooks, and invokes the engine CLI.
 	Run(ctx context.Context, target string) error
+
+	// ContextName returns the operator's connection context for the target
+	// (incus remote, docker context, podman connection, nerdctl namespace),
+	// honoring env overrides, or "" when unset.
+	ContextName(ctx context.Context, target string) (string, error)
 }
 
 // Engine is the OctoEngine hook runner, working directory, argv, and I/O handle.
@@ -67,6 +72,10 @@ type Engine struct {
 	// RenderFunc is the injected render step; cmd wires render.Build in, so
 	// the engine itself never imports the renderer. Nil means no render step.
 	RenderFunc RenderFunc
+
+	// contextResolver is set by the operator before Run and resolves the
+	// connection context for feature gating during render.
+	contextResolver func(ctx context.Context, target string) (string, error)
 
 	// envSecrets holds decrypted environment: secrets as KEY=VAL entries,
 	// filtered against the process environment by SetEnvSecrets.
@@ -196,12 +205,21 @@ type RenderOptions struct {
 	Target           string
 	GlobalConfigPath string
 	CacheDir         string
+	// ContextResolver returns the operator's connection context (incus remote,
+	// docker context, etc.) for the target, used for feature gating. Nil means
+	// no features are active.
+	ContextResolver func(ctx context.Context, target string) (string, error)
 }
 
 // RenderResult is what the render step hands back to the engine.
 type RenderResult struct {
 	ComposeFile string
 	EnvSecrets  map[string]string
+}
+
+// SetContextResolver registers the operator's context resolver for feature gating.
+func (e *Engine) SetContextResolver(f func(ctx context.Context, target string) (string, error)) {
+	e.contextResolver = f
 }
 
 // Render runs the injected render step for target and records its decrypted
@@ -215,6 +233,7 @@ func (e *Engine) Render(ctx context.Context, target string) (string, error) {
 		Target:           target,
 		GlobalConfigPath: e.GlobalConfigPath,
 		CacheDir:         e.CacheDir,
+		ContextResolver:  e.contextResolver,
 	})
 	if err != nil {
 		return "", err

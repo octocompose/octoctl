@@ -47,12 +47,17 @@ type AgeConfig struct {
 	Identities []string `yaml:"identities"`
 }
 
+// FeatureConfig is the features tree: feature name -> operator -> context ->
+// arbitrary feature values (open map, validated by each feature's CUE definition).
+type FeatureConfig = map[string]any
+
 // Octoctl holds runtime CLI settings from global config and x-octocompose.octoctl.
 type Octoctl struct {
 	Operator   string        `yaml:"operator"`
 	Registries RewriteConfig `yaml:"registries"`
 	Repos      RewriteConfig `yaml:"repos"`
 	Age        AgeConfig     `yaml:"age"`
+	Features   FeatureConfig `yaml:"features"`
 }
 
 var yamlCandidates = []string{
@@ -177,6 +182,36 @@ func MergeOctoctl(base Octoctl, override Octoctl) Octoctl {
 		out.Age.Identities = slices.Clone(override.Age.Identities)
 	}
 
+	out.Features = mergeFeatures(base.Features, override.Features)
+
+	return out
+}
+
+// mergeFeatures deep-merges feature configs: deployment overrides global per
+// feature -> operator -> context.
+func mergeFeatures(base, override FeatureConfig) FeatureConfig {
+	if len(base) == 0 && len(override) == 0 {
+		return nil
+	}
+	return deepMergeMaps(base, override)
+}
+
+func deepMergeMaps(base, override map[string]any) map[string]any {
+	out := make(map[string]any, len(base)+len(override))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range override {
+		if existing, ok := out[k]; ok {
+			if em, ok := existing.(map[string]any); ok {
+				if vm, ok := v.(map[string]any); ok {
+					out[k] = deepMergeMaps(em, vm)
+					continue
+				}
+			}
+		}
+		out[k] = v
+	}
 	return out
 }
 

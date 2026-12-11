@@ -20,7 +20,9 @@ type Operator struct {
 
 // New constructs a podman compose operator bound to eng.
 func New(eng *octo.Engine) *Operator {
-	return &Operator{eng: eng}
+	op := &Operator{eng: eng}
+	eng.SetContextResolver(op.ContextName)
+	return op
 }
 
 // Name returns "podman".
@@ -124,20 +126,30 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 }
 
 func (o *Operator) targetEnv(target string) ([]string, bool, error) {
-	hostEnv, _ := os.LookupEnv("CONTAINER_HOST")
-	connEnv, _ := os.LookupEnv("CONTAINER_CONNECTION")
-	host := strings.TrimSpace(hostEnv)
-	envConn := strings.TrimSpace(connEnv)
-
-	if host != "" || envConn != "" {
-		remote := (envConn != "" && envConn != "local") || (host != "" && !strings.HasPrefix(host, "unix://"))
-		return nil, remote, nil
-	}
-
-	conn, err := octo.ReadVar(o.eng.TargetDir(target), "connection")
-	if err != nil || conn == "" {
+	conn, err := o.ContextName(context.Background(), target)
+	if err != nil {
 		return nil, false, err
 	}
-
+	host, _ := os.LookupEnv("CONTAINER_HOST")
+	envConn, _ := os.LookupEnv("CONTAINER_CONNECTION")
+	if strings.TrimSpace(envConn) != "" || strings.TrimSpace(host) != "" {
+		remote := (strings.TrimSpace(envConn) != "" && strings.TrimSpace(envConn) != "local") ||
+			(strings.TrimSpace(host) != "" && !strings.HasPrefix(strings.TrimSpace(host), "unix://"))
+		return nil, remote, nil
+	}
+	if conn == "" {
+		return nil, false, nil
+	}
 	return []string{"CONTAINER_CONNECTION=" + conn}, conn != "local", nil
+}
+
+// ContextName returns the podman connection for the target, honoring CONTAINER_CONNECTION/CONTAINER_HOST.
+func (o *Operator) ContextName(_ context.Context, target string) (string, error) {
+	if envConn, _ := os.LookupEnv("CONTAINER_CONNECTION"); strings.TrimSpace(envConn) != "" {
+		return strings.TrimSpace(envConn), nil
+	}
+	if host, _ := os.LookupEnv("CONTAINER_HOST"); strings.TrimSpace(host) != "" {
+		return strings.TrimSpace(host), nil
+	}
+	return octo.ReadVar(o.eng.TargetDir(target), "connection")
 }

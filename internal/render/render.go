@@ -46,6 +46,9 @@ type Options struct {
 	Target           string
 	GlobalConfigPath string
 	CacheDir         string
+	// ContextResolver returns the operator's connection context for feature
+	// gating. Nil means no features are active.
+	ContextResolver func(ctx context.Context, target string) (string, error)
 	// ChartDirs overrides the checkout directory per chart ref (preflight renders).
 	ChartDirs       map[string]string
 	IdentityOptions *secrets.IdentityOptions
@@ -197,6 +200,17 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 
 	rewriteServiceImages(root, effectiveOctoctl.Registries.Rewrite)
 	normalizeHostPaths(root, cwd)
+
+	if opts.ContextResolver != nil && len(effectiveOctoctl.Features) > 0 {
+		contextName, ctxErr := opts.ContextResolver(ctx, opts.Target)
+		if ctxErr != nil {
+			return Result{}, fmt.Errorf("resolving operator context: %w", ctxErr)
+		}
+		err = ApplyFeatures(ctx, root, specs, chartInfos, effectiveOctoctl.Features, operator, contextName)
+		if err != nil {
+			return Result{}, err
+		}
+	}
 
 	var materialized []secretArtifact
 	var envSecrets map[string]string

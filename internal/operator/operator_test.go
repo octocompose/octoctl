@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/octocompose/octoctl/internal/octo"
@@ -318,6 +319,86 @@ fi
 	logBytes, err := os.ReadFile(argLog)
 	require.NoError(t, err)
 	require.Contains(t, string(logBytes), "NS=k8s.io ARGS=compose -f "+filepath.Join(cwd, "builds", "default@nerdctl", "nerd-app", "compose.yaml")+" up -d")
+}
+
+func TestContextName(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("nerdctl namespace var", func(t *testing.T) {
+		cwd := t.TempDir()
+		eng := octo.NewEngine(cwd, nil)
+		op, err := operator.NewOperator("nerdctl", eng)
+		require.NoError(t, err)
+
+		// No var, no env -> empty
+		name, err := op.ContextName(ctx, "default@nerdctl")
+		require.NoError(t, err)
+		assert.Empty(t, name)
+
+		// Write var
+		require.NoError(t, octo.WriteVar(eng.TargetDir("default@nerdctl"), "namespace", "k8s.io"))
+		name, err = op.ContextName(ctx, "default@nerdctl")
+		require.NoError(t, err)
+		assert.Equal(t, "k8s.io", name)
+
+		// Env override
+		t.Setenv("NERDCTL_NAMESPACE", "env-ns")
+		name, err = op.ContextName(ctx, "default@nerdctl")
+		require.NoError(t, err)
+		assert.Equal(t, "env-ns", name)
+	})
+
+	t.Run("incus remote var", func(t *testing.T) {
+		cwd := t.TempDir()
+		eng := octo.NewEngine(cwd, nil)
+		op, err := operator.NewOperator("incus", eng)
+		require.NoError(t, err)
+
+		t.Setenv("INCUS_REMOTE", "")
+		require.NoError(t, octo.WriteVar(eng.TargetDir("default@incus"), "remote", "pve01"))
+		name, err := op.ContextName(ctx, "default@incus")
+		require.NoError(t, err)
+		assert.Equal(t, "pve01", name)
+
+		t.Setenv("INCUS_REMOTE", "env-remote")
+		name, err = op.ContextName(ctx, "default@incus")
+		require.NoError(t, err)
+		assert.Equal(t, "env-remote", name)
+	})
+
+	t.Run("docker context var", func(t *testing.T) {
+		cwd := t.TempDir()
+		eng := octo.NewEngine(cwd, nil)
+		op, err := operator.NewOperator("docker", eng)
+		require.NoError(t, err)
+
+		require.NoError(t, octo.WriteVar(eng.TargetDir("default@docker"), "context", "remote-ctx"))
+		name, err := op.ContextName(ctx, "default@docker")
+		require.NoError(t, err)
+		assert.Equal(t, "remote-ctx", name)
+
+		t.Setenv("DOCKER_CONTEXT", "env-ctx")
+		name, err = op.ContextName(ctx, "default@docker")
+		require.NoError(t, err)
+		assert.Equal(t, "env-ctx", name)
+	})
+
+	t.Run("podman connection var", func(t *testing.T) {
+		cwd := t.TempDir()
+		eng := octo.NewEngine(cwd, nil)
+		op, err := operator.NewOperator("podman", eng)
+		require.NoError(t, err)
+
+		require.NoError(t, octo.WriteVar(eng.TargetDir("default@podman"), "connection", "remote-conn"))
+		name, err := op.ContextName(ctx, "default@podman")
+		require.NoError(t, err)
+		assert.Equal(t, "remote-conn", name)
+
+		t.Setenv("CONTAINER_CONNECTION", "env-conn")
+		name, err = op.ContextName(ctx, "default@podman")
+		require.NoError(t, err)
+		assert.Equal(t, "env-conn", name)
+	})
 }
 
 func TestPodmanOperatorRemoteGuard(t *testing.T) {

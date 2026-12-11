@@ -14,6 +14,7 @@ import (
 // Chart-repo layout directory names.
 const (
 	AppsDir             = "apps"
+	FeaturesDir         = "features"
 	LibraryDir          = "library"
 	SignersDir          = "signers"
 	CueModDir           = "cue.mod"

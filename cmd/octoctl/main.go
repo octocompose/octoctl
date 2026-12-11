@@ -238,6 +238,7 @@ func engineRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResu
 		Target:           opts.Target,
 		GlobalConfigPath: opts.GlobalConfigPath,
 		CacheDir:         opts.CacheDir,
+		ContextResolver:  opts.ContextResolver,
 	})
 	if err != nil {
 		return octo.RenderResult{}, err
