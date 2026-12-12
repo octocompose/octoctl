@@ -120,11 +120,11 @@ x-octocompose:
 
 Each `charts` entry has:
 
-| Field        | Purpose                                                                        |
-| ------------ | ------------------------------------------------------------------------------ |
-| `chart`      | Chart reference (local path `./...`, `../...`, `/...` or Git chart ref).       |
-| `extensions` | Optional list of chart extensions from `<chart>/extensions/` to enable.        |
-| `values`     | Map unified against that chart's own `values:` CUE schema.                     |
+| Field        | Purpose                                                                  |
+| ------------ | ------------------------------------------------------------------------ |
+| `chart`      | Chart reference (local path `./...`, `../...`, `/...` or Git chart ref). |
+| `extensions` | Optional list of chart extensions from `<chart>/extensions/` to enable.  |
+| `values`     | Map unified against that chart's own `values:` CUE schema.               |
 
 A deployment can list several charts; each is evaluated on its own with its own
 `values`, and their Compose output unifies at the top level. A name defined by
@@ -186,10 +186,11 @@ registries:
   in `values.image` / chart image refs is the only guarantee the mirror serves
   identical content.
 - **Charts need no change.** Rewriting applies to `services.*.image` of the
-  merged deployment, so chart- and `packages/library/`-pinned references are covered.
-  Baking a mirror into charts instead means editing mutable `packages/library/<pkg>/<track>`
-  tracks in place, or a new `<semver>/r<N>` for immutable `apps/` charts.
-- **Local caches are not exempt from being a target.** Only loopback *sources*
+  merged deployment, so chart- and `packages/library/`-pinned references are
+  covered. Baking a mirror into charts instead means editing mutable
+  `packages/library/<pkg>/<track>` tracks in place, or a new `<semver>/r<N>` for
+  immutable `apps/` charts.
+- **Local caches are not exempt from being a target.** Only loopback _sources_
   are skipped, so rewriting `docker.io` to a local pull-through registry caches
   every pull while upstream tags stay unrewritten.
 
@@ -216,7 +217,8 @@ builds/
 - Relative host bind-mount sources (`services.*.volumes`), `env_file`,
   `build.context`, and `configs.*.file` are normalized to absolute paths against
   your deployment root (`cwd`).
-- Engine extensions such as `x-incus` are preserved; `meta` and `values` are stripped; `x-octocompose` metadata is kept.
+- Engine extensions such as `x-incus` are preserved; `meta` and `values` are
+  stripped; `x-octocompose` metadata is kept.
 - `compose.yaml` is written atomically (temp file + rename), and stale sibling
   project directories under `builds/<target>/` are cleaned.
 - `builds/` is always gitignored.

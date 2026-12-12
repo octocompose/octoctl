@@ -21,6 +21,7 @@ import (
 	"filippo.io/age"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/octocompose/octoctl/internal/builds"
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/schema"
@@ -55,7 +56,10 @@ type Options struct {
 	// ChartDirs overrides the checkout directory per chart ref (preflight renders).
 	ChartDirs       map[string]string
 	IdentityOptions *secrets.IdentityOptions
-	DryRun          bool
+	// BuildDir is an existing directory to write the build under; empty means
+	// the live builds/<target> dir, which is repaired before the write.
+	BuildDir string
+	DryRun   bool
 }
 
 // Chart describes one chart instance resolved during render.
@@ -247,7 +251,16 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		}, nil
 	}
 
-	composePath, err := writeBuildOutput(cwd, opts.Target, project, outYAML, materialized)
+	buildDir := opts.BuildDir
+	if buildDir == "" {
+		buildDir = builds.Path(cwd, opts.Target)
+		err = builds.Recover(cwd, opts.Target)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+
+	composePath, err := writeBuildOutput(buildDir, project, outYAML, materialized)
 	if err != nil {
 		return Result{}, err
 	}
@@ -1183,33 +1196,26 @@ func validateComposeSpec(cueCtx *cue.Context, v1Val cue.Value, composeYAML []byt
 }
 
 func writeBuildOutput(
-	cwd string,
-	target string,
+	buildDir string,
 	project string,
 	composeYAML []byte,
 	artifacts []secretArtifact,
 ) (string, error) {
-	targetDir := filepath.Join(cwd, "builds", target)
-	err := os.MkdirAll(targetDir, 0o750)
+	entries, err := os.ReadDir(buildDir)
 	if err != nil {
-		return "", fmt.Errorf("creating build dir %s: %w", targetDir, err)
-	}
-
-	entries, err := os.ReadDir(targetDir)
-	if err != nil {
-		return "", fmt.Errorf("listing build dir %s: %w", targetDir, err)
+		return "", fmt.Errorf("listing build dir %s: %w", buildDir, err)
 	}
 	for _, entry := range entries {
 		if entry.Name() == project {
 			continue
 		}
-		err = os.RemoveAll(filepath.Join(targetDir, entry.Name()))
+		err = os.RemoveAll(filepath.Join(buildDir, entry.Name()))
 		if err != nil {
 			return "", fmt.Errorf("cleaning stale build %s: %w", entry.Name(), err)
 		}
 	}
 
-	projectDir := filepath.Join(targetDir, project)
+	projectDir := filepath.Join(buildDir, project)
 	err = os.MkdirAll(projectDir, 0o750)
 	if err != nil {
 		return "", fmt.Errorf("creating project build dir %s: %w", projectDir, err)

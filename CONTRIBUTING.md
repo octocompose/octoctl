@@ -73,6 +73,7 @@ octoctl/
   cmd/octoctl/          # CLI entry point, flag parsing, command wiring only
   internal/
     shared/             # Chart-repo and deployment layout constants, Version, path helpers (leaf)
+    builds/             # Rendered build dir layout: staging, swap, crash recovery (leaf)
     schema/             # Embedded schema/v1 (Compose Spec + x-octocompose)
     config/             # Compose file discovery, YAML merge, registry/repo rewriting
     secrets/            # .age resolution, decryption, recipients, generation
@@ -94,10 +95,11 @@ octoctl/
 - Keep the package layout flat and shallow; direct, domain-scoped packages
 - Root package - No Go code at root level (all in packages)
 - Import direction is one-way: `cmd/octoctl` -> `{internal/publish,
-  internal/initx, internal/upgrade, internal/verify, internal/operator}` ->
+internal/initx, internal/upgrade, internal/verify, internal/operator}` ->
   `internal/operator/<name>` -> `internal/octo` -> `internal/render` ->
-  `{internal/config, internal/secrets, internal/schema, internal/git,
-  internal/trust}` -> `internal/shared` (`just boundary` enforces it)
+  `{internal/builds, internal/config, internal/secrets, internal/schema,
+internal/git, internal/trust}` -> `internal/shared` (`just boundary` enforces
+  it)
 
 **Don't create**: deep nesting like `pkg/application/container/`, or abstraction
 layers "for future flexibility".

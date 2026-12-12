@@ -30,11 +30,11 @@ secrets:
 
 When `octoctl` materializes secrets for a target `<name>@<operator>`:
 
-1. **Per-target lookup first:** Relative paths under `octocompose/secrets/` resolve in
-   order:
+1. **Per-target lookup first:** Relative paths under `octocompose/secrets/`
+   resolve in order:
    - `octocompose/targets/<name>@<operator>/secrets/<rel>`
-   - root `octocompose/secrets/<rel>` This lets `staging@incus` and `prod@incus` hold
-     different secret values without modifying `compose.yaml`.
+   - root `octocompose/secrets/<rel>` This lets `staging@incus` and `prod@incus`
+     hold different secret values without modifying `compose.yaml`.
 2. **Automatic `.age` detection:**
    - If `file:` ends in `.age`, `octoctl` decrypts it directly.
    - If `file:` has no `.age` suffix, `octoctl` checks both `<path>` and
@@ -64,17 +64,17 @@ secrets:
 ```
 
 At deploy time (`up`, `down`, `exec`, ...), `octoctl` decrypts
-`octocompose/secrets/db_password.age` (same per-target lookup rules as `file:`) and passes
-`DB_PASSWORD` in the operator process environment, so `${DB_PASSWORD}`
-interpolation in the rendered `compose.yaml` resolves inside the operator. The
-plaintext never lands in `builds/<target>/<project>/compose.yaml`. If the
-variable is already set in your shell, `octoctl` keeps your value and prints a
-warning.
+`octocompose/secrets/db_password.age` (same per-target lookup rules as `file:`)
+and passes `DB_PASSWORD` in the operator process environment, so
+`${DB_PASSWORD}` interpolation in the rendered `compose.yaml` resolves inside
+the operator. The plaintext never lands in
+`builds/<target>/<project>/compose.yaml`. If the variable is already set in your
+shell, `octoctl` keeps your value and prints a warning.
 
-Caveat: environment variables are visible via `/proc/<pid>/environ` to the
-same user and to root. Prefer `file:` secrets with a `*_FILE` variable where
-the app supports it. `external: true` and unmanaged `environment:` secrets
-(those without `x-octocompose`) are left to your shell.
+Caveat: environment variables are visible via `/proc/<pid>/environ` to the same
+user and to root. Prefer `file:` secrets with a `*_FILE` variable where the app
+supports it. `external: true` and unmanaged `environment:` secrets (those
+without `x-octocompose`) are left to your shell.
 
 ## Recipients (public keys, in-repo)
 
@@ -129,19 +129,19 @@ octoctl octo secrets generate-identity laptop
 This is the same generation `octoctl octo init` offers when it finds no
 recipients: a post-quantum `age` keypair in
 `~/.config/octocompose/identities/<name>.key` (`0600`) with its public key in
-`~/.config/octocompose/recipients/<name>.pub` (`0644`). An existing identity
-is never overwritten.
+`~/.config/octocompose/recipients/<name>.pub` (`0644`). An existing identity is
+never overwritten.
 
-Pass `--classic` to generate a legacy X25519 identity instead - for
-deployments whose recipients stay classic, such as YubiKey hardware keys
-(PIV and FIDO2 have no post-quantum operation). Generation refuses when
-either file of the pair already exists, so a leftover `.pub` without its
-identity never collects a second key line.
+Pass `--classic` to generate a legacy X25519 identity instead - for deployments
+whose recipients stay classic, such as YubiKey hardware keys (PIV and FIDO2 have
+no post-quantum operation). Generation refuses when either file of the pair
+already exists, so a leftover `.pub` without its identity never collects a
+second key line.
 
 When the working directory (or `-P <dir>`) is a deployment, the public key is
 also pinned to `octocompose/recipients/<name>.pub` in that deployment, so its
-secrets are encrypted for the new identity; run
-`octoctl octo secrets rekey` afterwards to re-encrypt existing secrets.
+secrets are encrypted for the new identity; run `octoctl octo secrets rekey`
+afterwards to re-encrypt existing secrets.
 
 ## Hardware keys (`age-plugin-yubikey`)
 
@@ -172,9 +172,9 @@ chmod 600 ~/.config/octocompose/identities/yubikey.key
 
 ## Editing secrets
 
-`octoctl octo secrets edit <name>` sets one secret in place. Everything on
-disk stays `.age`, stays inside the deployment, and plaintext never reaches
-stdout, logs, or disk outside a `0600` editor temp file:
+`octoctl octo secrets edit <name>` sets one secret in place. Everything on disk
+stays `.age`, stays inside the deployment, and plaintext never reaches stdout,
+logs, or disk outside a `0600` editor temp file:
 
 ```bash
 echo -n 'hunter2' | octoctl octo secrets edit db_password   # pipe overwrites
@@ -184,30 +184,30 @@ printf 'tok' | octoctl octo secrets edit --create extra     # new secret
 
 - **Pipe mode:** any non-terminal stdin (including `/dev/null`) is read as the
   value. Exactly one trailing newline (and a `\r` before it) is stripped, so
-  `echo 'x'` and `printf 'x'` write the same value; `"x\n\n"` keeps one
-  newline. Empty input is an error and never opens an editor.
+  `echo 'x'` and `printf 'x'` write the same value; `"x\n\n"` keeps one newline.
+  Empty input is an error and never opens an editor.
 - **Editor mode:** a terminal opens `$VISUAL`, `$EDITOR`, or `--editor` on the
   decrypted current value (an unreadable or corrupt file warns and opens an
-  empty buffer, so a damaged secret is repairable). Saving the buffer
-  unchanged reports `unchanged` and writes nothing. Editors that fork must
-  wait, e.g. `code --wait`; a forked editor reads as unchanged.
+  empty buffer, so a damaged secret is repairable). Saving the buffer unchanged
+  reports `unchanged` and writes nothing. Editors that fork must wait, e.g.
+  `code --wait`; a forked editor reads as unchanged.
 - **Addressing:** the rendered top-level `secrets.<name>` decides where the
   value lands - a `file:` secret edits that path (repo-relative), a managed
-  `environment:` secret (with `x-octocompose`) edits `octocompose/secrets/<name>`, while
-  unmanaged `environment:`, `external: true`, and source-less entries are
-  refused. An explicit `-t <target>` scopes the edit to
-  `octocompose/targets/<target>/secrets/<name>` only - it never edits or
-  shadows the root file.
+  `environment:` secret (with `x-octocompose`) edits
+  `octocompose/secrets/<name>`, while unmanaged `environment:`,
+  `external: true`, and source-less entries are refused. An explicit
+  `-t <target>` scopes the edit to `octocompose/targets/<target>/secrets/<name>`
+  only - it never edits or shadows the root file.
 - **`.age` only:** a secret that resolves to a plaintext file is refused;
   octoctl manages `.age`. Names are Compose secret keys (`[A-Za-z0-9._-]+`, no
   leading dot, no `.age` suffix); anything else errors.
-- **`--create`:** writes `.age` at the addressed path (`octocompose/secrets/<name>.age`
-  for undeclared names) and refuses with an error when a file already exists
-  there, so it neither shadows nor clobbers. Without `--create`, a missing
-  file is an error naming the path.
+- **`--create`:** writes `.age` at the addressed path
+  (`octocompose/secrets/<name>.age` for undeclared names) and refuses with an
+  error when a file already exists there, so it neither shadows nor clobbers.
+  Without `--create`, a missing file is an error naming the path.
 - **`--verify`** decrypts the fresh ciphertext with the base identities only
-  (excluding `-i` extras) before writing; **`--dry-run`** encrypts in memory
-  and changes nothing; **`--json`** emits a structured result in every state,
+  (excluding `-i` extras) before writing; **`--dry-run`** encrypts in memory and
+  changes nothing; **`--json`** emits a structured result in every state,
   including `unchanged` and dry-run.
 
 After editing, `up`/`render` pick the new value up; `start`/`restart` reuse the
@@ -217,11 +217,11 @@ cached build, so the previous plaintext copy survives under
 To migrate an existing plaintext secret file to `.age` in place, use
 `octoctl octo secrets encrypt <name>`. The value is preserved as-is - no pipe or
 editor needed. The plaintext is removed only after the fresh `.age` ciphertext
-verifies against your current identities, so a failed run leaves the
-plaintext untouched (and never leaves both files behind silently: if both
-exist, the next render fails with the ambiguity guard). Already-encrypted,
-undeclared, external, unmanaged-`environment:`, and source-less names are
-refused; `-t <target>` scopes the migration to the target's file only.
+verifies against your current identities, so a failed run leaves the plaintext
+untouched (and never leaves both files behind silently: if both exist, the next
+render fails with the ambiguity guard). Already-encrypted, undeclared, external,
+unmanaged-`environment:`, and source-less names are refused; `-t <target>`
+scopes the migration to the target's file only.
 
 ## Rotating keys and re-encrypting secrets
 
@@ -242,9 +242,10 @@ octoctl octo secrets rekey --root-only
 octoctl octo secrets rekey octocompose/secrets/db_password.age
 ```
 
-- **Per-scope isolation:** Root `octocompose/secrets/**/*.age` files are re-encrypted for
-  global recipients only, while `octocompose/targets/<target>/secrets/**/*.age`
-  files are re-encrypted for global + that target's recipients.
+- **Per-scope isolation:** Root `octocompose/secrets/**/*.age` files are
+  re-encrypted for global recipients only, while
+  `octocompose/targets/<target>/secrets/**/*.age` files are re-encrypted for
+  global + that target's recipients.
 - **All-or-nothing recipient kinds:** One `age` file holds either an
   all-post-quantum (`age1pq1...`) or an all-classic (`age1...`, `ssh-...`,
   `age1yubikey1...`) recipient set - mixing is refused, because the file would

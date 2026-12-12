@@ -78,27 +78,28 @@ charts/
           compose.yaml            # full deployment, for extensions/octoctl/multi-chart
 ```
 
-- **Fixed kind segments, free depth below:** `apps/` and `packages/library/` are the
-  only fixed path segments; below them any depth is allowed, and a release is
-  the directory ending in `<semver>/r<N>` (e.g. `apps/vendor/immich/v3.4.2/r1`).
+- **Fixed kind segments, free depth below:** `apps/` and `packages/library/` are
+  the only fixed path segments; below them any depth is allowed, and a release
+  is the directory ending in `<semver>/r<N>` (e.g.
+  `apps/vendor/immich/v3.4.2/r1`).
 - **Two-level `<semver>/r<N>` versioning:** Parent directories are pure SemVer
   2.0 (`v2.19.5`, `v2.19.5-beta.1`), ordered with standard `semver.Compare`;
   `r<N>` tie-breaks on the integer revision (`r1 < r2 < r10`).
 - **Strict immutability:** Already-released directories under `apps/` are never
   modified - always bump to `r<N+1>` (or a new SemVer) using
   `octoctl octo chart version`. Enforced by `octo chart push`,
-  `octo chart merge`, and CI. Reusable tracks under `packages/library/<name>/<track>/`
-  are updated in place for drop-in patch bumps; deployments remain isolated by
-  their pinned Git commit SHA.
+  `octo chart merge`, and CI. Reusable tracks under
+  `packages/library/<name>/<track>/` are updated in place for drop-in patch
+  bumps; deployments remain isolated by their pinned Git commit SHA.
 - **Native CUE imports:** Because the repo root is a standard CUE module, apps
-  import `packages/library/<name>/<track>/` directly, and `cue vet` / CUE LSP work out of
-  the box.
+  import `packages/library/<name>/<track>/` directly, and `cue vet` / CUE LSP
+  work out of the box.
 
 ## Vendor repo layout (`octo/`)
 
-A vendor (e.g. `github.com/immich-app/immich`) hosts its chart without
-polluting its git root: everything octo lives in one directory, which is also
-the CUE module root:
+A vendor (e.g. `github.com/immich-app/immich`) hosts its chart without polluting
+its git root: everything octo lives in one directory, which is also the CUE
+module root:
 
 ```text
 immich/
@@ -123,10 +124,9 @@ module root), not necessarily at the git root.** For the monorepo the module
 root is the git root; for vendor repos it is `octo/`. Chart refs then read
 `github.com/immich-app/immich/octo@v3.4.2/r1` (chart path `octo/v3.4.2/r1`), and
 a bare `github.com/immich-app/immich@v3.4.2` resolves into the `octo/`
-namespace. The module path must equal the ref's host path
-(`.../immich/octo`); `octo chart push` enforces this for vendor layouts. The
-same immutability rules apply: `<module-root>/vX/rN` is never modified once
-published.
+namespace. The module path must equal the ref's host path (`.../immich/octo`);
+`octo chart push` enforces this for vendor layouts. The same immutability rules
+apply: `<module-root>/vX/rN` is never modified once published.
 
 ## Pinning and local cache
 
@@ -154,9 +154,9 @@ octocompose/
           apps/immich               # v3.4.2/r1 (one version file per chart)
 ```
 
-A deployment with several `x-octocompose.charts` entries has one version pin
-per chart (`<repo>/<subpath>`), while all charts of one repo share a single
-source pin and signer set.
+A deployment with several `x-octocompose.charts` entries has one version pin per
+chart (`<repo>/<subpath>`), while all charts of one repo share a single source
+pin and signer set.
 
 Chart repos are cached locally as **blobless sparse clones**
 (`--filter=blob:none --no-checkout --sparse`) under your OS user cache directory
@@ -172,10 +172,9 @@ verification while downloading only the needed chart blobs.
 
 ## SSH chain of trust
 
-- Each chart repo is a single trust domain defined by the `signers/`
-  directory next to `cue.mod/` (the module root; at the git root for the
-  monorepo, under `octo/` for vendor repos) - one OpenSSH `.pub` file per key,
-  never deleted.
+- Each chart repo is a single trust domain defined by the `signers/` directory
+  next to `cue.mod/` (the module root; at the git root for the monorepo, under
+  `octo/` for vendor repos) - one OpenSSH `.pub` file per key, never deleted.
 - Revoked keys keep their `.pub` file and gain a `<key>.pub.revoked` sidecar
   whose first line is an RFC 3339 UTC cutoff timestamp (`2006-01-02T15:04:05Z`)
   and optional second line is a reason. Historical commits signed at or before

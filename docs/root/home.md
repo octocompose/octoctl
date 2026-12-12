@@ -121,8 +121,8 @@ releases, preflight-rendering every step before touching a single container. See
 
 ## Quick Start
 
-See [Getting Started](/getting-started) for building from source, initializing
-a chart-backed deployment, and running a standalone stack.
+See [Getting Started](/getting-started) for building from source, initializing a
+chart-backed deployment, and running a standalone stack.
 
 ```bash
 # From a signed chart (writes compose.yaml, targets, and secrets)
@@ -140,7 +140,7 @@ octoctl down
 
 | Section                                         | What it covers                                                               |
 | ----------------------------------------------- | ---------------------------------------------------------------------------- |
-| [Getting Started](/getting-started)             | Building `octoctl`, chart-backed and standalone walkthroughs                  |
+| [Getting Started](/getting-started)             | Building `octoctl`, chart-backed and standalone walkthroughs                 |
 | [CLI Reference](/cli-reference)                 | Command routing, global flags, and every `octoctl octo` command              |
 | [Configuration](/configuration)                 | File discovery, `x-octocompose`, overlays, `compose.cue`, and rewrites       |
 | [Operators and Targets](/operators-and-targets) | Engine drivers, 5-step resolution, target vars, and remote engines           |

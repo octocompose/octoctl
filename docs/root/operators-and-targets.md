@@ -70,8 +70,8 @@ octoctl -P ./stack -t staging@docker octo init  # a staging target on Docker, ru
 copying the pinned chart versions from the name's other targets (or, failing
 that, from any target). Nothing else is touched.
 
-Once a second `<name>@*` directory exists, a plain `octoctl up` for that name
-is ambiguous and fails; select the target with `-o <op>`, `-t <name>@<op>`, or
+Once a second `<name>@*` directory exists, a plain `octoctl up` for that name is
+ambiguous and fails; select the target with `-o <op>`, `-t <name>@<op>`, or
 `OCTOCOMPOSE_OPERATOR`. `octo init` prints one of two notes accordingly:
 
 ```text

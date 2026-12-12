@@ -76,7 +76,8 @@ This creates:
 - `cue.mod/module.cue` - CUE module root so `cue vet`, `cue fmt`, and CUE LSP
   work natively
 - `signers/` - populated with your local Git `user.signingkey` if configured
-- `packages/library/` - mutable reusable service tracks (`<name>/<track>/<name>.cue`)
+- `packages/library/` - mutable reusable service tracks
+  (`<name>/<track>/<name>.cue`)
 - `apps/` - immutable deployable app charts (`<name>/<semver>/r<N>/`)
 
 ### New app chart
@@ -86,9 +87,9 @@ octoctl octo chart init charts/apps/myapp/v1.0.0/r1
 ```
 
 Creates `chart.cue`, `config.cue`, `services.cue`, and
-`examples/default/values.yaml`,
-then validates the example against the chart. If run outside an existing charts
-repo, it also initializes `cue.mod/module.cue` and `signers/`.
+`examples/default/values.yaml`, then validates the example against the chart. If
+run outside an existing charts repo, it also initializes `cue.mod/module.cue`
+and `signers/`.
 
 All version directory names must be CUE import-path conformant (lowercase
 `[a-z0-9]`, `-`, `.`, `_` only).
@@ -105,22 +106,22 @@ octoctl octo chart init --vendor .                       # module defaults to gi
 ```
 
 This creates `octo/cue.mod/module.cue` (module path
-`<host>/<owner>/<repo>/octo`, derived from the `origin` remote or set
-explicitly with `--module`), `octo/signers/`, and a first chart at
-`octo/v1.0.0/r1/`. `.octo/` is accepted as an alias when reading existing
-repos, but the scaffold always creates `octo/`.
+`<host>/<owner>/<repo>/octo`, derived from the `origin` remote or set explicitly
+with `--module`), `octo/signers/`, and a first chart at `octo/v1.0.0/r1/`.
+`.octo/` is accepted as an alias when reading existing repos, but the scaffold
+always creates `octo/`.
 
 Publish rules for the vendor layout are the same as for the monorepo, with all
 paths relative to the `octo/` module root:
 
-- `signers/` lives at `octo/signers/` (next to `cue.mod/`), and every commit
-  on the default branch must be SSH-signed by an active key listed there.
+- `signers/` lives at `octo/signers/` (next to `cue.mod/`), and every commit on
+  the default branch must be SSH-signed by an active key listed there.
 - Chart versions live at `octo/vX/rN/` (single app) or `octo/apps/<app>/vX/rN/`
   (multiple apps) and are strictly immutable once published.
-- The module path must equal the ref's host path
-  (`<host>/<owner>/<repo>/octo`); `octo chart push` rejects a mismatch.
-- Consumers reference the chart as `<host>/<owner>/<repo>/octo@vX/rN`, or with
-  a bare ref `<host>/<owner>/<repo>@vX/rN` which resolves into `octo/`
+- The module path must equal the ref's host path (`<host>/<owner>/<repo>/octo`);
+  `octo chart push` rejects a mismatch.
+- Consumers reference the chart as `<host>/<owner>/<repo>/octo@vX/rN`, or with a
+  bare ref `<host>/<owner>/<repo>@vX/rN` which resolves into `octo/`
   automatically.
 
 ```bash
@@ -183,9 +184,10 @@ values: {
 
 ### `services.cue` and engine-specific files
 
-App charts import shared building blocks from `packages/library/<name>/<track>/`. Because
-the trailing directory segment (`v15`, `v8`, `v18-alpine`) differs from the
-package name, include the `:pkg` qualifier:
+App charts import shared building blocks from
+`packages/library/<name>/<track>/`. Because the trailing directory segment
+(`v15`, `v8`, `v18-alpine`) differs from the package name, include the `:pkg`
+qualifier:
 
 ```cue
 package myapp
@@ -332,8 +334,8 @@ x-octocompose:
         public_uri: https://penpot.example.com
 ```
 
-- A deployment example's chart refs into the chart's own repo must be pinned
-  to the directory's own `@<semver>/r<N>`; bare refs are rejected.
+- A deployment example's chart refs into the chart's own repo must be pinned to
+  the directory's own `@<semver>/r<N>`; bare refs are rejected.
 - An `examples/` directory that exists but holds no example fails validation.
 
 `octoctl octo chart push` and `octo chart merge` render and validate every
@@ -345,8 +347,8 @@ example against the chart before publishing. Consume a values example with
 A deployment can instantiate several charts side by side, and two instances of
 the same chart with different `values.prefix`. Every service, network, volume,
 and secret name a chart defines must derive from `values.prefix` (all `apps/`
-charts default one), because a name defined by two chart instances is a
-render error.
+charts default one), because a name defined by two chart instances is a render
+error.
 
 ## Versioning and immutability
 
@@ -392,8 +394,8 @@ octoctl octo chart push --dry-run charts/apps/penpot/v2.19.5/r2
 2. Fetches `--remote` (default `origin`) and aborts if the version directory
    already exists remotely.
 3. Verifies `git config gpg.format` is `ssh` and that your `user.signingkey` is
-   present in the `signers/` directory next to `cue.mod/` (at the git root for
-   a monorepo, under `octo/` for a vendor repo).
+   present in the `signers/` directory next to `cue.mod/` (at the git root for a
+   monorepo, under `octo/` for a vendor repo).
 4. Without `--dry-run`, stages _only_ the new version directory (git-root
    relative, e.g. `octo/v1.1.0/r1` for a vendor repo), creates an SSH-signed
    commit (`git commit -S`), and pushes `HEAD`.
@@ -406,9 +408,9 @@ octoctl octo chart push charts/apps/penpot/v2.19.5/r2
 
 ### Publishing a whole monorepo
 
-Changes that span apps - a `packages/library/` bump, a new signer, a `packages/` update -
-are pushed as one partitioned batch, pointed at the monorepo root (or any
-directory inside it):
+Changes that span apps - a `packages/library/` bump, a new signer, a `packages/`
+update - are pushed as one partitioned batch, pointed at the monorepo root (or
+any directory inside it):
 
 ```bash
 octoctl octo chart push --dry-run .   # show the buckets, validate the module
@@ -435,9 +437,9 @@ historical commits remain verifiable:
   deployments walking `<old-revision>..HEAD` on `octo pull` or `octo upgrade`
   accept the new key and sync `octocompose/signers/` automatically when the
   `signers/` tree hash changes.
-- **Revoking a key:** Use `octoctl octo chart revoke` on a branch and
-  open a PR for 4-eye review. A key cannot sign its own revocation commit; sign
-  with a different active key from `signers/`:
+- **Revoking a key:** Use `octoctl octo chart revoke` on a branch and open a PR
+  for 4-eye review. A key cannot sign its own revocation commit; sign with a
+  different active key from `signers/`:
 
 ```bash
 git checkout -b revoke/yubikey-1

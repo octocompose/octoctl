@@ -93,19 +93,20 @@ declaration order (one repo sync and one source pin per repo). Use
 `octo upgrade --chart example.com/team/charts/apps/immich --to v3.5.0/r1`.
 
 Upgrade is **all-or-nothing**: if any step of any chart fails, every touched
-chart's version pin is rolled back to its pre-upgrade version and every
-written repo's source pin and signers go back to the old revision and hash.
-The failure output names the failing step and states that all pins and
-signers were restored, so the deployment is exactly where it was.
+chart's version pin is rolled back to its pre-upgrade version and every written
+repo's source pin and signers go back to the old revision and hash. The failure
+output names the failing step and states that all pins and signers were
+restored, so the deployment is exactly where it was.
 
-| Flag                           | Description                                                                                |
-| ------------------------------ | ------------------------------------------------------------------------------------------ |
-| `-t`, `--target <name>[@<op>]` | Target to upgrade                                                                          |
-| `-o`, `--operator <op>`        | Compose operator                                                                           |
+| Flag                           | Description                                                                                                                |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `-t`, `--target <name>[@<op>]` | Target to upgrade                                                                                                          |
+| `-o`, `--operator <op>`        | Compose operator                                                                                                           |
 | `--to <ver>`                   | Target version (`<semver>` or `<semver>/r<N>`); single chart only (use `--chart` to select one); defaults to latest stable |
-| `--chart <ref>`                | Upgrade only the chart instance with this `chart` ref; errors listing the configured charts on no match |
-| `--dry-run`                    | Preflight-render every step and print the upgrade plan without touching containers or pins |
-| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                        |
+| `--chart <ref>`                | Upgrade only the chart instance with this `chart` ref; errors listing the configured charts on no match                    |
+| `--dry-run`                    | Preflight-render every step and print the upgrade plan without touching containers or pins                                 |
+| `--keep-failed`                | Keep the failed step's rendered build and its decrypted secrets on disk for inspection and print the path                  |
+| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                                                        |
 
 ### Upgrade lifecycle
 
@@ -124,7 +125,13 @@ signers were restored, so the deployment is exactly where it was.
    - Runs any matching `services.<svc>.x-octocompose.init` hooks with
      `on: upgrade` or `on: always` (filtered by `operators` if set; `exec` and
      `run` hooks execute through the selected Compose operator).
-   - Runs `up -d --remove-orphans` via the selected operator.
+   - Renders the step into `builds/<target>.new/` and runs
+     `up -d --remove-orphans` from it via the selected operator, swapping it
+     into `builds/<target>/` only once that succeeds.
    - If a step fails, rolls back everything written so far: every touched
-     chart's version pin to its pre-upgrade version, and every written repo's
-     source pin and signers to the old revision and hash (all-or-nothing).
+     chart's version pin to its pre-upgrade version, every written repo's source
+     pin and signers to the old revision and hash, and then re-renders and
+     redeploys the build those restored pins produce, so `builds/<target>/` and
+     the running instances match the restored pins (all-or-nothing). A rollback
+     deploy that fails as well is reported, not retried, and its instances may
+     stay mixed until the next `octo up`.

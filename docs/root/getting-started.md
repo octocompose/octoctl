@@ -26,8 +26,8 @@ leafwiki_last_author_id: system
 - Go (to build from source until prebuilt releases are published)
 
 Git operations (clone, fetch, push, signed commits) run in-process via a Go
-library; the `git` binary is not required at runtime. You still need Git
-config for SSH signing when authoring charts - see
+library; the `git` binary is not required at runtime. You still need Git config
+for SSH signing when authoring charts - see
 [Chart Maintainers](/chart-maintainers).
 
 ## Install
@@ -81,8 +81,8 @@ octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r2 ./my-penpot
 6. Writing `.gitignore` (ignoring `builds/` and `octocompose/` by default).
 
 Pass `--yes` to take every default, or `--values <file>` to answer from a file
-instead of the prompts; the examples on the [home page](/home) use `--yes`.
-Then validate and start the stack:
+instead of the prompts; the examples on the [home page](/home) use `--yes`. Then
+validate and start the stack:
 
 <!-- doctest:chart -->
 
@@ -94,10 +94,10 @@ octoctl up -d
 
 ### Vendor repos hosting their chart under `octo/`
 
-Vendors keep their whole chart module in one `octo/` directory at the repo
-root, leaving their own tree untouched. Consuming such a chart works the same
-way; use the `octo` subpath in the ref, or a bare ref which resolves into the
-`octo/` namespace automatically:
+Vendors keep their whole chart module in one `octo/` directory at the repo root,
+leaving their own tree untouched. Consuming such a chart works the same way; use
+the `octo` subpath in the ref, or a bare ref which resolves into the `octo/`
+namespace automatically:
 
 ```bash
 octoctl octo init github.com/immich-app/immich/octo@v3.4.2/r1 ./my-immich

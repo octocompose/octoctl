@@ -73,6 +73,10 @@ type Engine struct {
 	// the engine itself never imports the renderer. Nil means no render step.
 	RenderFunc RenderFunc
 
+	// BuildDir is the directory the render step writes under; empty means the
+	// live builds/<target> dir. Upgrade steps set it to a staging dir.
+	BuildDir string
+
 	// contextResolver resolves the connection context for feature gating; the
 	// caller sets it from the resolved operator before rendering.
 	contextResolver func(ctx context.Context, target string) (string, error)
@@ -209,6 +213,8 @@ type RenderOptions struct {
 	// docker context, etc.) for the target, used for feature gating. Nil means
 	// no features are active.
 	ContextResolver func(ctx context.Context, target string) (string, error)
+	// BuildDir is the directory to write the build under; empty means live.
+	BuildDir string
 }
 
 // RenderResult is what the render step hands back to the engine.
@@ -234,6 +240,7 @@ func (e *Engine) Render(ctx context.Context, target string) (string, error) {
 		GlobalConfigPath: e.GlobalConfigPath,
 		CacheDir:         e.CacheDir,
 		ContextResolver:  e.contextResolver,
+		BuildDir:         e.BuildDir,
 	})
 	if err != nil {
 		return "", err
@@ -244,10 +251,13 @@ func (e *Engine) Render(ctx context.Context, target string) (string, error) {
 	return res.ComposeFile, nil
 }
 
-// EnsureRendered returns an existing builds/<target>/<project>/compose.yaml if present, or calls Render.
+// EnsureRendered returns an existing <build dir>/<project>/compose.yaml if present, or calls Render.
 func (e *Engine) EnsureRendered(ctx context.Context, target string) (string, error) {
 	if target != "" {
 		targetDir := filepath.Join(e.Cwd, "builds", target)
+		if e.BuildDir != "" {
+			targetDir = e.BuildDir
+		}
 		entries, err := os.ReadDir(targetDir)
 		if err == nil {
 			var found string

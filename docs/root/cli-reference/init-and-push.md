@@ -25,23 +25,23 @@ octoctl octo init                     # add a target to an existing deployment
 
 Initializes a deployment in `dir` (default: current working directory) from a
 local path (`./`, `../`, or absolute) or a Git chart reference such as
-`octocompose.dev/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the
-latest `r<N>` revision, or without `@` for the latest version). A reference
-without a subpath (e.g. `github.com/immich-app/immich@v3.4.2`) resolves into
-the repo's `octo/` vendor namespace, i.e. `octo/v3.4.2/r1`. Hosts outside the
-known forges are resolved via `?octo-get=1` vanity meta discovery (HTTPS only,
-loopback excepted); the canonical repo from the meta tag becomes the pin,
-signer, and cache identity.
+`octocompose.dev/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the latest `r<N>`
+revision, or without `@` for the latest version). A reference without a subpath
+(e.g. `github.com/immich-app/immich@v3.4.2`) resolves into the repo's `octo/`
+vendor namespace, i.e. `octo/v3.4.2/r1`. Hosts outside the known forges are
+resolved via `?octo-get=1` vanity meta discovery (HTTPS only, loopback
+excepted); the canonical repo from the meta tag becomes the pin, signer, and
+cache identity.
 
 Without `<chart-ref>`, `octo init` instead adds one target
 `octocompose/targets/<name>@<operator>/` to the deployment in the current
 directory (or `-P`); see "Adding a target" below.
 
 With `<chart-ref>` but an existing deployment in `dir` (a compose file is
-already present, no `--force`), `octo init` instead appends one `- chart:`
-entry to the deployment's `x-octocompose.charts` list and writes that chart's
-pins; `compose.cue` deployments are refused (edit `compose.cue` and run
-`octo pull`). The new deployment is written in the `charts:` list form:
+already present, no `--force`), `octo init` instead appends one `- chart:` entry
+to the deployment's `x-octocompose.charts` list and writes that chart's pins;
+`compose.cue` deployments are refused (edit `compose.cue` and run `octo pull`).
+The new deployment is written in the `charts:` list form:
 
 ```yaml
 x-octocompose:
@@ -51,23 +51,23 @@ x-octocompose:
         public_uri: https://penpot.example.com
 ```
 
-| Flag                           | Description                                                                                      |
-| ------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `--format <yaml\|cue>`         | Config format (`yaml` writes `compose.yaml`, `cue` writes `compose.cue`)                         |
-| `-t`, `--target <name>[@<op>]` | Target name (default `default`) and optional operator; cannot be combined with `--operator`                |
-| `-o`, `--operator <op>`        | Compose operator (`incus`, `nerdctl`, `podman`, `docker`) for the default target name; cannot be combined with `--target` |
-| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                              |
-| `--ext <name,...>`             | Chart extensions to enable for the first chart (comma-separated or repeated; use `none` to disable defaults) |
-| `--values <file>`              | Values file used instead of prompting for values (YAML, or CUE with `--format cue`); validated before anything is written |
-| `-y`, `--yes`                  | Skip interactive confirmation and operator prompts (selects `default: true` extensions unless `--ext` is set) |
+| Flag                           | Description                                                                                                                       |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `--format <yaml\|cue>`         | Config format (`yaml` writes `compose.yaml`, `cue` writes `compose.cue`)                                                          |
+| `-t`, `--target <name>[@<op>]` | Target name (default `default`) and optional operator; cannot be combined with `--operator`                                       |
+| `-o`, `--operator <op>`        | Compose operator (`incus`, `nerdctl`, `podman`, `docker`) for the default target name; cannot be combined with `--target`         |
+| `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                                                               |
+| `--ext <name,...>`             | Chart extensions to enable for the first chart (comma-separated or repeated; use `none` to disable defaults)                      |
+| `--values <file>`              | Values file used instead of prompting for values (YAML, or CUE with `--format cue`); validated before anything is written         |
+| `-y`, `--yes`                  | Skip interactive confirmation and operator prompts (selects `default: true` extensions unless `--ext` is set)                     |
 | `-f`, `--force`                | Delete the existing destination directory (or, when adding a target, only `octocompose/targets/<name>@<op>/`) before initializing |
-| `--dry-run`                    | Preview initialization without deleting or writing files                                         |
+| `--dry-run`                    | Preview initialization without deleting or writing files                                                                          |
 
 For Git chart references, `octo init`:
 
 1. Syncs the repository into the local blobless sparse cache and verifies the
-   SSH signature on `HEAD` against the repo's `signers/` next to `cue.mod/`
-   (git root for a monorepo, `octo/` for a vendor repo).
+   SSH signature on `HEAD` against the repo's `signers/` next to `cue.mod/` (git
+   root for a monorepo, `octo/` for a vendor repo).
 2. Prompts to trust those signers and writes them under
    `octocompose/signers/<repo>/`.
 3. Pins the repo under `octocompose/sources/<repo>/{url,branch,revision}` and
@@ -110,8 +110,8 @@ directory (or `-P`). It never touches `compose.yaml`/`compose.cue`, `secrets/`,
   among the name's other targets, else the highest pin of any target. Signature
   verification and moving the target forward stay with `octoctl up` and
   `octoctl octo upgrade -t <target>`.
-- `--force` deletes and reinitializes only
-  `octocompose/targets/<name>@<op>/`, leaving sibling targets untouched.
+- `--force` deletes and reinitializes only `octocompose/targets/<name>@<op>/`,
+  leaving sibling targets untouched.
 - Once a second `<name>@*` target exists, plain `octoctl up` for that name is
   ambiguous; select one with `-o <op>`, `-t <name>@<op>`, or
   `OCTOCOMPOSE_OPERATOR`.
@@ -156,22 +156,22 @@ remote's default branch. `octoctl octo chart merge <pr-id>` then lands it. A
 push described below instead, where `--title` and `--body` do not apply because
 each bucket names its own commit and PR.
 
-| Flag              | Default                        | Description                                                                  |
-| ----------------- | ------------------------------ | ---------------------------------------------------------------------------- |
-| `--dry-run`       | `false`                        | Run all validation, immutability, and signer checks without committing (CI) |
+| Flag              | Default                        | Description                                                                      |
+| ----------------- | ------------------------------ | -------------------------------------------------------------------------------- |
+| `--dry-run`       | `false`                        | Run all validation, immutability, and signer checks without committing (CI)      |
 | `--remote <name>` | `origin`                       | Git remote to check immutability against, push the branch to, and open the PR on |
-| `--base <branch>` | remote HEAD                    | PR target branch                                                             |
-| `--title`         | `chore(charts): publish <dir>` | PR title                                                                     |
-| `--body`          | validation summary             | PR body                                                                      |
-| `--draft`         | `false`                        | Open the PR as a draft                                                       |
+| `--base <branch>` | remote HEAD                    | PR target branch                                                                 |
+| `--title`         | `chore(charts): publish <dir>` | PR title                                                                         |
+| `--body`          | validation summary             | PR body                                                                          |
+| `--draft`         | `false`                        | Open the PR as a draft                                                           |
 
 Execution steps:
 
 1. Verifies `<version-dir>` ends in a valid `<semver>/r<N>` path inside a CUE
    module (`cue.mod/module.cue`).
 2. Loads and validates the CUE package, every extension under `extensions/`, and
-   `meta.extensions` keys; for `apps/`, renders and validates every example under
-   `examples/` (`*/values.yaml`, `*/compose.yaml`) against the chart.
+   `meta.extensions` keys; for `apps/`, renders and validates every example
+   under `examples/` (`*/values.yaml`, `*/compose.yaml`) against the chart.
 3. For `packages/`, updates the matching `library/<pkg>/v<major>/` (and
    `library/<pkg>/latest/` when it is the highest overall version) re-export
    files and validates every app under `apps/` against the updated library.
@@ -183,16 +183,16 @@ Execution steps:
    layouts, the module path must also equal `<host>/<owner>/<repo>/octo`).
 6. Unless `--dry-run` is set, stages _only_ `<version-dir>` in a temporary
    detached worktree (your branch and working tree are never touched), creates
-   an SSH-signed commit (`git commit -S`), and pushes it to
-   `octo/<version-dir>` with `--force-with-lease`. Re-pushing updates
-   the same branch and PR.
+   an SSH-signed commit (`git commit -S`), and pushes it to `octo/<version-dir>`
+   with `--force-with-lease`. Re-pushing updates the same branch and PR.
 7. Opens the PR via the forge API (GitHub, GitLab, Gitea/Forgejo, Bitbucket
    Cloud through `git-pkgs/forge`). Auth is resolved as `gh auth token` first,
-   `GITHUB_TOKEN` second, then `OCTOCOMPOSE_FORGE_TOKEN`/provider tokens. Remotes without a
-   detectable forge get the pushed branch plus a manual-PR hint instead.
-8. On an interactive terminal, asks whether to delete the local
-   `<version-dir>` after the successful push (the signed commit stays on the
-   publish branch); piped stdin (CI) never prompts and keeps it.
+   `GITHUB_TOKEN` second, then `OCTOCOMPOSE_FORGE_TOKEN`/provider tokens.
+   Remotes without a detectable forge get the pushed branch plus a manual-PR
+   hint instead.
+8. On an interactive terminal, asks whether to delete the local `<version-dir>`
+   after the successful push (the signed commit stays on the publish branch);
+   piped stdin (CI) never prompts and keeps it.
 
 ### Pushing a whole monorepo
 
@@ -221,9 +221,9 @@ detached worktree, so your working tree is never touched:
    `chore(charts): repo-wide changes`.
 2. Each app follows in name order, on the publish branch of its highest changed
    version directory (`octo/apps/<name>/<semver>/r<N>`, or `octo/apps/<name>`
-   when no version directory changed), titled
-   `chore(charts): publish <path>`. When the repo-wide PR has a number, each app
-   PR body notes the dependency on it.
+   when no version directory changed), titled `chore(charts): publish <path>`.
+   When the repo-wide PR has a number, each app PR body notes the dependency on
+   it.
 
 `--dry-run` prints the buckets, their branches, and the validation result
 without committing or pushing. Nothing is deleted locally afterwards: the

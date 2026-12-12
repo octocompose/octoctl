@@ -41,7 +41,7 @@ boundary:
         check "$pkg" "^${mod}/(internal/(render|octo|operator|publish|initx|upgrade|verify)|cmd)(/|$)" "internal render, octo, operator, publish, initx, upgrade, verify, or cmd"
     done
 
-    for pkg in ./internal/shared/... ./internal/registry/...; do
+    for pkg in ./internal/shared/... ./internal/registry/... ./internal/builds/...; do
         leaf_deps=$(go list -deps "$pkg" 2>/dev/null | grep "^${mod}/internal/" | grep -v "^${mod}/internal/$(basename $pkg)" || true)
         if [ -n "$leaf_deps" ]; then
             echo "==> $pkg must not import any internal package other than itself"

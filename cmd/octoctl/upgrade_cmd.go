@@ -40,6 +40,10 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				Name:  "chart",
 				Usage: "Upgrade only the chart instance with this ref (all charts when omitted)",
 			},
+			&cli.BoolFlag{
+				Name:  "keep-failed",
+				Usage: "Keep the failed step's rendered build and its decrypted secrets on disk for inspection",
+			},
 			&cli.StringFlag{
 				Name:  "cache-dir",
 				Usage: "Override local Git chart cache directory",
@@ -84,6 +88,7 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				Goal:            goal,
 				ChartSel:        strings.TrimSpace(cmd.String("chart")),
 				DryRun:          cmd.Bool("dry-run"),
+				KeepFailed:      cmd.Bool("keep-failed"),
 				ContextResolver: op.ContextName,
 			})
 		},

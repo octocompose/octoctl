@@ -140,6 +140,49 @@ services:
 	require.Contains(t, string(data), "image: nginx:1.27")
 }
 
+func TestEnsureRenderedPrefersTheBuildDir(t *testing.T) {
+	cwd := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yaml"), []byte("name: demo\nservices:\n  web:\n    image: nginx:1.27\n"), 0o600))
+
+	eng := octo.NewEngine(cwd, nil)
+	eng.GlobalConfigPath = ""
+	eng.RenderFunc = testRender
+	eng.BuildDir = filepath.Join(cwd, "builds", "default@incus.new")
+	require.NoError(t, os.MkdirAll(eng.BuildDir, 0o750))
+
+	composePath, err := eng.EnsureRendered(context.Background(), "default@incus")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(eng.BuildDir, "demo", "compose.yaml"), composePath)
+	require.NoDirExists(t, filepath.Join(cwd, "builds", "default@incus"))
+}
+
+func TestEnsureRenderedReadsTheLiveBuildBesideTransientDirs(t *testing.T) {
+	cwd := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yaml"), []byte("name: demo\nservices:\n  web:\n    image: nginx:1.27\n"), 0o600))
+
+	eng := octo.NewEngine(cwd, nil)
+	eng.GlobalConfigPath = ""
+	eng.RenderFunc = testRender
+
+	live, err := eng.EnsureRendered(context.Background(), "default@incus")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(live, []byte("# live\nname: demo\n"), 0o600))
+
+	for _, dir := range []string{"default@incus.new", "default@incus.old"} {
+		path := filepath.Join(cwd, "builds", dir, "demo", "compose.yaml")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte("# "+dir+"\nname: demo\n"), 0o600))
+	}
+
+	reused, err := eng.EnsureRendered(context.Background(), "default@incus")
+	require.NoError(t, err)
+	require.Equal(t, live, reused)
+
+	data, err := os.ReadFile(reused)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "# live")
+}
+
 func TestEnsureRenderedRerendersEnvSecrets(t *testing.T) {
 	id, err := age.GenerateHybridIdentity()
 	require.NoError(t, err)
@@ -467,6 +510,7 @@ func testRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult
 		Target:           opts.Target,
 		GlobalConfigPath: opts.GlobalConfigPath,
 		CacheDir:         opts.CacheDir,
+		BuildDir:         opts.BuildDir,
 	})
 	if err != nil {
 		return octo.RenderResult{}, err

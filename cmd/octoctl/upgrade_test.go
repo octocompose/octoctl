@@ -375,7 +375,7 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	return deployDir, cacheDir, callLog
 }
 
-func runMultiUpgrade(t *testing.T, deployDir string, cacheDir string, args ...string) (string, error) {
+func runUpgrade(t *testing.T, deployDir string, cacheDir string, args ...string) (string, error) {
 	t.Helper()
 	var out, errBuf bytes.Buffer
 	eng := octo.NewEngine(deployDir, append([]string{"octo", "upgrade", "--cache-dir", cacheDir}, args...))
@@ -392,14 +392,14 @@ func TestOctoUpgradeMultipleChartsOneRepo(t *testing.T) {
 	headRev := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
 
 	// Dry-run plans both charts; the two apps share one repo sync and one source pin.
-	out, err := runMultiUpgrade(t, deployDir, cacheDir, "--dry-run")
+	out, err := runUpgrade(t, deployDir, cacheDir, "--dry-run")
 	require.NoError(t, err)
 	require.Contains(t, out, "upgrade plan (default@incus):")
 	require.Contains(t, out, "example.com/team/charts/apps/demo: v1.0.0/r1 -> v1.1.0/r10 -> v2.0.0/r3")
 	require.Contains(t, out, "example.com/team/charts/apps/second: v1.0.0/r1 -> v1.1.0/r1")
 
 	// Real upgrade steps both charts in declaration order.
-	out, err = runMultiUpgrade(t, deployDir, cacheDir)
+	out, err = runUpgrade(t, deployDir, cacheDir)
 	require.NoError(t, err)
 	require.Contains(t, out, "upgraded default@incus (example.com/team/charts/apps/demo) to v2.0.0/r3")
 	require.Contains(t, out, "upgraded default@incus (example.com/team/charts/apps/second) to v1.1.0/r1")
@@ -426,7 +426,7 @@ func TestOctoUpgradeMultipleChartsOneRepo(t *testing.T) {
 	require.Contains(t, string(logBytes), "nginx:1.27.2")
 
 	// --to is rejected when more than one chart is configured.
-	_, err = runMultiUpgrade(t, deployDir, cacheDir, "--to", "v2.0.0/r3")
+	_, err = runUpgrade(t, deployDir, cacheDir, "--to", "v2.0.0/r3")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "--to applies to a single chart")
 }
@@ -439,7 +439,7 @@ func TestOctoUpgradeMultiChartFailureRollsBackEverything(t *testing.T) {
 	// The engine fails only on the second chart's upgraded image.
 	t.Setenv("FAIL_ON", "nginx:1.27.2")
 
-	out, err := runMultiUpgrade(t, deployDir, cacheDir)
+	out, err := runUpgrade(t, deployDir, cacheDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "apps/second")
 	require.Contains(t, err.Error(), "restored to their pre-upgrade state")
@@ -466,7 +466,7 @@ func TestOctoUpgradeChartSelector(t *testing.T) {
 	deployDir, cacheDir, _ := setupMultiChartDeployment(t, repoDir)
 
 	// --chart + --to upgrades only the selected chart.
-	out, err := runMultiUpgrade(t, deployDir, cacheDir, "--chart", "example.com/team/charts/apps/second", "--to", "v1.1.0/r1")
+	out, err := runUpgrade(t, deployDir, cacheDir, "--chart", "example.com/team/charts/apps/second", "--to", "v1.1.0/r1")
 	require.NoError(t, err)
 	require.Contains(t, out, "upgraded default@incus to v1.1.0/r1")
 	require.NotContains(t, out, "apps/demo) to")
@@ -479,7 +479,7 @@ func TestOctoUpgradeChartSelector(t *testing.T) {
 	require.Equal(t, "v1.0.0/r1", demoVer.String())
 
 	// --chart with an unknown ref errors and lists the configured charts.
-	_, err = runMultiUpgrade(t, deployDir, cacheDir, "--chart", "example.com/team/charts/apps/nope")
+	_, err = runUpgrade(t, deployDir, cacheDir, "--chart", "example.com/team/charts/apps/nope")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "--chart")
 	require.Contains(t, err.Error(), "apps/demo")
@@ -498,7 +498,7 @@ func TestOctoUpgradeMultiChartPreflightAbortTouchesNothing(t *testing.T) {
 	testutil.RunGit(t, repoDir, "add", "-A")
 	testutil.RunGit(t, repoDir, "-c", "user.signingkey="+privPath, "-c", "user.name=Maintainer", "-c", "user.email=maint@example.com", "commit", "-S", "-m", "second v3.0.0/r1 broken")
 
-	_, err := runMultiUpgrade(t, deployDir, cacheDir, "--dry-run")
+	_, err := runUpgrade(t, deployDir, cacheDir, "--dry-run")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "preflight render failed")
 
@@ -565,7 +565,7 @@ exit 0
 	origPath, _ := os.LookupEnv("PATH")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+origPath)
 
-	out, err := runMultiUpgrade(t, deployDir, cacheDir)
+	out, err := runUpgrade(t, deployDir, cacheDir)
 	require.NoError(t, err)
 	require.Contains(t, out, "upgraded default@incus (example.com/team/charts/apps/demo) to v2.0.0/r3")
 	require.Contains(t, out, "upgraded default@incus (other.example.com/team/charts/apps/second) to v1.1.0/r1")

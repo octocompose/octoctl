@@ -1,14 +1,16 @@
 // Package upgrade steps a deployment across chart versions with per-step
-// preflight rendering, upgrade hooks, and rollback of pins and signers.
+// preflight rendering, upgrade hooks, and rollback of pins, signers, and builds.
 package upgrade
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/octocompose/octoctl/internal/builds"
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
@@ -25,6 +27,7 @@ type Options struct {
 	Goal            git.Version
 	ChartSel        string
 	DryRun          bool
+	KeepFailed      bool
 	ContextResolver func(ctx context.Context, target string) (string, error)
 }
 
@@ -48,7 +51,8 @@ type chartPlan struct {
 }
 
 // Run applies the upgrade plan for the deployment in eng.Cwd, one preflight-rendered
-// step per chart, rolling back pins and signers on any failure.
+// step per chart, each rendered into a staging dir and swapped in only once its
+// up succeeds. Any failure restores pins and signers and redeploys the restored build.
 func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	curRes, err := render.Build(ctx, render.Options{
 		Cwd:              eng.Cwd,
@@ -322,20 +326,86 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	}
 
 	// Apply chart by chart in declaration order. All-or-nothing: any failure
-	// rolls every chart's version pin back to its pre-upgrade version and
-	// every written repo's source pin and signers back to the old state.
+	// restores every chart's version pin to its pre-upgrade version, every
+	// written repo's source pin and signers to the old state, and redeploys the
+	// build those restored pins render.
 	var writtenRepos []*repoPlan
-	rollbackAll := func() {
-		for _, p := range plans {
-			_ = git.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, p.curVer)
+	var deployed bool
+
+	// deploy runs one up against the build rendered into staging.
+	deploy := func(ctx context.Context, e *octo.Engine, staging string) error {
+		e.BuildDir = staging
+		op, err := operator.NewOperator(opts.OpName, e)
+		if err != nil {
+			return err
 		}
-		for _, rp := range writtenRepos {
-			_ = git.WriteSourcePin(eng.Cwd, rp.repo, rp.pin)
-			if rp.signersSynced {
-				_ = trust.ReplaceSigners(rp.signersDir, rp.trustedSigners)
+
+		return op.Run(ctx, opts.Target)
+	}
+
+	newStepEngine := func() *octo.Engine {
+		e := octo.NewEngine(eng.Cwd, []string{"up", "-d", "--remove-orphans"})
+		e.In = eng.In
+		e.Out = eng.Out
+		e.Err = eng.Err
+		e.GlobalConfigPath = eng.GlobalConfigPath
+		e.CacheDir = opts.CacheDir
+		e.RenderFunc = eng.RenderFunc
+
+		return e
+	}
+
+	restorePinned := func() error {
+		var errs error
+		for _, p := range plans {
+			err := git.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, p.curVer)
+			if err != nil {
+				errs = errors.Join(errs, fmt.Errorf("restoring version pin for %s: %w", p.chart.Ref, err))
 			}
 		}
+		for _, rp := range writtenRepos {
+			err := git.WriteSourcePin(eng.Cwd, rp.repo, rp.pin)
+			if err != nil {
+				errs = errors.Join(errs, fmt.Errorf("restoring source pin for %s: %w", rp.repo, err))
+			}
+			if rp.signersSynced {
+				err := trust.ReplaceSigners(rp.signersDir, rp.trustedSigners)
+				if err != nil {
+					errs = errors.Join(errs, fmt.Errorf("restoring signers for %s: %w", rp.repo, err))
+				}
+			}
+		}
+
+		return errs
+	}
+
+	// rollback restores the pins, then redeploys the build they render. restored
+	// reports whether every pin and signer write succeeded, so the caller only
+	// claims it when it holds. A failed restore redeploys nothing, because the
+	// render would read pins that are only half back. A failed redeploy is
+	// reported, never retried.
+	rollback := func() (restored bool, err error) {
+		restoreErr := restorePinned()
+		if restoreErr != nil {
+			return false, restoreErr
+		}
 		_, _ = fmt.Fprintf(eng.Out, "all version pins, source pins, and signers restored to their pre-upgrade state\n")
+		if !deployed {
+			return true, nil
+		}
+
+		staging, err := builds.Stage(eng.Cwd, opts.Target)
+		if err != nil {
+			return true, err
+		}
+
+		runErr := deploy(ctx, newStepEngine(), staging)
+		if runErr != nil {
+			_ = builds.Discard(eng.Cwd, opts.Target)
+			return true, fmt.Errorf("redeploying the restored build for %s: %w; running instances may be mixed", opts.Target, runErr)
+		}
+
+		return true, builds.Swap(eng.Cwd, opts.Target)
 	}
 
 	for _, p := range plans {
@@ -355,26 +425,33 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				Aliases:     rp.pin.Aliases,
 			})
 			if err != nil {
-				rollbackAll()
-				return err
+				_, rollbackErr := rollback()
+				return errors.Join(err, rollbackErr)
 			}
 			writtenRepos = append(writtenRepos, rp)
 		}
 
 		for _, ps := range p.preflight {
-			err = git.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, ps.version)
+			err = builds.Recover(eng.Cwd, opts.Target)
 			if err != nil {
-				rollbackAll()
-				return err
+				_, rollbackErr := rollback()
+				return errors.Join(err, rollbackErr)
 			}
 
-			stepEng := octo.NewEngine(eng.Cwd, []string{"up", "-d", "--remove-orphans"})
-			stepEng.In = eng.In
-			stepEng.Out = eng.Out
-			stepEng.Err = eng.Err
-			stepEng.GlobalConfigPath = eng.GlobalConfigPath
-			stepEng.CacheDir = opts.CacheDir
-			stepEng.RenderFunc = eng.RenderFunc
+			staging, err := builds.Stage(eng.Cwd, opts.Target)
+			if err != nil {
+				_, rollbackErr := rollback()
+				return errors.Join(err, rollbackErr)
+			}
+
+			err = git.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, ps.version)
+			if err != nil {
+				_ = builds.Discard(eng.Cwd, opts.Target)
+				_, rollbackErr := rollback()
+				return errors.Join(err, rollbackErr)
+			}
+
+			stepEng := newStepEngine()
 
 			hooks := filterUpgradeHooks(ps.initHooks, opts.OpName)
 			if len(hooks) > 0 {
@@ -383,19 +460,42 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				})
 			}
 
-			stepOp, opErr := operator.NewOperator(opts.OpName, stepEng)
-			if opErr != nil {
-				rollbackAll()
-				return opErr
+			deployed = true
+			runErr := deploy(ctx, stepEng, staging)
+			if runErr != nil {
+				var kept string
+				var buildErr error
+				if opts.KeepFailed {
+					kept, buildErr = builds.Fail(eng.Cwd, opts.Target)
+					if buildErr == nil {
+						_, _ = fmt.Fprintf(eng.Out, "kept the failed build at %s\n", kept)
+					}
+				} else {
+					buildErr = builds.Discard(eng.Cwd, opts.Target)
+				}
+
+				restored, rollbackErr := rollback()
+
+				live := builds.Path(eng.Cwd, opts.Target)
+				var stepErr error
+				if len(plans) == 1 {
+					stepErr = fmt.Errorf("upgrade step %s failed (target remains at %s): %w; live build is %s", ps.version.String(), p.curVer.String(), runErr, live)
+				} else {
+					stepErr = fmt.Errorf("upgrade step %s of %s failed: %w; live build is %s", ps.version.String(), p.chart.Ref, runErr, live)
+				}
+				if restored {
+					stepErr = fmt.Errorf("%w; all pins and signers restored to their pre-upgrade state", stepErr)
+				}
+				if kept != "" {
+					stepErr = fmt.Errorf("%w; kept the failed build at %s", stepErr, kept)
+				}
+
+				return errors.Join(stepErr, buildErr, rollbackErr)
 			}
 
-			runErr := stepOp.Run(ctx, opts.Target)
-			if runErr != nil {
-				rollbackAll()
-				if len(plans) == 1 {
-					return fmt.Errorf("upgrade step %s failed (target remains at %s): %w; all pins and signers restored to their pre-upgrade state", ps.version.String(), p.curVer.String(), runErr)
-				}
-				return fmt.Errorf("upgrade step %s of %s failed: %w; all pins and signers restored to their pre-upgrade state", ps.version.String(), p.chart.Ref, runErr)
+			err = builds.Swap(eng.Cwd, opts.Target)
+			if err != nil {
+				return fmt.Errorf("swapping the staged build into %s: %w", builds.Path(eng.Cwd, opts.Target), err)
 			}
 
 			p.lastCompleted = ps.version
@@ -445,6 +545,8 @@ func executeUpgradeHooks(
 			hookEng.GlobalConfigPath = baseEng.GlobalConfigPath
 			hookEng.CacheDir = baseEng.CacheDir
 			hookEng.RenderFunc = baseEng.RenderFunc
+			// A live render would repair the target and delete the drafted step.
+			hookEng.BuildDir = baseEng.BuildDir
 
 			hookOp, err := operator.NewOperator(opName, hookEng)
 			if err != nil {
