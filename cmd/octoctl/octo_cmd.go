@@ -176,24 +176,9 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 	}
 
 	app := &cli.Command{
-		Name:                  "octoctl",
-		EnableShellCompletion: true,
-		ConfigureShellCompletionCommand: func(c *cli.Command) {
-			for _, sub := range c.Commands {
-				if sub.Name != "fish" {
-					continue
-				}
-				action := sub.Action
-				sub.Action = func(ctx context.Context, cmd *cli.Command) error {
-					err := action(ctx, cmd)
-					if err != nil {
-						return err
-					}
-					_, err = fmt.Fprint(cmd.Root().Writer, fishPathCompletion)
-					return err
-				}
-			}
-		},
+		Name:                            "octoctl",
+		EnableShellCompletion:           true,
+		ConfigureShellCompletionCommand: configureCompletionCommand,
 		ShellComplete: func(_ context.Context, cmd *cli.Command) {
 			if cmd.Args().Present() {
 				return // engine flags and services are not ours to guess

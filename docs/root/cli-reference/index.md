@@ -48,9 +48,10 @@ octoctl up --target x          # --target is after "up", so it reaches the engin
 
 `octoctl completion <shell>` prints a script for `bash`, `zsh`, `fish` or
 `pwsh`. It completes the first positional (the Compose subcommands `octoctl`
-classifies, then `octo`), the `octo` management commands, and the values of
+classifies, then `octo`), the `octo` management commands, the values of
 `-t`/`--target` (`octocompose/targets/` entries) and `-o`/`--operator` (incus,
-nerdctl, podman, docker), and needs no Compose engine:
+nerdctl, podman, docker), and the directories for `-P`/`--project-directory`
+(natively, so `~` and variables expand), and needs no Compose engine:
 
 ```bash
 # .bashrc and .zshrc
@@ -63,9 +64,7 @@ octoctl completion fish > ~/.config/fish/completions/octoctl.fish
 
 Nothing is offered past the first engine positional - service names and engine
 flags are the engine's to complete - and the `-t=prod` form does not complete,
-only the space-separated form does. `-P` is left to the shell's own filename
-completion; the emitted fish script restores it for a `--project-directory`
-value (its `-f` registration would otherwise suppress it).
+only the space-separated form does.
 
 ## Leading global flags
 

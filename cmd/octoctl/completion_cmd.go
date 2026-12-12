@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"slices"
 	"strings"
 
@@ -15,19 +18,6 @@ import (
 // shellCompletionFlag is the marker urfave/cli appends to the command line
 // being completed; it is unexported in urfave/cli v3, so it is repeated here.
 const shellCompletionFlag = "--generate-shell-completion"
-
-// fishPathCompletion is appended to the emitted fish script. urfave registers
-// with -f, which suppresses fish's filename completion for every position;
-// a --project-directory value is the one position that wants it.
-const fishPathCompletion = `
-# -f above suppresses fish's filename completion for every position;
-# a --project-directory value is the one position that wants it.
-function __octoctl_project_directory_value
-    set -l prev (commandline -opc)
-    contains -- $prev[-1] -P --project-directory
-end
-complete -c octoctl -F -n __octoctl_project_directory_value
-`
 
 // completing reports whether args is a completion request.
 func completing(args []string) bool {
@@ -55,8 +45,9 @@ func complete(ctx context.Context, eng *octo.Engine, flags globalFlags, rest []s
 }
 
 // completeValue prints the value candidates for a flag word: target names for
-// --target, operator names for --operator. Other flags, including the path
-// --project-directory, print nothing and leave the shell to its own fallback.
+// --target, operator names for --operator, the directories of the working
+// directory for --project-directory. A word nothing knows prints nothing and
+// leaves the shell to its own fallback.
 func completeValue(eng *octo.Engine, word string) {
 	switch word {
 	case "-t", "--target":
@@ -70,6 +61,22 @@ func completeValue(eng *octo.Engine, word string) {
 	case "-o", "--operator":
 		for _, op := range operator.All(eng) {
 			_, _ = fmt.Fprintln(eng.Out, op.Name())
+		}
+	case "-P", "--project-directory":
+		printDirectories(eng.Out, eng.Cwd)
+	}
+}
+
+// printDirectories writes the directories of cwd to w, each with a trailing
+// slash.
+func printDirectories(w io.Writer, cwd string) {
+	entries, err := os.ReadDir(cwd)
+	if err != nil {
+		return // a completion answer is not the place to report a bad layout
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			_, _ = fmt.Fprintln(w, entry.Name()+"/")
 		}
 	}
 }
@@ -92,3 +99,91 @@ func completeCommand(eng *octo.Engine) cli.ShellCompleteFunc {
 		cli.DefaultCompleteWithFlags(ctx, cmd)
 	}
 }
+
+// configureCompletionCommand appends to the bash, zsh and fish scripts a
+// rule that completes --project-directory natively: the request the scripts
+// send drops the word being completed, so the CLI could not expand ~ or
+// variables in it.
+func configureCompletionCommand(cmd *cli.Command) {
+	for _, shell := range cmd.Commands {
+		switch shell.Name {
+		case "bash":
+			shell.Action = scriptTailAction(shell.Action, bashScriptTail)
+		case "zsh":
+			shell.Action = scriptTailAction(shell.Action, zshScriptTail)
+		case "fish":
+			shell.Action = scriptTailAction(shell.Action, fishScriptTail)
+		}
+	}
+}
+
+// scriptTailAction runs the stock action and appends to what it printed,
+// with the root command's name in the tail.
+func scriptTailAction(action cli.ActionFunc, tail string) cli.ActionFunc {
+	return func(ctx context.Context, shellCmd *cli.Command) error {
+		buf := bytes.Buffer{}
+
+		root := shellCmd.Root()
+		orig := root.Writer
+		root.Writer = &buf
+
+		err := action(ctx, shellCmd)
+
+		root.Writer = orig
+		if err != nil {
+			return err
+		}
+
+		_, err = fmt.Fprintf(orig, "%s%s", buf.String(), fmt.Sprintf(tail, root.Name))
+
+		return err
+	}
+}
+
+const bashScriptTail = `
+# --project-directory takes a path the request cannot carry: the word being
+# completed is dropped, so the shell completes it natively.
+eval "$(declare -f __%[1]s_bash_autocomplete | sed '1s/.*/__%[1]s_bash_autocomplete_cli ()/')"
+
+__%[1]s_bash_autocomplete() {
+  local prev="${COMP_WORDS[COMP_CWORD-1]}"
+  case "${prev}" in
+  -P|--project-directory)
+    __%[1]s_init_completion -n "=:" || return
+    if declare -F _filedir >/dev/null; then
+      _filedir -d
+    else
+      COMPREPLY=($(compgen -d -- "${COMP_WORDS[COMP_CWORD]}"))
+    fi
+    return
+    ;;
+  esac
+
+  __%[1]s_bash_autocomplete_cli
+}
+`
+
+const zshScriptTail = `
+# --project-directory takes a path the request cannot carry: the word being
+# completed is dropped, so the shell completes it natively.
+eval "$(functions _%[1]s | sed '1s/.*/_%[1]s_cli () {/')"
+
+_%[1]s() {
+	local prev="${words[-2]}"
+	case "${prev}" in
+	-P|--project-directory)
+		_files -/
+		return
+		;;
+	esac
+
+	_%[1]s_cli
+}
+`
+
+const fishScriptTail = `
+# --project-directory takes a path the request cannot carry: the word being
+# completed is dropped, so the shell completes it natively.
+complete -c %[1]s -s P -x -a '(__fish_complete_directories)'
+complete -c %[1]s -l project-directory -x -a '(__fish_complete_directories)'
+`
