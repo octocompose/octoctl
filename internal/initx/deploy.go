@@ -155,6 +155,10 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	}
 
 	if pin != nil {
+		err = checkRepoBranch(workDir, pin.repo, pin.source.Branch)
+		if err != nil {
+			return err
+		}
 		err = git.WriteSourcePin(workDir, pin.repo, pin.source)
 		if err != nil {
 			return err
@@ -513,7 +517,7 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 	}
 
 	cloneURL := git.ResolveCloneURL(ref.Repo, globalCfg.Repos.Rewrite)
-	repoDir, branch, headRev, err := git.Sync(ctx, cacheDir, ref.Repo, cloneURL, "")
+	repoDir, branch, headRev, err := git.Sync(ctx, cacheDir, ref.Repo, cloneURL, ref.Branch)
 	if err != nil {
 		return gitChartPin{}, err
 	}
@@ -594,6 +598,23 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 		chartDir:  filepath.Join(repoDir, filepath.FromSlash(chartRel)),
 		refForCfg: ref.Repo + "/" + subpath,
 	}, nil
+}
+
+// checkRepoBranch refuses a chart whose branch differs from the branch already
+// pinned for its repo: a source pin holds one branch per repo.
+func checkRepoBranch(dir string, repo string, branch string) error {
+	pinned, err := git.ReadSourcePin(dir, repo)
+	if err != nil {
+		if errors.Is(err, git.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if pinned.Branch == branch {
+		return nil
+	}
+
+	return fmt.Errorf("deployment pins %s at branch %s, refusing to re-pin to %s: one branch per repo per deployment", repo, pinned.Branch, branch)
 }
 
 // resolveInitOperator picks the operator for octo init: explicit flag, global
@@ -690,6 +711,10 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 	}
 
 	if pin != nil {
+		err = checkRepoBranch(destDir, pin.repo, pin.source.Branch)
+		if err != nil {
+			return err
+		}
 		err = git.WriteSourcePin(destDir, pin.repo, pin.source)
 		if err != nil {
 			return err

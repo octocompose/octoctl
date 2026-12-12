@@ -21,13 +21,17 @@ engine.
 
 ## Command routing
 
-Only two things are intercepted by `octoctl` itself:
+Three things are intercepted by `octoctl` itself:
 
 1. **Leading global flags** - `-t`/`--target` and `-o`/`--operator` must appear
    _before_ the subcommand. `octoctl` consumes them and does **not** forward
    them to the engine.
 2. **`octoctl octo ...`** - the `octo` namespace holds all OctoCompose
    management commands and never reaches the Compose engine.
+3. **`octoctl completion <shell>`** - emits a shell completion script (see
+   below), shadowing the engine's own `completion` subcommand at this position:
+   an engine script completes engine commands only, not octoctl's leading flags
+   or the `octo` namespace.
 
 Everything else - including top-level `--help`/`--version`, engine-global flags
 (`--profile`, `--ansi`), `--` separators, and any flag after the subcommand - is
@@ -39,6 +43,29 @@ octoctl --target prod@incus --profile debug up -d
 octoctl --target prod@incus run --rm -- bash
 octoctl up --target x          # --target is after "up", so it reaches the engine
 ```
+
+## Shell Completion
+
+`octoctl completion <shell>` prints a script for `bash`, `zsh`, `fish` or
+`pwsh`. It completes the first positional (the Compose subcommands `octoctl`
+classifies, then `octo`), the `octo` management commands, and the values of
+`-t`/`--target` (`octocompose/targets/` entries) and `-o`/`--operator` (incus,
+nerdctl, podman, docker), and needs no Compose engine:
+
+```bash
+# .bashrc and .zshrc
+source <(octoctl completion bash)
+source <(octoctl completion zsh)
+
+# fish
+octoctl completion fish > ~/.config/fish/completions/octoctl.fish
+```
+
+Nothing is offered past the first engine positional - service names and engine
+flags are the engine's to complete - and the `-t=prod` form does not complete,
+only the space-separated form does. `-P` is left to the shell's own filename
+completion; the emitted fish script restores it for a `--project-directory`
+value (its `-f` registration would otherwise suppress it).
 
 ## Leading global flags
 

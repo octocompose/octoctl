@@ -64,9 +64,10 @@ func Pinned(ctx context.Context, eng *octo.Engine, opts Options) error {
 	return nil
 }
 
-// LocalDir vets a local chart module on the working tree: module-wide
-// CUE vet plus render.ValidateChartDir on every apps/<name>/v*/r*/ dir. No git or
-// trust checks - local uncommitted work has no signatures yet.
+// LocalDir vets a local chart module on the working tree: module-wide CUE vet
+// plus render.ValidateChartDir on every apps/<name>/v*/r*/ dir and validation
+// of every library package under packages/library/. No git or trust checks -
+// local uncommitted work has no signatures yet.
 func LocalDir(eng *octo.Engine, dir string) error {
 	moduleRoot := git.FindChartRepoRoot(dir)
 	if moduleRoot == "" {
@@ -93,7 +94,12 @@ func LocalDir(eng *octo.Engine, dir string) error {
 		}
 	}
 
-	_, err = fmt.Fprintf(eng.Out, "%s: module vets clean, %d chart versions valid\n", dir, len(versionDirs))
+	libVersions, err := render.ValidateLibraryPackages(moduleRoot)
+	if err != nil {
+		return err
+	}
+
+	_, err = fmt.Fprintf(eng.Out, "%s: module vets clean, %d chart versions valid, %d package versions valid\n", dir, len(versionDirs), libVersions)
 	return err
 }
 
@@ -153,9 +159,26 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 				return fmt.Errorf("chart version %s at %s: %w", dir, git.ShortRev(headRev), err)
 			}
 		}
+	} else {
+		// The default sparse set (which includes packages/library/) still has
+		// to be on disk for the library walk below.
+		err = git.Checkout(ctx, repoDir, headRev)
+		if err != nil {
+			return err
+		}
 	}
 
 	_, err = fmt.Fprintf(eng.Out, "%d chart versions valid at %s\n", len(versionDirs), git.ShortRev(headRev))
+	if err != nil {
+		return err
+	}
+
+	libVersions, err := render.ValidateLibraryPackages(filepath.Join(repoDir, filepath.FromSlash(modPrefix)))
+	if err != nil {
+		return fmt.Errorf("validating library packages at %s: %w", git.ShortRev(headRev), err)
+	}
+
+	_, err = fmt.Fprintf(eng.Out, "%d package versions valid at %s\n", libVersions, git.ShortRev(headRev))
 	if err != nil {
 		return err
 	}

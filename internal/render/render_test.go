@@ -216,13 +216,48 @@ language: {
 	version: "v0.18.0"
 }
 `)
-	writeFile(t, filepath.Join(root, "packages", "library", "postgres", "v15", "postgres.cue"), `
-package pkg
+	writeFile(t, filepath.Join(root, "packages", "library", "postgres", "v15.8.0", "r1", "version.cue"), `
+package ver
 
 #Service: {
 	image:   *"docker.io/library/postgres:15.8" | string
 	restart: *"always" | string
 	...
+}
+`)
+	// "alpine3.24" keeps the dotted quoted-key parse trap covered: a variant
+	// key carrying the base image version is not a valid bare label.
+	writeFile(t, filepath.Join(root, "packages", "library", "postgres", "v16.9.0", "r1", "version.cue"), `
+package ver
+
+#Service: {
+	image:   *"docker.io/library/postgres:16.9" | string
+	restart: *"always" | string
+	...
+}
+
+variants: {
+	"alpine3.24": #Service & {image: "docker.io/library/postgres:16.9-alpine3.24"}
+	"ubi":        #Service & {image: "docker.io/library/postgres:16.9-ubi"}
+}
+`)
+	writeFile(t, filepath.Join(root, "packages", "library", "postgres", "package.cue"), `
+package pkg
+
+import (
+	v15 "github.com/octocompose/charts/packages/library/postgres/v15.8.0/r1:ver"
+	v16 "github.com/octocompose/charts/packages/library/postgres/v16.9.0/r1:ver"
+)
+
+tags: {
+	"v15":        v15.#Service
+	"v16":        v16.#Service
+	"latest":     v16.#Service
+	"v16-alpine": v16.variants."alpine3.24"
+}
+
+channels: {
+	alpine: ["alpine3.24", "alpine"]
 }
 `)
 
@@ -249,7 +284,7 @@ values: {
 	writeFile(t, filepath.Join(appDir, "services.cue"), `
 package penpot
 
-import pg "github.com/octocompose/charts/packages/library/postgres/v15:pkg"
+import pg "github.com/octocompose/charts/packages/library/postgres:pkg"
 
 secrets: {
 	postgres_password: {
@@ -259,7 +294,7 @@ secrets: {
 }
 
 services: {
-	postgres: pg.#Service & {
+	postgres: pg.tags."v15" & {
 		secrets: ["postgres_password"]
 	}
 	backend: {
@@ -278,6 +313,50 @@ services: {
 package penpot
 
 services: backend: "x-incus": profiles: ["penpot"]
+`)
+
+	// An app on a variant tag, and one importing a variant straight from the
+	// version dir (the escape hatch with no manifest in between).
+	variantDir := filepath.Join(root, "apps", "variantapp", "v1.0.0", "r1")
+	writeFile(t, filepath.Join(variantDir, "chart.cue"), `
+package variantapp
+
+meta: {
+	name:       "variantapp"
+	appVersion: "1.0.0"
+}
+`)
+	writeFile(t, filepath.Join(variantDir, "services.cue"), `
+package variantapp
+
+import pg "github.com/octocompose/charts/packages/library/postgres:pkg"
+
+services: {
+	db: pg.tags."v16-alpine" & {
+		restart: "always"
+	}
+}
+`)
+
+	directDir := filepath.Join(root, "apps", "directapp", "v1.0.0", "r1")
+	writeFile(t, filepath.Join(directDir, "chart.cue"), `
+package directapp
+
+meta: {
+	name:       "directapp"
+	appVersion: "1.0.0"
+}
+`)
+	writeFile(t, filepath.Join(directDir, "services.cue"), `
+package directapp
+
+import pg16 "github.com/octocompose/charts/packages/library/postgres/v16.9.0/r1:ver"
+
+services: {
+	db: pg16.variants."alpine3.24" & {
+		restart: "always"
+	}
+}
 `)
 
 	return appDir
@@ -354,6 +433,56 @@ x-octocompose:
 	})
 	require.Error(t, err)
 	require.NoDirExists(t, filepath.Join(badDeploy, "builds"))
+}
+
+// The three ways an app consumes a library package: a base tag, a variant tag,
+// and a variant imported straight from the version dir.
+func TestBuildLibraryPackageTagsAndVariants(t *testing.T) {
+	base := t.TempDir()
+	chartRepo := filepath.Join(base, "charts")
+	appDir := setupLocalChartRepo(t, chartRepo)
+
+	cases := []struct {
+		name      string
+		appDir    string
+		values    string
+		wantImage string
+	}{
+		{
+			name:      "base tag",
+			appDir:    appDir,
+			values:    "        public_uri: https://penpot.example.com\n        smtp:\n          host: mail.example.com\n",
+			wantImage: "docker.io/library/postgres:15.8",
+		},
+		{
+			name:      "variant tag",
+			appDir:    filepath.Join(chartRepo, "apps", "variantapp", "v1.0.0", "r1"),
+			wantImage: "docker.io/library/postgres:16.9-alpine3.24",
+		},
+		{
+			name:      "direct version import",
+			appDir:    filepath.Join(chartRepo, "apps", "directapp", "v1.0.0", "r1"),
+			wantImage: "docker.io/library/postgres:16.9-alpine3.24",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deployDir := filepath.Join(base, "deploy")
+			compose := "name: lib-test\nx-octocompose:\n  charts:\n    - chart: " + tc.appDir + "\n"
+			if tc.values != "" {
+				compose += "      values:\n" + tc.values
+			}
+			writeFile(t, filepath.Join(deployDir, "compose.yaml"), compose)
+
+			res, err := render.Build(context.Background(), render.Options{
+				Cwd:    deployDir,
+				Target: "default@incus",
+				DryRun: true,
+			})
+			require.NoError(t, err)
+			require.Contains(t, string(res.YAML), "image: "+tc.wantImage)
+		})
+	}
 }
 
 func TestBuildMultipleCharts(t *testing.T) {

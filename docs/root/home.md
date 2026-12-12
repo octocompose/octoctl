@@ -27,7 +27,7 @@ signatures, prompts for the chart's `values:`, writes the secrets, and lays out
 the deployment:
 
 ```bash
-octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r2 ./my-penpot --yes
+octoctl octo init octocompose.dev/v1/apps/penpot@v2.19.5/r2 ./my-penpot --yes
 cd my-penpot && octoctl up -d
 ```
 
@@ -47,7 +47,7 @@ name: my-penpot
 
 x-octocompose:
   charts:
-    - chart: octocompose.dev/apps/penpot/v2.19.5/r2
+    - chart: octocompose.dev/v1/apps/penpot/v2.19.5/r2
       values:
         public_uri: https://penpot.example.com
         smtp:
@@ -126,7 +126,7 @@ chart-backed deployment, and running a standalone stack.
 
 ```bash
 # From a signed chart (writes compose.yaml, targets, and secrets)
-octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r2 ./my-penpot --yes
+octoctl octo init octocompose.dev/v1/apps/penpot@v2.19.5/r2 ./my-penpot --yes
 cd my-penpot && octoctl up -d
 
 # Standalone: a plain compose.yaml is enough

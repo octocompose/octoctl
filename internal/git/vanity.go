@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-git/go-git/v6/plumbing"
+
 	"github.com/octocompose/octoctl/internal/config"
 )
 
@@ -75,16 +77,16 @@ func ResolveRef(ctx context.Context, raw string, repoRewrites map[string]string)
 		return ref, nil
 	}
 
-	prefix, repoRoot, err := lookupVanity(ctx, scheme, noVersion)
+	meta, err := lookupVanity(ctx, scheme, noVersion)
 	if err != nil {
 		return Ref{}, fmt.Errorf("%w (if the chart lives at a canonical host, use that full ref instead, e.g. github.com/<owner>/<repo>)", err)
 	}
 
-	canonicalRepo, err := repoRootHostPath(repoRoot)
+	canonicalRepo, err := repoRootHostPath(meta.repoRoot)
 	if err != nil {
 		return Ref{}, err
 	}
-	remainder := strings.Trim(strings.TrimPrefix(noVersion, prefix), "/")
+	remainder := strings.Trim(strings.TrimPrefix(noVersion, meta.prefix), "/")
 	canonicalPath := canonicalRepo
 	if remainder != "" {
 		canonicalPath += "/" + remainder
@@ -94,14 +96,15 @@ func ResolveRef(ctx context.Context, raw string, repoRewrites map[string]string)
 	if err != nil {
 		return Ref{}, err
 	}
-	resolved.Alias = prefix
+	resolved.Alias = meta.prefix
+	resolved.Branch = meta.branch
 	return resolved, nil
 }
 
 // lookupVanity walks the requested path from longest to host root, fetching
 // `<scheme>://<candidate>?octo-get=1`, and returns the first octo-import meta
 // whose prefix equals the requested candidate path.
-func lookupVanity(ctx context.Context, scheme string, path string) (string, string, error) {
+func lookupVanity(ctx context.Context, scheme string, path string) (octoImportMeta, error) {
 	parts := strings.Split(path, "/")
 	var candidates []string
 	for i := len(parts); i >= 1; i-- {
@@ -115,74 +118,80 @@ func lookupVanity(ctx context.Context, scheme string, path string) (string, stri
 				continue
 			}
 			if entry.err != nil {
-				return "", "", entry.err
+				return octoImportMeta{}, entry.err
 			}
-			return entry.prefix, entry.repoRoot, nil
+			return entry.meta, nil
 		}
 
-		prefix, vcs, repoRoot, found, err := fetchOctoImportMeta(ctx, scheme, candidate)
+		meta, found, err := fetchOctoImportMeta(ctx, scheme, candidate)
 		if err != nil {
-			return "", "", err
+			return octoImportMeta{}, err
 		}
-		if !found || prefix != candidate {
+		if !found || meta.prefix != candidate {
 			continue
 		}
-		if vcs != "git" {
-			err := fmt.Errorf("%w: %s advertises vcs %q", ErrNonGitVCS, candidate, vcs)
+		if meta.vcs != "git" {
+			err := fmt.Errorf("%w: %s advertises vcs %q", ErrNonGitVCS, candidate, meta.vcs)
 			vanityMemo.Store(scheme+"://"+candidate, vanityMemoEntry{err: err})
-			return "", "", err
+			return octoImportMeta{}, err
 		}
-		vanityMemo.Store(scheme+"://"+candidate, vanityMemoEntry{prefix: prefix, repoRoot: repoRoot})
-		return prefix, repoRoot, nil
+		vanityMemo.Store(scheme+"://"+candidate, vanityMemoEntry{meta: meta})
+		return meta, nil
 	}
 
-	return "", "", fmt.Errorf("%w for %s (tried %s)", ErrNoOctoImport, path, strings.Join(candidates, ", "))
+	return octoImportMeta{}, fmt.Errorf("%w for %s (tried %s)", ErrNoOctoImport, path, strings.Join(candidates, ", "))
+}
+
+// octoImportMeta is the content of one `<prefix> git <repoRoot> [<branch>]` octo-import meta tag.
+type octoImportMeta struct {
+	prefix   string
+	vcs      string
+	repoRoot string
+	branch   string
 }
 
 type vanityMemoEntry struct {
-	prefix   string
-	repoRoot string
-	err      error
+	meta octoImportMeta
+	err  error
 }
 
 // fetchOctoImportMeta GETs the ?octo-get=1 page and extracts the first
-// <meta name="octo-import" content="<prefix> <vcs> <repoRoot>"> tag.
-func fetchOctoImportMeta(ctx context.Context, scheme string, candidate string) (string, string, string, bool, error) {
+// <meta name="octo-import" content="<prefix> <vcs> <repoRoot> [<branch>]"> tag.
+func fetchOctoImportMeta(ctx context.Context, scheme string, candidate string) (octoImportMeta, bool, error) {
 	reqURL := scheme + "://" + candidate + "?octo-get=1"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return "", "", "", false, fmt.Errorf("building vanity lookup for %s: %w", candidate, err)
+		return octoImportMeta{}, false, fmt.Errorf("building vanity lookup for %s: %w", candidate, err)
 	}
 	resp, err := vanityHTTPClient.Do(req)
 	if err != nil {
-		return "", "", "", false, fmt.Errorf("fetching %s: %w", reqURL, err)
+		return octoImportMeta{}, false, fmt.Errorf("fetching %s: %w", reqURL, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return "", "", "", false, fmt.Errorf("reading %s: %w", reqURL, err)
+		return octoImportMeta{}, false, fmt.Errorf("reading %s: %w", reqURL, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", "", "", false, nil
+		return octoImportMeta{}, false, nil
 	}
 
-	prefix, vcs, repoRoot, found := parseOctoImportMeta(body)
-	return prefix, vcs, repoRoot, found, nil
+	return parseOctoImportMeta(body)
 }
 
 // parseOctoImportMeta scans HTML for the octo-import meta tag (stdlib only).
-func parseOctoImportMeta(body []byte) (string, string, string, bool) {
+func parseOctoImportMeta(body []byte) (octoImportMeta, bool, error) {
 	s := string(body)
 	for {
 		idx := strings.Index(s, "<meta")
 		if idx == -1 {
-			return "", "", "", false
+			return octoImportMeta{}, false, nil
 		}
 		rest := s[idx+len("<meta"):]
 		end := strings.Index(rest, ">")
 		if end == -1 {
-			return "", "", "", false
+			return octoImportMeta{}, false, nil
 		}
 		tag := rest[:end]
 		s = rest[end+1:]
@@ -193,10 +202,18 @@ func parseOctoImportMeta(body []byte) (string, string, string, bool) {
 		}
 		content := metaAttr(tag, "content")
 		fields := strings.Fields(content)
-		if len(fields) != 3 {
+		if len(fields) != 3 && len(fields) != 4 {
 			continue
 		}
-		return fields[0], fields[1], fields[2], true
+		meta := octoImportMeta{prefix: fields[0], vcs: fields[1], repoRoot: fields[2]}
+		if len(fields) == 4 {
+			err := plumbing.ValidateBranchName(fields[3])
+			if err != nil {
+				return octoImportMeta{}, false, fmt.Errorf("%w %q: %w", ErrInvalidBranch, fields[3], err)
+			}
+			meta.branch = fields[3]
+		}
+		return meta, true, nil
 	}
 }
 

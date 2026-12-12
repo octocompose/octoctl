@@ -320,28 +320,9 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		return err
 	}
 	if len(libChanges) > 0 {
-		libTrackSet := make(map[string]struct{})
-		// <modPrefix>/<library dir>/<pkg>/<track>
-		trackDepth := len(strings.Split(shared.LibraryDir, "/")) + 2
-		if modPrefix != "" {
-			trackDepth++
-		}
-		for _, e := range libChanges {
-			parts := strings.Split(e.path, "/")
-			if len(parts) > trackDepth {
-				libTrackSet[strings.Join(parts[:trackDepth], "/")] = struct{}{}
-			}
-		}
-		for _, relTrack := range slices.Sorted(maps.Keys(libTrackSet)) {
-			trackDir := filepath.Join(workDir, filepath.FromSlash(relTrack))
-			info, statErr := os.Stat(trackDir)
-			if statErr != nil || !info.IsDir() {
-				continue
-			}
-			err = render.ValidateChartDir(trackDir)
-			if err != nil {
-				return fmt.Errorf("validating CUE in %s: %w", relTrack, err)
-			}
+		err = validateLibraryChanges(workDir, modPrefix, libChanges)
+		if err != nil {
+			return err
 		}
 
 		err = validateAllApps(workDir, modPrefix)
@@ -553,18 +534,20 @@ func splitNonEmpty(in []string) []string {
 }
 
 func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string, fetchHead string, isFF bool, modPrefix string) ([]string, error) {
-	// Monorepos keep chart versions under apps/; vendor repos under the
-	// module root itself (octo/vX/rN), excluding cue.mod/signers/library packages.
-	pathspec := shared.AppsDir
+	// Monorepos keep chart versions under apps/ and library versions under
+	// packages/library/; vendor repos keep both under the module root itself
+	// (octo/vX/rN), excluding cue.mod/signers.
+	pathspec := []string{shared.AppsDir, shared.LibraryDir}
 	if modPrefix != "" {
-		pathspec = modPrefix
+		pathspec = []string{modPrefix}
 	}
-	entries, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, isFF, pathspec)
+	entries, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, isFF, pathspec...)
 	if err != nil {
 		return nil, err
 	}
 
-	skipPrefixes := []string{shared.CueModDir + "/", shared.SignersDir + "/", shared.LibraryDir + "/"}
+	skipPrefixes := []string{shared.CueModDir + "/", shared.SignersDir + "/"}
+	libPrefix := git.PrefixPath(modPrefix, shared.LibraryDir) + "/"
 	if modPrefix != "" {
 		for i, p := range skipPrefixes {
 			skipPrefixes[i] = modPrefix + "/" + p
@@ -572,6 +555,7 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 	}
 
 	appSet := make(map[string]struct{})
+	libSet := make(map[string]struct{})
 
 	for _, e := range entries {
 		skip := false
@@ -584,12 +568,24 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 		if skip {
 			continue
 		}
+		kind, chartDir, ver, ok := parseReleaseEntry(e.path, modPrefix)
+		if ok && kind == "library" {
+			// Version dirs are as immutable as app releases; the package's own
+			// surface (package.cue, README.md) stays editable.
+			if e.status != "A" {
+				return nil, fmt.Errorf("%w: %s has status %s (files inside a released version dir are immutable)",
+					ErrImmutabilityViolation, e.path, e.status)
+			}
+			libSet[chartDir+"/"+ver.String()] = struct{}{}
+			continue
+		}
+		if strings.HasPrefix(e.path, libPrefix) {
+			continue
+		}
 		if e.status != "A" {
 			return nil, fmt.Errorf("%w: %s has status %s (existing files under %s are immutable)",
 				ErrImmutabilityViolation, e.path, e.status, pathspec)
 		}
-
-		chartDir, ver, ok := parseReleaseEntry(e.path, modPrefix)
 		if !ok {
 			continue
 		}
@@ -609,26 +605,124 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 		}
 	}
 
+	for _, relDir := range slices.Sorted(maps.Keys(libSet)) {
+		exists, checkErr := git.PathExistsAt(ctx, workDir, baseSHA, relDir)
+		if checkErr != nil {
+			return nil, checkErr
+		}
+		if exists {
+			return nil, fmt.Errorf("%w: %s already exists on base (cannot add files to a released version)",
+				ErrAlreadyPublished, relDir)
+		}
+	}
+
 	return newApps, nil
 }
 
 // parseReleaseEntry splits a git-root-relative path of a newly added file into
-// its chart dir and version. modPrefix "" parses monorepo apps/... paths;
-// otherwise vendor <modPrefix>/vX/rN/... paths.
-func parseReleaseEntry(path string, modPrefix string) (string, git.Version, bool) {
+// its chart kind ("apps"|"library"), the chart directory, and the version.
+// modPrefix "" parses monorepo apps/... and packages/library/... paths;
+// otherwise vendor <modPrefix>/vX/rN/... paths plus any chart path under the
+// module root, trying ParseChartPath on the prefix-stripped remainder first so
+// a vendored library path is not swallowed as the module root's own version.
+func parseReleaseEntry(path string, modPrefix string) (string, string, git.Version, bool) {
 	if modPrefix == "" {
-		_, chartDir, ver, ok := git.ParseChartPath(path)
-		return chartDir, ver, ok
+		return git.ParseChartPath(path)
 	}
-	parts := strings.Split(path, "/")
-	if len(parts) < 3 || parts[0] != modPrefix {
-		return "", git.Version{}, false
+	rest, hasPrefix := strings.CutPrefix(path, modPrefix+"/")
+	if !hasPrefix {
+		return "", "", git.Version{}, false
 	}
-	ver, err := git.ParseVersion(parts[1] + "/" + parts[2])
+	kind, chartDir, ver, ok := git.ParseChartPath(rest)
+	if ok {
+		return kind, modPrefix + "/" + chartDir, ver, true
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) < 3 {
+		return "", "", git.Version{}, false
+	}
+	ver, err := git.ParseVersion(parts[0] + "/" + parts[1])
 	if err != nil || ver.Revision < 1 {
-		return "", git.Version{}, false
+		return "", "", git.Version{}, false
 	}
-	return modPrefix, ver, true
+	return shared.AppsDir, modPrefix, ver, true
+}
+
+// validateLibraryChanges validates the changed library paths of a merge. A
+// path inside a <pkg>/<semver>/r<N> version dir groups to that dir (chart
+// validation plus the ver package clause), the package's own package.cue is
+// validated by loading the pkg instance so every binding resolves, and any
+// other entry under the package must be a version dir, package.cue, or an
+// allowlisted non-CUE file. A deleted entry whose package no longer holds a
+// package.cue is allowed: a retiring package has no manifest left to check,
+// and broken importers are caught by validateAllApps.
+func validateLibraryChanges(workDir string, modPrefix string, changes []diffEntry) error {
+	libRoot := filepath.Join(workDir, filepath.FromSlash(git.PrefixPath(modPrefix, shared.LibraryDir)))
+	rootRel := func(dir string) string {
+		out, err := filepath.Rel(workDir, dir)
+		if err != nil {
+			return dir
+		}
+		return filepath.ToSlash(out)
+	}
+
+	validated := make(map[string]struct{})
+	for _, e := range changes {
+		abs := filepath.Join(workDir, filepath.FromSlash(e.path))
+
+		// The package is the nearest ancestor dir holding package.cue.
+		pkgDir := ""
+		for d := filepath.Dir(abs); strings.HasPrefix(d, libRoot+string(filepath.Separator)); d = filepath.Dir(d) {
+			if _, statErr := os.Stat(filepath.Join(d, "package.cue")); statErr == nil {
+				pkgDir = d
+				break
+			}
+		}
+		if pkgDir == "" {
+			if e.status == "D" {
+				continue
+			}
+			return fmt.Errorf("%s: no package.cue in any directory above it (library entries must live in a package)", e.path)
+		}
+
+		rel, relErr := filepath.Rel(pkgDir, abs)
+		if relErr != nil {
+			return relErr
+		}
+		segments := strings.Split(filepath.ToSlash(rel), "/")
+
+		switch {
+		case len(segments) == 1 && segments[0] == "package.cue":
+			if _, done := validated[pkgDir]; done {
+				continue
+			}
+			err := render.ValidateLibraryManifest(pkgDir)
+			if err != nil {
+				return fmt.Errorf("validating library package %s: %w", rootRel(pkgDir), err)
+			}
+			validated[pkgDir] = struct{}{}
+		case len(segments) >= 2 && git.ValidateVersionSegment(segments[0]) == nil:
+			ver, verErr := git.ParseVersion(segments[0] + "/" + segments[1])
+			if verErr != nil || ver.Revision < 1 {
+				return fmt.Errorf("%s: version dir %s has no r<N> revision", e.path, segments[0])
+			}
+			verDir := filepath.Join(pkgDir, segments[0], segments[1])
+			if _, done := validated[verDir]; done {
+				continue
+			}
+			err := render.ValidateLibraryVersionDir(verDir)
+			if err != nil {
+				return fmt.Errorf("validating library version %s: %w", rootRel(verDir), err)
+			}
+			validated[verDir] = struct{}{}
+		case len(segments) == 1 && slices.Contains(render.LibraryAllowlist(), segments[0]):
+			continue
+		default:
+			return fmt.Errorf("%s: not a version dir, package.cue, or a listed non-CUE file (%s)", e.path, strings.Join(render.LibraryAllowlist(), ", "))
+		}
+	}
+
+	return nil
 }
 
 func validateAllApps(repoRoot string, modPrefix string) error {

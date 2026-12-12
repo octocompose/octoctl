@@ -76,8 +76,9 @@ This creates:
 - `cue.mod/module.cue` - CUE module root so `cue vet`, `cue fmt`, and CUE LSP
   work natively
 - `signers/` - populated with your local Git `user.signingkey` if configured
-- `packages/library/` - mutable reusable service tracks
-  (`<name>/<track>/<name>.cue`)
+- `packages/library/` - reusable service packages: `<name>/package.cue` (tags +
+  channels) plus immutable `<name>/<semver>/r<N>/version.cue` (#Service +
+  variants)
 - `apps/` - immutable deployable app charts (`<name>/<semver>/r<N>/`)
 
 ### New app chart
@@ -184,16 +185,16 @@ values: {
 
 ### `services.cue` and engine-specific files
 
-App charts import shared building blocks from
-`packages/library/<name>/<track>/`. Every library package declares
-`package pkg`, so the import qualifier is always `:pkg`:
+App charts import a library package (`packages/library/<name>:pkg`) and pick one
+of its tags; moving a tag later is a one-line diff in the package's
+`package.cue`:
 
 ```cue
 package myapp
 
 import (
-	pg "github.com/octocompose/charts/packages/library/postgres/v15:pkg"
-	vk "github.com/octocompose/charts/packages/library/valkey/v8:pkg"
+	pg "github.com/octocompose/charts/packages/library/postgres:pkg"
+	vk "github.com/octocompose/charts/packages/library/valkey:pkg"
 )
 
 secrets: {
@@ -208,10 +209,10 @@ secrets: {
 }
 
 services: {
-	postgres: pg.#Service & {
+	postgres: pg.tags."v15" & {
 		networks: ["app"]
 	}
-	valkey: vk.#Service & {
+	valkey: vk.tags."v8" & {
 		networks: ["app"]
 	}
 	web: {
@@ -228,6 +229,9 @@ services: {
 
 networks: app: {}
 ```
+
+See [Library packages](#library-packages) for the package layout and how to move
+a tag or add a variant.
 
 - Supported `x-octocompose.generate` formats: `urlsafe:<len>`, `password:<len>`,
   and `hex:<len>`.
@@ -319,7 +323,7 @@ timezone: Europe/Vienna
 name: penpot-advanced
 x-octocompose:
   charts:
-    - chart: octocompose.dev/apps/penpot@v2.19.5/r1
+    - chart: octocompose.dev/v1/apps/penpot@v2.19.5/r1
       values:
         public_uri: https://penpot.example.com
 ```
@@ -340,11 +344,100 @@ and secret name a chart defines must derive from `values.prefix` (all `apps/`
 charts default one), because a name defined by two chart instances is a render
 error.
 
+## Library packages
+
+A library package is one reusable service (postgres, mariadb, valkey, ...) split
+into an immutable version history and one mutable binding file:
+
+```text
+packages/library/mariadb/
+  package.cue              package pkg - tag bindings + channels (the mutable surface)
+  v12.3.4/r1/version.cue   package ver - #Service (immutable)
+  v13.1.2/r1/version.cue   package ver - #Service + its variants (immutable)
+```
+
+```cue
+// packages/library/mariadb/v13.1.2/r1/version.cue
+package ver
+
+#Service: {
+	image:   *"docker.io/library/mariadb:13.1.2" | string
+	restart: *"always" | string
+	...
+}
+
+variants: {
+	"resolute": #Service & {image: "docker.io/library/mariadb:13.1.2-resolute"}
+}
+```
+
+```cue
+// packages/library/mariadb/package.cue
+package pkg
+
+import (
+	v12 "github.com/octocompose/charts/packages/library/mariadb/v12.3.4/r1:ver"
+	v13 "github.com/octocompose/charts/packages/library/mariadb/v13.1.2/r1:ver"
+)
+
+tags: {
+	"v12":           v12.#Service
+	"v13":           v13.#Service
+	"latest":        v13.#Service
+	"v13-ubuntu":    v13.variants."resolute"
+	"latest-ubuntu": v13.variants."resolute"
+}
+
+channels: {
+	ubuntu: ["resolute", "noble", "jammy", "focal", "bionic", "xenial"]
+}
+```
+
+- **`pkg` above, `ver` below.** `package.cue` declares `package pkg`, every
+  `.cue` file in a version dir declares `package ver`. The split is
+  load-bearing: the same name on both sides of the package boundary is a CUE
+  import cycle, and a version file drifted to `pkg` only fails to load once a
+  tag happens to import it. `octo chart merge` and `octo verify` read the clause
+  and reject the drift.
+- **Quote every tag and variant key.** A bare label that matches an import alias
+  shadows it, and a dotted label (`alpine3.24:`) does not even parse; the quoted
+  forms always resolve.
+- **Import paths cannot be relative.** `package.cue` pins the module path
+  (`github.com/octocompose/charts`); a fork or mirror must patch the imports.
+- **Version dirs are immutable** like app releases. Adding a variant to a
+  released version is a new revision:
+
+```bash
+octoctl octo chart version packages/library/mariadb/v13.1.2/r1 r2
+# edit r2/version.cue, then re-point the tags in package.cue
+```
+
+Apps pinned at `r1` stay untouched until a tag they consume moves.
+
+- **Tags are explicit bindings, not queries.** Every tag move is a one-line,
+  reviewable diff in `package.cue` - the diff is the changelog. A tag key
+  carries no dot, so it can never be mistaken for a version.
+- **Channels** map a flavor (`ubuntu`) to the variant codenames it may bind; a
+  flavor absent from the map matches only by exact variant name.
+- **Escape hatch:** an app that wants to be deliberately stuck imports the
+  version dir itself (`.../packages/library/postgres/v19.0.0/r1:ver`) and picks
+  `variants."alpine"` directly, with no manifest in between.
+
+Inspect a package (the JSON form is what `scripts/check.py` consumes):
+
+```bash
+octoctl octo chart package packages/library/mariadb          # human summary
+octoctl octo chart package packages/library/mariadb --json  # tags with resolved images, versions with variants, channels
+```
+
 ## Versioning and immutability
 
-Released directories under `apps/` are **strictly immutable** (enforced by
+Released directories under `apps/` and library version dirs under
+`packages/library/<name>/<semver>/r<N>/` are **strictly immutable** (enforced by
 `octo chart push`, `octo chart merge`, and the repository's CI immutability
-workflow). Never edit an already-published `<semver>/r<N>/` directory.
+workflow). Never edit an already-published `<semver>/r<N>/` directory; a library
+package's `package.cue` stays editable, so moving a tag is not an immutability
+question.
 
 To create a new packaging revision (`r2`) or a new upstream version
 (`v1.1.0/r1`):

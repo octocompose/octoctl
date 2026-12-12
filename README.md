@@ -11,7 +11,7 @@ signatures, prompts for the chart's `values:`, writes the secrets, and lays out
 the deployment:
 
 ```bash
-octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r2 ./my-app --yes
+octoctl octo init octocompose.dev/v1/apps/penpot@v2.19.5/r2 ./my-app --yes
 cd my-app && octoctl up -d
 ```
 
@@ -27,7 +27,7 @@ name: my-app
 
 x-octocompose:
   charts:
-    - chart: octocompose.dev/apps/penpot/v2.19.5/r2
+    - chart: octocompose.dev/v1/apps/penpot/v2.19.5/r2
       values:
         public_uri: https://penpot.example.com
 ```
@@ -112,7 +112,7 @@ go build -o dist/octoctl ./cmd/octoctl   # or: just build
 Then initialize a deployment from a signed chart:
 
 ```bash
-octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r2 ./my-app --yes
+octoctl octo init octocompose.dev/v1/apps/penpot@v2.19.5/r2 ./my-app --yes
 cd my-app && octoctl up -d
 ```
 

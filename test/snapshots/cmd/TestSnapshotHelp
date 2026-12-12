@@ -6,6 +6,8 @@ consumes them and does NOT forward them to the engine):
   -o, --operator <op>          Compose operator (incus|nerdctl|podman|docker) [$OCTOCOMPOSE_OPERATOR]
   -P, --project-directory <d>  Specify an alternate working directory [$OCTOCOMPOSE_PROJECT_DIRECTORY]
 
+octoctl completion <shell> emits a shell completion script (bash, zsh, fish, pwsh).
+
 octo is reserved: "octoctl octo ..." runs the OctoCompose management commands
 below and never reaches the engine. Everything else - including top-level
 --help/--version and any flags after the subcommand - is forwarded verbatim to

@@ -517,3 +517,24 @@ func testRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult
 	}
 	return octo.RenderResult{ComposeFile: res.ComposeFile, EnvSecrets: res.EnvSecrets}, nil
 }
+
+func TestTargets(t *testing.T) {
+	cwd := t.TempDir()
+	for _, dir := range []string{"staging@docker", "prod@incus", "malformed", "no-operator@"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "targets", dir), 0o750))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "octocompose", "targets", "loose-file"), []byte("x"), 0o600))
+
+	targets, err := octo.Targets(cwd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"prod@incus", "staging@docker"}, targets)
+
+	// A missing layout yields no targets, not an error.
+	targets, err = octo.Targets(t.TempDir())
+	require.NoError(t, err)
+	require.Empty(t, targets)
+
+	targets, err = octo.Targets("")
+	require.NoError(t, err)
+	require.Empty(t, targets)
+}

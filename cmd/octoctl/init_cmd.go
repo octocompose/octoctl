@@ -183,6 +183,29 @@ func chartVersionCommand(eng *octo.Engine) *cli.Command {
 	}
 }
 
+func chartPackageCommand(eng *octo.Engine) *cli.Command {
+	return &cli.Command{
+		Name:      "package",
+		Usage:     "Print a library package's tag bindings, versions, and channels (package.cue + <semver>/r<N>/version.cue)",
+		ArgsUsage: "<package-dir>",
+		Flags: []cli.Flag{
+			&cli.BoolFlag{
+				Name:  "json",
+				Usage: "Print the package as JSON (tags with resolved images, versions with variants, channels)",
+			},
+		},
+		Action: func(_ context.Context, cmd *cli.Command) error {
+			if cmd.NArg() != 1 {
+				return fmt.Errorf("usage: octoctl octo chart package <package-dir>")
+			}
+			return publish.ChartPackage(eng, publish.PackageOptions{
+				Dir:  shared.ResolvePath(eng.Cwd, cmd.Args().Get(0)),
+				JSON: cmd.Bool("json"),
+			})
+		},
+	}
+}
+
 // parseInitTargetFlags resolves the merged --target/--operator flags for octo
 // init. A named target carries its operator as --target <name>@<op>; --operator
 // serves the default name only, so giving both is an error.

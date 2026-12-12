@@ -24,16 +24,20 @@ var (
 	ErrPlainHTTP = errors.New("refusing plain-HTTP vanity host")
 	// ErrInvalidRepoRoot reports an advertised vanity repoRoot that is not a git URL.
 	ErrInvalidRepoRoot = errors.New("invalid vanity repoRoot")
+	// ErrInvalidBranch reports an advertised vanity branch that is not a valid git branch name.
+	ErrInvalidBranch = errors.New("invalid vanity branch")
 )
 
 // Ref represents a parsed Go-style chart reference (e.g. github.com/octocompose/charts/apps/penpot@v2.5.4/r1).
 // Alias is the vanity prefix a ref was resolved through (e.g. octocompose.dev), empty for canonical refs.
+// Branch is the branch a vanity meta pinned the ref on, empty for the remote's default branch.
 type Ref struct {
 	Repo     string
 	CloneURL string
 	Subpath  string
 	Version  Version
 	Alias    string
+	Branch   string
 }
 
 // ParseRef parses a Go-style chart reference with optional @<semver>[/r<N>] version suffix.

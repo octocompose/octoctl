@@ -176,7 +176,33 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 	}
 
 	app := &cli.Command{
-		Name:      "octoctl",
+		Name:                  "octoctl",
+		EnableShellCompletion: true,
+		ConfigureShellCompletionCommand: func(c *cli.Command) {
+			for _, sub := range c.Commands {
+				if sub.Name != "fish" {
+					continue
+				}
+				action := sub.Action
+				sub.Action = func(ctx context.Context, cmd *cli.Command) error {
+					err := action(ctx, cmd)
+					if err != nil {
+						return err
+					}
+					_, err = fmt.Fprint(cmd.Root().Writer, fishPathCompletion)
+					return err
+				}
+			}
+		},
+		ShellComplete: func(_ context.Context, cmd *cli.Command) {
+			if cmd.Args().Present() {
+				return // engine flags and services are not ours to guess
+			}
+			for _, name := range octo.EngineCommands() {
+				_, _ = fmt.Fprintln(cmd.Root().Writer, name)
+			}
+			_, _ = fmt.Fprintln(cmd.Root().Writer, "octo:OctoCompose management commands")
+		},
 		Writer:    eng.Out,
 		ErrWriter: eng.Err,
 		Commands: []*cli.Command{
@@ -188,10 +214,25 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 			},
 		},
 	}
+
+	// Every command completes the values of the flags it accepts and defers
+	// to urfave for the rest, so a command gaining --target needs no second
+	// registration: the accepted flags are the table.
+	err := app.Walk(func(c *cli.Command) error {
+		if c == app {
+			return nil // the root lists engine commands instead
+		}
+		c.ShellComplete = completeCommand(eng)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
 	attachSubcommandActions(app)
 
-	argv := make([]string, 0, len(args)+2)
-	argv = append(argv, "octoctl", "octo")
+	argv := make([]string, 0, len(args)+1)
+	argv = append(argv, "octoctl")
 	argv = append(argv, args...)
 
 	return app.Run(ctx, argv)

@@ -56,7 +56,7 @@ include:
 
 x-octocompose:
   charts:
-    - chart: octocompose.dev/apps/opencloud
+    - chart: octocompose.dev/v1/apps/opencloud
 ```
 
 - Supports string entries (`- ./extra.yaml`) and object entries with `path:`
@@ -90,7 +90,7 @@ name: my-penpot
 
 x-octocompose:
   charts:
-    - chart: octocompose.dev/apps/penpot
+    - chart: octocompose.dev/v1/apps/penpot
       extensions:
         - collabora
         - web/drawio
@@ -187,9 +187,9 @@ registries:
   identical content.
 - **Charts need no change.** Rewriting applies to `services.*.image` of the
   merged deployment, so chart- and `packages/library/`-pinned references are
-  covered. Baking a mirror into charts instead means editing mutable
-  `packages/library/<pkg>/<track>` tracks in place, or a new `<semver>/r<N>` for
-  immutable `apps/` charts.
+  covered. Baking a mirror into charts instead means a new `<semver>/r<N>`
+  version dir for `apps/` charts and library packages alike (version dirs are
+  immutable; only a package's `package.cue` is edited in place).
 - **Local caches are not exempt from being a target.** Only loopback _sources_
   are skipped, so rewriting `docker.io` to a local pull-through registry caches
   every pull while upstream tags stay unrewritten.

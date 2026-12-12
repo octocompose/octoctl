@@ -20,8 +20,10 @@ const (
 	// the module paths charts import (github.com/<owner>/<repo>/packages/...).
 	PackagesDir = "packages"
 
-	// LibraryDir is the library kind's repo-relative directory: mutable
-	// reusable tracks live at packages/library/<name>/<track>/<name>.cue.
+	// LibraryDir is the library kind's repo-relative directory: reusable
+	// service packages live at packages/library/<name>/<semver>/r<N>/version.cue
+	// with a mutable package.cue binding tags to versions and variants next to
+	// them.
 	LibraryDir = PackagesDir + "/library"
 
 	SignersDir          = "signers"

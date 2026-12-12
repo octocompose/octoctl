@@ -25,7 +25,7 @@ octoctl octo init                     # add a target to an existing deployment
 
 Initializes a deployment in `dir` (default: current working directory) from a
 local path (`./`, `../`, or absolute) or a Git chart reference such as
-`octocompose.dev/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the latest `r<N>`
+`octocompose.dev/v1/apps/penpot@v2.19.5/r1` (or `@v2.19.5` for the latest `r<N>`
 revision, or without `@` for the latest version). A reference without a subpath
 (e.g. `github.com/immich-app/immich@v3.4.2`) resolves into the repo's `octo/`
 vendor namespace, i.e. `octo/v3.4.2/r1`. Hosts outside the known forges are
@@ -46,7 +46,7 @@ The new deployment is written in the `charts:` list form:
 ```yaml
 x-octocompose:
   charts:
-    - chart: octocompose.dev/apps/penpot@v2.19.5/r1
+    - chart: octocompose.dev/v1/apps/penpot@v2.19.5/r1
       values:
         public_uri: https://penpot.example.com
 ```
@@ -126,6 +126,7 @@ directory (or `-P`). It never touches `compose.yaml`/`compose.cue`, `secrets/`,
 | `octoctl octo chart init --vendor <dir>`          | Scaffold a vendor `octo/` module root inside an existing repo (`octo/cue.mod`, `octo/signers/`, `octo/v1.0.0/r1/`)                                                                  |
 | `octoctl octo chart init <dir>`                   | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default/values.yaml`)                                                          |
 | `octoctl octo chart version <from-dir> [new-ver]` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE; without `new-ver`, report findings and prompt |
+| `octoctl octo chart package <dir> [--json]`       | Print a library package's tag bindings, versions (with variants), and channels; `--json` for scripts                                                                                |
 
 Use `--module <path>` with `octo chart init` to set the CUE module path
 (default: `github.com/octocompose/charts`; with `--vendor`, defaults to
@@ -172,9 +173,9 @@ Execution steps:
 2. Loads and validates the CUE package, every extension under `extensions/`, and
    `meta.extensions` keys; for `apps/`, renders and validates every example
    under `examples/` (`*/values.yaml`, `*/compose.yaml`) against the chart.
-3. For `packages/`, updates the matching `library/<pkg>/v<major>/` (and
-   `library/<pkg>/latest/` when it is the highest overall version) re-export
-   files and validates every app under `apps/` against the updated library.
+3. For a `packages/library/<name>/<semver>/r<N>/` version dir, validates it like
+   any other chart version (the `ver` package and its `variants`); apps are
+   re-validated against the re-pointed `package.cue` when the PR merges.
 4. Aborts if `<version-dir>` already exists on the remote base branch (checked
    via the forge contents API when the remote maps to a forge, else
    `git fetch` + `ls-tree`; hinting `octoctl octo chart version`).
@@ -253,8 +254,13 @@ to the target base branch.
 | `--dry-run`                      | `false`                    | Run fetch, merge, immutability, CUE, and signer checks without pushing                                                                        |
 | `-y`, `--yes`                    | `false`                    | Skip interactive summary confirmation prompt                                                                                                  |
 
-When a PR modifies files under `library/`, `octo chart merge` validates each
-touched `library/<name>/<track>/` CUE package and validates all `apps/` charts
-so a breaking library change is rejected before signing and pushing. If the PR
-touches `signers/`, affected paths and SSH key SHA-256 fingerprints are
-highlighted in the confirmation summary.
+When a PR modifies files under `packages/library/`, `octo chart merge` groups
+the changes by meaning: a path inside a `<name>/<semver>/r<N>` version dir
+validates that dir, the package's own `package.cue` is validated by loading its
+`pkg` instance so every tag binding resolves, and any other entry must be a
+version dir, `package.cue`, or an allowlisted non-CUE file. Version dirs are
+immutable like app releases; only `package.cue` (and friends) may be edited. All
+`apps/` charts are re-validated, so a binding that breaks an importer is
+rejected before signing and pushing. If the PR touches `signers/`, affected
+paths and SSH key SHA-256 fingerprints are highlighted in the confirmation
+summary.

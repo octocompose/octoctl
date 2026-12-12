@@ -1,9 +1,9 @@
 package demo
 
-import "example.com/team/charts/packages/library/postgres/v15:pkg"
+import "example.com/team/charts/packages/library/postgres:pkg"
 
 services: {
-	db: pkg.#Service
+	db: pkg.tags."v15"
 	web: {
 		image:   *"docker.io/library/nginx:1.27" | string
 		restart: *"always" | string

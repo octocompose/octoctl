@@ -52,6 +52,12 @@ octoctl --version
 `octoctl` prints its own version followed by the selected Compose engine's
 version output.
 
+Optionally install shell completion (see the [CLI Reference](/cli-reference)):
+
+```bash
+source <(octoctl completion bash)
+```
+
 From here, either initialize a deployment from a signed chart, or run the
 `compose.yaml` you already have. The chart path is the one that gives you
 versioned stacks, typed values, and managed secrets.
@@ -63,7 +69,7 @@ To deploy from a signed Git CUE chart repository:
 <!-- doctest:chart -->
 
 ```bash
-octoctl octo init octocompose.dev/apps/penpot@v2.19.5/r2 ./my-penpot
+octoctl octo init octocompose.dev/v1/apps/penpot@v2.19.5/r2 ./my-penpot
 ```
 
 `octo init` walks you through:
@@ -106,8 +112,9 @@ octoctl octo init github.com/immich-app/immich@v3.4.2 ./my-immich
 ```
 
 Hosts that are not known forges can advertise a vanity spelling with a
-`?octo-get=1` meta tag (Go-style), e.g. `octocompose.dev/apps/immich@v3.4.2/r1`
-resolves to the canonical repo and shares its pins and signers - see
+`?octo-get=1` meta tag (Go-style), e.g.
+`octocompose.dev/v1/apps/immich@v3.4.2/r1` resolves to the canonical repo and
+shares its pins and signers - see
 [Charts and Trust](/charts-and-trust#vanity-refs-octo-get1).
 
 To author a chart inside your own repository, scaffold the `octo/` module root

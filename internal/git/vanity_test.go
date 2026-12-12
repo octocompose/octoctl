@@ -50,6 +50,7 @@ func TestResolveRefVanityHostRoot(t *testing.T) {
 	require.Equal(t, "apps/immich", ref.Subpath)
 	require.Equal(t, "https://github.com/octocompose/charts.git", ref.CloneURL)
 	require.Equal(t, host, ref.Alias)
+	require.Empty(t, ref.Branch)
 	require.Equal(t, "v3.4.2/r1", ref.Version.String())
 
 	// Canonical identity matches the canonical spelling (same pins/signers/cache).
@@ -73,6 +74,55 @@ func TestResolveRefVanityPerPathPrefix(t *testing.T) {
 	require.Equal(t, "immich", ref.Subpath)
 	require.Equal(t, host+"/apps", ref.Alias)
 	require.Equal(t, "v1.0.0", ref.Version.String())
+}
+
+func TestResolveRefVanityBranchField(t *testing.T) {
+	host := vanityServer(t, func(h string) map[string]string {
+		return map[string]string{
+			"/v1": h + "/v1 git https://github.com/octocompose/charts.git v1",
+		}
+	})
+
+	ref, err := git.ResolveRef(context.Background(), "http://"+host+"/v1/apps/immich@v3.4.2/r1", nil)
+	require.NoError(t, err)
+	require.Equal(t, "v1", ref.Branch)
+	require.Equal(t, host+"/v1", ref.Alias)
+	require.Equal(t, "github.com/octocompose/charts", ref.Repo)
+	require.Equal(t, "apps/immich", ref.Subpath)
+	require.Equal(t, "https://github.com/octocompose/charts.git", ref.CloneURL)
+	require.Equal(t, "v3.4.2/r1", ref.Version.String())
+}
+
+func TestResolveRefVanityBranchPrefixBeatsHostRoot(t *testing.T) {
+	host := vanityServer(t, func(h string) map[string]string {
+		return map[string]string{
+			"/":   h + " git https://github.com/octocompose/charts.git",
+			"/v1": h + "/v1 git https://github.com/octocompose/charts.git v1",
+		}
+	})
+
+	ref, err := git.ResolveRef(context.Background(), "http://"+host+"/v1/apps/immich@v3.4.2/r1", nil)
+	require.NoError(t, err)
+	require.Equal(t, "v1", ref.Branch)
+	require.Equal(t, "apps/immich", ref.Subpath)
+
+	// The host root stays on the default branch for the unversioned spelling.
+	plain, err := git.ResolveRef(context.Background(), "http://"+host+"/apps/immich@v3.4.2/r1", nil)
+	require.NoError(t, err)
+	require.Empty(t, plain.Branch)
+	require.Equal(t, host, plain.Alias)
+}
+
+func TestResolveRefVanityInvalidBranch(t *testing.T) {
+	host := vanityServer(t, func(h string) map[string]string {
+		return map[string]string{
+			"/v1": h + "/v1 git https://github.com/octocompose/charts.git bad..branch",
+		}
+	})
+
+	_, err := git.ResolveRef(context.Background(), "http://"+host+"/v1/apps/immich@v3.4.2/r1", nil)
+	require.Error(t, err)
+	require.ErrorIs(t, err, git.ErrInvalidBranch)
 }
 
 func TestResolveRefVanityPrefixMismatch(t *testing.T) {

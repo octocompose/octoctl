@@ -33,7 +33,7 @@ func ResolveExistingTarget(cwd string, targetArg string, operatorArg string) (st
 		return "", "", err
 	}
 
-	existingTargets, err := listTargetDirs(cwd)
+	existingTargets, err := Targets(cwd)
 	if err != nil {
 		return "", "", err
 	}
@@ -67,7 +67,7 @@ func Resolve(ctx context.Context, cwd string, ops []Operator, opts ResolveOption
 		return "", nil, err
 	}
 
-	existingTargets, err := listTargetDirs(cwd)
+	existingTargets, err := Targets(cwd)
 	if err != nil {
 		return "", nil, err
 	}
@@ -174,7 +174,9 @@ func ParseTargetArg(targetArg string, operatorArg string) (string, string, error
 	return name, op, nil
 }
 
-func listTargetDirs(cwd string) ([]string, error) {
+// Targets returns the target directory names under octocompose/targets/,
+// sorted, skipping entries without <name>@<operator>.
+func Targets(cwd string) ([]string, error) {
 	if cwd == "" {
 		return nil, nil
 	}

@@ -355,29 +355,53 @@ func ClassifyArgs(args []string, overrides map[string]Class) (string, Class) {
 	return cmd, cmdClass
 }
 
+// knownClasses maps the Compose subcommands octoctl classifies to their Class;
+// completion enumerates the same map, so the two cannot drift.
+var knownClasses = map[string]Class{
+	"help":    ClassHelp,
+	"version": ClassVersion,
+	"ls":      ClassDirect,
+	"up":      ClassDeploy,
+	"build":   ClassRender,
+	"create":  ClassRender,
+	"pull":    ClassRender,
+	"push":    ClassRender,
+	"run":     ClassRender,
+	"watch":   ClassRender,
+	"images":  ClassRender,
+	"config":  ClassRender,
+	"down":    ClassRuntime,
+	"stop":    ClassRuntime,
+	"start":   ClassRuntime,
+	"restart": ClassRuntime,
+	"kill":    ClassRuntime,
+	"rm":      ClassRuntime,
+	"pause":   ClassRuntime,
+	"unpause": ClassRuntime,
+	"ps":      ClassRuntime,
+	"logs":    ClassRuntime,
+	"exec":    ClassRuntime,
+	"top":     ClassRuntime,
+	"port":    ClassRuntime,
+	"cp":      ClassRuntime,
+	"events":  ClassRuntime,
+	"wait":    ClassRuntime,
+	"attach":  ClassRuntime,
+	"stats":   ClassRuntime,
+}
+
+// EngineCommands returns the Compose subcommands octoctl classifies, sorted by name.
+func EngineCommands() []string {
+	return slices.Sorted(maps.Keys(knownClasses))
+}
+
 func knownClass(cmd string, overrides map[string]Class) (Class, bool) {
-	class, ok := overrides[cmd]
-	if ok {
+	if class, ok := overrides[cmd]; ok {
 		return class, true
 	}
 
-	switch cmd {
-	case "help":
-		return ClassHelp, true
-	case "version":
-		return ClassVersion, true
-	case "ls":
-		return ClassDirect, true
-	case "up":
-		return ClassDeploy, true
-	case "build", "create", "pull", "push", "run", "watch", "images", "config":
-		return ClassRender, true
-	case "down", "stop", "start", "restart", "kill", "rm", "pause", "unpause",
-		"ps", "logs", "exec", "top", "port", "cp", "events", "wait", "attach", "stats":
-		return ClassRuntime, true
-	default:
-		return "", false
-	}
+	class, ok := knownClasses[cmd]
+	return class, ok
 }
 
 // Interactive reports whether e.In is a terminal. Non-file readers (test

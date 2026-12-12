@@ -60,16 +60,21 @@ Verifies SSH signatures and pinned chart paths.
   and verifies **every commit reachable from every ref** against the signer set
   active at that commit (revocation-cutoff-aware). Any unsigned, untrusted, or
   post-revocation commit fails the run and is named by SHA. Afterwards, every
-  `<semver>/r<N>` chart version at the default-branch tip is CUE-validated, then
-  the module as a whole is vetted (`module vets clean at <sha>`): the sparse
-  cache clone is expanded first so `library/`, `packages/`, and cross-package
-  imports are covered. Output:
+  `<semver>/r<N>` chart version at the default-branch tip is CUE-validated,
+  every library package under `packages/library/` is validated (its
+  `package.cue` bindings plus every version dir), then the module as a whole is
+  vetted (`module vets clean at <sha>`): the sparse cache clone is expanded
+  first so `library/`, `packages/`, and cross-package imports are covered.
+  Output:
   `<repo>: N commits across M refs verified, K active signer(s), tip <sha> (<branch>) signed by <name> <fp>`
-  followed by `K chart versions valid at <sha>`.
+  followed by `K chart versions valid at <sha>` and
+  `J package versions valid at <sha>`.
 - **Local module (`--dir`):** Vets a chart module on the working tree - every
-  CUE package under it plus every `<semver>/r<N>` chart version - with no git or
-  trust checks, since uncommitted work has no signatures yet. Mutually exclusive
-  with `--repo`.
+  CUE package under it, every `<semver>/r<N>` chart version, and every library
+  package under `packages/library/` - with no git or trust checks, since
+  uncommitted work has no signatures yet. Mutually exclusive with `--repo`.
+  Output:
+  `<dir>: module vets clean, K chart versions valid, J package versions valid`.
 
 | Flag                           | Description                                                                            |
 | ------------------------------ | -------------------------------------------------------------------------------------- |

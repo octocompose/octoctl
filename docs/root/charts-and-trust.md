@@ -34,8 +34,9 @@ Chart references follow Go-style paths with an optional `@<version>` suffix:
   under `octo/` (see below)
 - `github.com/immich-app/immich@v3.4.2` - bare ref: the subpath defaults to
   `octo`, so this resolves to `octo/v3.4.2/r1` in the vendor repo
-- `octocompose.dev/apps/immich@v3.4.2/r1` - vanity ref: `octocompose.dev`
-  advertises its charts repo via a `?octo-get=1` meta tag (see below)
+- `octocompose.dev/v1/apps/immich@v3.4.2/r1` - vanity ref: `octocompose.dev`
+  advertises its charts repo via a `?octo-get=1` meta tag, and the `v1` path
+  prefix pins branch `v1` of it (see below)
 
 ### Vanity refs (`?octo-get=1`)
 
@@ -52,6 +53,30 @@ vanity hosts must be HTTPS - the only plain-HTTP exception is loopback
 unauthenticated but harmless beyond redirection: fetched content must still
 verify as an SSH-signed commit against the pinned `signers/`.
 
+An optional fourth field pins a branch:
+
+```text
+<meta name="octo-import" content="<prefix> git <repoRoot> [<branch>]">
+```
+
+Because the lookup walks the longest path first, the branch travels in the
+prefix: `octocompose.dev/v1` advertises
+`octocompose.dev/v1 git https://github.com/octocompose/charts.git v1`, so
+`octocompose.dev/v1/apps/immich@v3.4.2/r1` pins branch `v1`. A meta without the
+fourth field keeps meaning the remote's default branch, so a host can still
+serve branch-less spellings. `octocompose.dev` serves branch prefixes only, so
+its charts are always addressed as `octocompose.dev/<branch>/...`. A branch that
+is not a valid git branch name is an error, never a fallback to the default
+branch. The `v<N>` spelling follows Go's major-version convention as a
+documentation rule, not a protocol one: nothing checks it against chart
+versions.
+
+A deployment pins one branch per repo: the source pin holds a single branch, so
+adding a chart of a repo already pinned on another branch fails with an error
+naming both branches rather than silently moving the pin. Trust is unaffected -
+the meta only picks which line gets pinned, and the pinned revision is still
+verified against the pinned `signers/`, which lives on every branch.
+
 ## Charts monorepo layout
 
 ```text
@@ -61,9 +86,13 @@ charts/
   signers/                          # root trust dir, one .pub file per key
     jochumdev/
       yubikey-1.pub
-  packages/library/                 # mutable tracks: <name>/<track>/<name>.cue
-    postgres/{v15,v18-alpine,latest}/
-    redis/{v7,latest}/
+  packages/library/                 # reusable service packages
+    postgres/
+      package.cue                   # package pkg: tag bindings + channels (mutable)
+      v15.20.0/r1/version.cue       # package ver: #Service + variants (immutable)
+    redis/
+      package.cue
+      v8.12.1/r1/version.cue
   apps/                             # strictly immutable (<semver>/r<N>)
     penpot/v2.19.5/r1/
       chart.cue                     # meta: { name, appVersion, description, maintainers }
@@ -85,15 +114,15 @@ charts/
 - **Two-level `<semver>/r<N>` versioning:** Parent directories are pure SemVer
   2.0 (`v2.19.5`, `v2.19.5-beta.1`), ordered with standard `semver.Compare`;
   `r<N>` tie-breaks on the integer revision (`r1 < r2 < r10`).
-- **Strict immutability:** Already-released directories under `apps/` are never
+- **Strict immutability:** Already-released directories under `apps/` and
+  library version dirs under `packages/library/<name>/<semver>/r<N>/` are never
   modified - always bump to `r<N+1>` (or a new SemVer) using
   `octoctl octo chart version`. Enforced by `octo chart push`,
-  `octo chart merge`, and CI. Reusable tracks under
-  `packages/library/<name>/<track>/` are updated in place for drop-in patch
-  bumps; deployments remain isolated by their pinned Git commit SHA.
+  `octo chart merge`, and CI. A library package's `package.cue` stays editable:
+  moving a tag is a one-line diff there.
 - **Native CUE imports:** Because the repo root is a standard CUE module, apps
-  import `packages/library/<name>/<track>/` directly, and `cue vet` / CUE LSP
-  work out of the box.
+  import `packages/library/<name>:pkg` and pick a tag (`db.tags."v15"`), and
+  `cue vet` / CUE LSP work out of the box.
 
 ## Vendor repo layout (`octo/`)
 
@@ -109,7 +138,7 @@ immich/
       module.cue                    # module: "github.com/immich-app/immich/octo"
     signers/                        # trust anchor, sibling of cue.mod
       <name>/<key>.pub
-    packages/library/               # optional own tracks (same-module imports)
+    packages/library/               # optional own packages (same-module imports)
     apps/<app>/vX/rN/               # optional multi-app layout
     v3.4.2/r1/                      # single-app layout
       chart.cue

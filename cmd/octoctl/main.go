@@ -50,26 +50,37 @@ func main() {
 func run(ctx context.Context, eng *octo.Engine) error {
 	eng.RenderFunc = engineRender
 
+	completion := completing(eng.Args)
+
 	flags, rest, err := peelGlobalFlags(eng.Args)
-	if err != nil {
+	if err != nil && !completion {
 		return err
 	}
-	eng.Args = rest
 
 	if flags.projectDir != "" {
 		dir := shared.ResolvePath(eng.Cwd, flags.projectDir)
 		info, statErr := os.Stat(dir)
-		if statErr != nil {
-			return fmt.Errorf("project directory %s: %w", dir, statErr)
-		}
-		if !info.IsDir() {
+		if statErr != nil || !info.IsDir() {
+			// A completing request stays silent on a bad -P; a real run reports it.
+			if completion {
+				return nil
+			}
+			if statErr != nil {
+				return fmt.Errorf("project directory %s: %w", dir, statErr)
+			}
 			return fmt.Errorf("project directory %s is not a directory", dir)
 		}
 		eng.Cwd = dir
 	}
 
-	if len(eng.Args) > 0 && eng.Args[0] == "octo" {
-		return runOctoCLI(ctx, eng, flags, eng.Args[1:])
+	if completion {
+		return complete(ctx, eng, flags, rest, err)
+	}
+
+	eng.Args = rest
+
+	if len(rest) > 0 && (rest[0] == "octo" || rest[0] == "completion") {
+		return runOctoCLI(ctx, eng, flags, rest)
 	}
 
 	eng.AddBefore(octo.ClassHelp, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
@@ -119,7 +130,9 @@ func peelGlobalFlags(args []string) (globalFlags, []string, error) {
 		case "--target", "-t":
 			v, next, err := takeFlagValue(args, i, val, hasEq)
 			if err != nil {
-				return globalFlags{}, nil, err
+				// Keep the flags read so far: a completion request peels a
+				// prefix and then fails on the flag whose value it completes.
+				return flags, nil, err
 			}
 			flags.target = v
 			flags.targetExplicit = true
@@ -127,7 +140,7 @@ func peelGlobalFlags(args []string) (globalFlags, []string, error) {
 		case "--operator", "-o":
 			v, next, err := takeFlagValue(args, i, val, hasEq)
 			if err != nil {
-				return globalFlags{}, nil, err
+				return flags, nil, err
 			}
 			flags.operator = v
 			flags.operatorExplicit = true
@@ -135,7 +148,7 @@ func peelGlobalFlags(args []string) (globalFlags, []string, error) {
 		case "--project-directory", "-P":
 			v, next, err := takeFlagValue(args, i, val, hasEq)
 			if err != nil {
-				return globalFlags{}, nil, err
+				return flags, nil, err
 			}
 			flags.projectDir = v
 			i = next
@@ -147,11 +160,14 @@ func peelGlobalFlags(args []string) (globalFlags, []string, error) {
 	return flags, nil, nil
 }
 
+// takeFlagValue refuses the completion marker as a value; that error is the
+// completion signal for a request completing the value of a leading flag,
+// and cannot fire on a real command line (only a marker can occupy the slot).
 func takeFlagValue(args []string, i int, inlineVal string, hasEq bool) (string, int, error) {
 	if hasEq {
 		return inlineVal, i + 1, nil
 	}
-	if i+1 >= len(args) {
+	if i+1 >= len(args) || args[i+1] == shellCompletionFlag {
 		return "", 0, fmt.Errorf("flag %s requires a value", args[i])
 	}
 
@@ -206,6 +222,8 @@ consumes them and does NOT forward them to the engine):
   -t, --target <name>[@<op>]   Target name and optional operator [$OCTOCOMPOSE_TARGET]
   -o, --operator <op>          Compose operator (incus|nerdctl|podman|docker) [$OCTOCOMPOSE_OPERATOR]
   -P, --project-directory <d>  Specify an alternate working directory [$OCTOCOMPOSE_PROJECT_DIRECTORY]
+
+octoctl completion <shell> emits a shell completion script (bash, zsh, fish, pwsh).
 
 octo is reserved: "octoctl octo ..." runs the OctoCompose management commands
 below and never reaches the engine. Everything else - including top-level

@@ -122,6 +122,7 @@ func chartCommand(eng *octo.Engine) *cli.Command {
 		Commands: []*cli.Command{
 			chartInitCommand(eng),
 			chartVersionCommand(eng),
+			chartPackageCommand(eng),
 			pushCommand(eng),
 			mergeCommand(eng),
 			{

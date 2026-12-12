@@ -1,0 +1,138 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/octocompose/octoctl/internal/octo"
+)
+
+func TestCompletion(t *testing.T) {
+	t.Setenv("OCTOCOMPOSE_TARGET", "")
+	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+	t.Setenv("OCTOCOMPOSE_PROJECT_DIRECTORY", "")
+
+	cwd := t.TempDir()
+	for _, dir := range []string{"prod@incus", "staging@docker", "malformed"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "targets", dir), 0o750))
+	}
+
+	sub := filepath.Join(cwd, "sub")
+	for _, dir := range []string{"dev@incus", "other@podman"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(sub, "octocompose", "targets", dir), 0o750))
+	}
+
+	binDir := t.TempDir()
+	engineLog := filepath.Join(t.TempDir(), "engine.log")
+	for _, name := range []string{"incus-compose", "nerdctl", "podman", "docker"} {
+		writeFakeBin(t, binDir, name, `printf '%s\n' "$*" >> "`+engineLog+`"`)
+	}
+	t.Setenv("PATH", binDir)
+
+	runCmd := func(args ...string) string {
+		var out, errBuf bytes.Buffer
+		eng := octo.NewEngine(cwd, args)
+		eng.GlobalConfigPath = ""
+		eng.Out = &out
+		eng.Err = &errBuf
+		err := run(context.Background(), eng)
+		require.NoError(t, err)
+		require.NoFileExists(t, engineLog)
+		return out.String()
+	}
+
+	engineCommands := []string{
+		"attach", "build", "config", "cp", "create", "down", "events", "exec",
+		"help", "images", "kill", "logs", "ls", "pause", "port", "ps", "pull",
+		"push", "restart", "rm", "run", "start", "stats", "stop", "top",
+		"unpause", "up", "version", "wait", "watch",
+	}
+
+	// First positional: engine subcommands, then octo.
+	out := runCmd("--generate-shell-completion")
+	require.Equal(t,
+		append(engineCommands, "octo:OctoCompose management commands"),
+		strings.Split(strings.TrimSuffix(out, "\n"), "\n"))
+
+	// octo completes the management commands (stable subset; self-update is
+	// conditional and help is urfave's addition).
+	out = runCmd("octo", "--generate-shell-completion")
+	for _, name := range []string{"config", "trust", "init", "pull", "verify", "upgrade", "secrets", "chart"} {
+		require.Contains(t, out, name+":")
+	}
+
+	// octo config completes its children.
+	out = runCmd("octo", "config", "--generate-shell-completion")
+	for _, name := range []string{"validate:", "show:", "diff:"} {
+		require.Contains(t, out, name)
+	}
+	require.NotContains(t, out, "init:")
+
+	// Nothing past the first engine positional.
+	require.Empty(t, runCmd("up", "--generate-shell-completion"))
+	require.Empty(t, runCmd("up", "-t", "--generate-shell-completion"))
+
+	// Leading -t/-o complete values without touching the engine.
+	targets := "prod@incus\nstaging@docker\n"
+	require.Equal(t, targets, runCmd("-t", "--generate-shell-completion"))
+	require.Equal(t, targets, runCmd("--target", "--generate-shell-completion"))
+
+	// -P redirects the layout the targets are read from.
+	require.Equal(t, "dev@incus\nother@podman\n",
+		runCmd("-P", "sub", "-t", "--generate-shell-completion"))
+
+	operators := "incus\nnerdctl\npodman\ndocker\n"
+	require.Equal(t, operators, runCmd("-o", "--generate-shell-completion"))
+	require.Equal(t, operators, runCmd("--operator", "--generate-shell-completion"))
+
+	// -P is a path: nothing is offered, the shell's filename fallback answers it.
+	require.Empty(t, runCmd("-P", "--generate-shell-completion"))
+
+	// An invalid -P keeps a TAB silent; a real run reports the same error.
+	require.Empty(t, runCmd("-P", "does-not-exist", "-t", "--generate-shell-completion"))
+
+	// A command completes the values of the flags it accepts.
+	require.Equal(t, targets, runCmd("octo", "config", "-t", "--generate-shell-completion"))
+	require.Equal(t, operators, runCmd("octo", "config", "-o", "--generate-shell-completion"))
+	require.Equal(t, operators, runCmd("octo", "init", "-o", "--generate-shell-completion"))
+
+	// --target/--operator are global to the octo namespace, so a command that
+	// only inherits them offers the same values.
+	require.Equal(t, targets, runCmd("octo", "pull", "-t", "--generate-shell-completion"))
+
+	// With the value present, octo completes commands again, not targets.
+	out = runCmd("octo", "-t", "prod", "--generate-shell-completion")
+	require.Contains(t, out, "config:")
+	require.NotContains(t, out, "prod@incus")
+
+	// completion emits the shell scripts.
+	script := runCmd("completion", "bash")
+	require.Contains(t, script, "-F __octoctl_bash_autocomplete octoctl")
+
+	// The fish script restores filename completion for a -P value, which its
+	// -f registration would otherwise suppress for every position.
+	fishScript := runCmd("completion", "fish")
+	require.Contains(t, fishScript, "complete -c octoctl -F -n __octoctl_project_directory_value")
+
+	// Round trip: the marker the emitted script appends must be the one the
+	// CLI answers, so an urfave bump renaming it is caught here.
+	marker := ""
+	for _, field := range strings.Fields(script) {
+		if strings.HasPrefix(field, "--") {
+			marker = strings.TrimSuffix(field, "'")
+			break
+		}
+	}
+	require.Equal(t, shellCompletionFlag, marker)
+
+	out = runCmd(marker)
+	require.Equal(t,
+		append(engineCommands, "octo:OctoCompose management commands"),
+		strings.Split(strings.TrimSuffix(out, "\n"), "\n"))
+}
