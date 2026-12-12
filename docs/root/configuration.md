@@ -118,6 +118,9 @@ x-octocompose:
 | `charts`  | Ordered list of chart instances (see below). Omit for standalone mode.                           |
 | `octoctl` | Per-deployment `octoctl` runtime settings; overrides global `~/.config/octocompose/config.yaml`. |
 
+The `octoctl` block also activates [features](/features) per operator and
+context under `octoctl.features:`.
+
 Each `charts` entry has:
 
 | Field        | Purpose                                                                  |

@@ -75,13 +75,13 @@ func (o *Operator) Init(_ context.Context, target string) error {
 func (o *Operator) Run(ctx context.Context, target string) error {
 	command, class := octo.ClassifyArgs(o.eng.Args, nil)
 
-	var composeFile string
+	var composeFiles []string
 	var err error
 	switch class {
 	case octo.ClassDeploy, octo.ClassRender:
-		composeFile, err = o.eng.Render(ctx, target)
+		composeFiles, err = o.eng.Render(ctx, target)
 	case octo.ClassRuntime:
-		composeFile, err = o.eng.EnsureRendered(ctx, target)
+		composeFiles, err = o.eng.EnsureRendered(ctx, target)
 	case octo.ClassDirect, octo.ClassHelp, octo.ClassVersion:
 	}
 	if err != nil {
@@ -98,20 +98,23 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 		return err
 	}
 
-	if remote && composeFile != "" {
-		hasLocal, checkErr := octo.HasLocalFiles(composeFile)
+	for _, f := range composeFiles {
+		if !remote {
+			break
+		}
+		hasLocal, checkErr := octo.HasLocalFiles(f)
 		if checkErr != nil {
 			return checkErr
 		}
 		if hasLocal {
-			return fmt.Errorf("%w: remote docker context cannot mount local files from %s", octo.ErrRemoteLocalFiles, composeFile)
+			return fmt.Errorf("%w: remote docker context cannot mount local files from %s", octo.ErrRemoteLocalFiles, f)
 		}
 	}
 
-	argv := make([]string, 0, len(o.eng.Args)+3)
+	argv := make([]string, 0, len(o.eng.Args)+2*len(composeFiles)+3)
 	argv = append(argv, "compose")
-	if composeFile != "" {
-		argv = append(argv, "-f", composeFile)
+	for _, f := range composeFiles {
+		argv = append(argv, "-f", f)
 	}
 	argv = append(argv, o.eng.Args...)
 

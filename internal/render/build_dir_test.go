@@ -124,3 +124,68 @@ func TestLiveBuildRepairsTransientsAndAStagedBuildLeavesThemAlone(t *testing.T) 
 	require.DirExists(t, filepath.Join(builds, "default@incus.new", "stale"))
 	require.DirExists(t, filepath.Join(builds, "default@incus"))
 }
+
+// featureDeployment writes a deployment with one active feature shipped by
+// its local chart repo.
+func featureDeployment(t *testing.T) string {
+	t.Helper()
+
+	cwd := t.TempDir()
+	repo := filepath.Join(cwd, "charts")
+	chartDir := filepath.Join(repo, "apps", "demo", "v1.0.0", "r1")
+	write := func(path string, body string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	}
+	write(filepath.Join(repo, "cue.mod", "module.cue"), "module: \"example.com/charts\"\nlanguage: version: \"v0.18.0\"\n")
+	write(filepath.Join(chartDir, "chart.cue"), "package demo\n\nmeta: name: \"demo\"\n")
+	write(filepath.Join(chartDir, "services.cue"), "package demo\n\nservices: web: image: \"nginx:1.27\"\n")
+	write(filepath.Join(repo, "features", "demo-net", "r1", "feature.cue"), `package feature
+
+#Feature: {
+	#Values: {
+		services: [string]: {ipv4: *"" | string}
+	}
+	#Service: {
+		s: {ipv4: *"" | string}
+		out: {
+			if s.ipv4 != "" {
+				networks: {default: {"ipv4_address": s.ipv4}}
+			}
+		}
+	}
+}
+`)
+	write(filepath.Join(cwd, "compose.yaml"), "name: staged\n\nx-octocompose:\n  octoctl:\n    features:\n      demo-net:\n        incus:\n          local:\n            values:\n              services:\n                web:\n                  ipv4: 10.0.0.53\n  charts:\n    - chart: "+chartDir+"\n")
+
+	return cwd
+}
+
+func TestStagedRenderWritesOverlaysBesideCompose(t *testing.T) {
+	cwd := featureDeployment(t)
+	opts := render.Options{
+		Cwd:             cwd,
+		Target:          "default@incus",
+		ContextResolver: func(context.Context, string) (string, error) { return "local", nil },
+	}
+
+	staging := filepath.Join(cwd, "builds", "default@incus.new")
+	require.NoError(t, os.MkdirAll(staging, 0o750))
+	opts.BuildDir = staging
+	res, err := render.Build(context.Background(), opts)
+	require.NoError(t, err)
+
+	require.Equal(t, filepath.Join(staging, "staged", "compose.yaml"), res.ComposeFile)
+	require.Equal(t, []string{filepath.Join(staging, "staged", "compose.demo-net.yaml")}, res.Overlays)
+
+	overlay, err := os.ReadFile(res.Overlays[0])
+	require.NoError(t, err)
+	require.Contains(t, string(overlay), "ipv4_address: 10.0.0.53")
+
+	// The merged view (config show) carries the overlay's attachment.
+	require.Contains(t, string(res.YAML), "ipv4_address: 10.0.0.53")
+
+	// The staged overlay is what the live build lacks: nothing outside the
+	// staging dir was written.
+	require.NoDirExists(t, filepath.Join(cwd, "builds", "default@incus"))
+}

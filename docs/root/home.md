@@ -144,6 +144,7 @@ octoctl down
 | [CLI Reference](/cli-reference)                 | Command routing, global flags, and every `octoctl octo` command              |
 | [Configuration](/configuration)                 | File discovery, `x-octocompose`, overlays, `compose.cue`, and rewrites       |
 | [Operators and Targets](/operators-and-targets) | Engine drivers, 5-step resolution, target vars, and remote engines           |
+| [Features](/features)                           | Reusable CUE feature packages applied as Compose overlays                    |
 | [Secrets](/secrets)                             | `.age` auto-detection, per-target lookup, recipients, and identities         |
 | [Charts and Trust](/charts-and-trust)           | Monorepo layout, `<semver>/r<N>` immutability, SSH signers, and cache        |
 | [Chart Maintainers](/chart-maintainers)         | Authoring, `@init(...)` defaults, versioning, signing, and publishing charts |

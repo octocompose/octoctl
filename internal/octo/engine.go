@@ -220,7 +220,10 @@ type RenderOptions struct {
 // RenderResult is what the render step hands back to the engine.
 type RenderResult struct {
 	ComposeFile string
-	EnvSecrets  map[string]string
+	// Overlays are the feature overlay paths, sorted by feature name; they
+	// follow ComposeFile in every engine invocation.
+	Overlays   []string
+	EnvSecrets map[string]string
 }
 
 // SetContextResolver registers the resolved operator's context resolver for feature gating.
@@ -228,11 +231,13 @@ func (e *Engine) SetContextResolver(f func(ctx context.Context, target string) (
 	e.contextResolver = f
 }
 
-// Render runs the injected render step for target and records its decrypted
-// environment: secrets for operator execs.
-func (e *Engine) Render(ctx context.Context, target string) (string, error) {
+// Render runs the injected render step for target, records its decrypted
+// environment: secrets for operator execs, and returns the compose files to
+// pass to the engine: the base compose file first, then the feature
+// overlays in sorted order.
+func (e *Engine) Render(ctx context.Context, target string) ([]string, error) {
 	if e.RenderFunc == nil {
-		return "", ErrNoRenderStep
+		return nil, ErrNoRenderStep
 	}
 	res, err := e.RenderFunc(ctx, RenderOptions{
 		Cwd:              e.Cwd,
@@ -243,16 +248,21 @@ func (e *Engine) Render(ctx context.Context, target string) (string, error) {
 		BuildDir:         e.BuildDir,
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	e.SetEnvSecrets(res.EnvSecrets)
 
-	return res.ComposeFile, nil
+	files := make([]string, 0, 1+len(res.Overlays))
+	files = append(files, res.ComposeFile)
+	files = append(files, res.Overlays...)
+	return files, nil
 }
 
-// EnsureRendered returns an existing <build dir>/<project>/compose.yaml if present, or calls Render.
-func (e *Engine) EnsureRendered(ctx context.Context, target string) (string, error) {
+// EnsureRendered returns the compose files of an existing build if present,
+// or calls Render. The files are the build's compose.yaml plus its feature
+// overlays (compose.*.yaml beside it), base first.
+func (e *Engine) EnsureRendered(ctx context.Context, target string) ([]string, error) {
 	if target != "" {
 		targetDir := filepath.Join(e.Cwd, "builds", target)
 		if e.BuildDir != "" {
@@ -278,10 +288,10 @@ func (e *Engine) EnsureRendered(ctx context.Context, target string) (string, err
 			if found != "" {
 				hasEnv, scanErr := HasEnvSecrets(found)
 				if scanErr != nil {
-					return "", scanErr
+					return nil, scanErr
 				}
 				if !hasEnv {
-					return found, nil
+					return buildFiles(found)
 				}
 				// environment: secrets are decrypted per invocation, so fall
 				// through to a fresh render instead of reusing the build.
@@ -290,6 +300,31 @@ func (e *Engine) EnsureRendered(ctx context.Context, target string) (string, err
 	}
 
 	return e.Render(ctx, target)
+}
+
+// buildFiles lists a build's compose files: the base compose file plus the
+// feature overlays (compose.*.yaml) beside it, overlays sorted by name.
+func buildFiles(composePath string) ([]string, error) {
+	dir := filepath.Dir(composePath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("listing build dir %s: %w", dir, err)
+	}
+
+	var overlays []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || name == "compose.yaml" || !strings.HasPrefix(name, "compose.") || !strings.HasSuffix(name, ".yaml") {
+			continue
+		}
+		overlays = append(overlays, filepath.Join(dir, name))
+	}
+	slices.Sort(overlays)
+
+	files := make([]string, 0, 1+len(overlays))
+	files = append(files, composePath)
+	files = append(files, overlays...)
+	return files, nil
 }
 
 // ClassifyArgs identifies the Compose subcommand and lifecycle Class while preserving all flags verbatim.

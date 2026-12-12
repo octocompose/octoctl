@@ -116,5 +116,9 @@ _check: {
 
 	meta?:            #Meta
 	values?:          {...}
+	// candidates names rendered services octoctl init proposes per-service
+	// feature values for (e.g. a static address); charts declare it from
+	// the feature package's #Candidates.
+	candidates?:      {services: [...string]}
 	"x-octocompose"?: #XTopLevel
 }

@@ -2,6 +2,7 @@ package render
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ import (
 )
 
 // FeatureLookup resolves whether a feature is active for a given operator+context
-// and returns its context (map of arbitrary keys, e.g. "targets").
+// and returns its context block (activation gate plus per-feature keys).
 func FeatureLookup(features config.FeatureConfig, name, operator, context string) (map[string]any, bool) {
 	feat, ok := features[name].(map[string]any)
 	if !ok {
@@ -34,65 +35,209 @@ func FeatureLookup(features config.FeatureConfig, name, operator, context string
 	return fc, ok
 }
 
-// ApplyFeatures iterates over all configured features. For each one active on
-// the target's operator+context, it resolves the feature definition from the
-// chart repo and applies the definition's generic #Merge template per service.
-func ApplyFeatures(ctx context.Context, root *yaml.Node, specs []chartSpec, charts []Chart, features config.FeatureConfig, operator, context string) error {
+// Overlay is one active feature's compose overlay: the feature's name (the
+// overlay file stem) and the overlay's rendered YAML.
+type Overlay struct {
+	Feature string
+	YAML    []byte
+}
+
+// ApplyFeatures renders one overlay per feature active on the target's
+// operator+context. A feature's block presence is the activation gate; its
+// `values` key fills #Values, #Project renders into the overlay's root, and
+// #Service renders once per service named under #Values.services.
+func ApplyFeatures(_ context.Context, root *yaml.Node, charts []Chart, features config.FeatureConfig, operator, context string) ([]Overlay, error) {
+	names := make([]string, 0, len(features))
 	for name := range features {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	rendered := renderedServiceNames(root)
+
+	var overlays []Overlay
+	for _, name := range names {
 		fc, active := FeatureLookup(features, name, operator, context)
 		if !active {
 			continue
 		}
-		if err := applyFeature(root, specs, charts, name, fc); err != nil {
-			return fmt.Errorf("feature %s: %w", name, err)
+		overlay, err := applyFeature(name, fc, rendered, charts)
+		if err != nil {
+			return nil, fmt.Errorf("feature %s: %w", name, err)
+		}
+		if overlay != nil {
+			overlays = append(overlays, *overlay)
+		}
+	}
+	return overlays, nil
+}
+
+// applyFeature evaluates one feature's #Feature definition. It returns nil
+// when the feature renders no content.
+func applyFeature(name string, fc map[string]any, rendered []string, charts []Chart) (*Overlay, error) {
+	featDef, repoRoot, err := ResolveFeatureDefinition(name, charts)
+	if err != nil {
+		return nil, err
+	}
+	targets, err := declaredTargetsFromDef(featDef, fc)
+	if err != nil {
+		return nil, fmt.Errorf("context validation: %w (repo root: %s)", err, repoRoot)
+	}
+
+	cueCtx := cuecontext.New()
+	feat := featDef
+	if raw, ok := fc["values"]; ok {
+		feat = featDef.FillPath(cue.ParsePath("#Values"), cueCtx.Encode(raw))
+	}
+	values := feat.LookupPath(cue.ParsePath("#Values"))
+	if !values.Exists() {
+		return nil, fmt.Errorf("feature definition has no #Values")
+	}
+	err = values.Validate(cue.Concrete(true))
+	if err != nil {
+		return nil, fmt.Errorf("invalid values: %w", err)
+	}
+
+	overlayRoot := &yaml.Node{Kind: yaml.MappingNode}
+
+	projOut := feat.LookupPath(cue.ParsePath("#Project.out"))
+	if projOut.Exists() {
+		err = projOut.Validate(cue.Concrete(true))
+		if err != nil {
+			return nil, fmt.Errorf("evaluating #Project: %w", err)
+		}
+		err = mergeEvaluated(projOut, overlayRoot)
+		if err != nil {
+			return nil, fmt.Errorf("encoding #Project: %w", err)
+		}
+	}
+
+	serviceNames, err := concreteServiceNames(feat)
+	if err != nil {
+		return nil, err
+	}
+	// A feature with only #Values (and #Project) is inert at the per-service
+	// scope.
+	if feat.LookupPath(cue.ParsePath("#Service")).Exists() {
+		for _, svcKey := range serviceNames {
+			if !slices.Contains(rendered, svcKey) {
+				return nil, fmt.Errorf("no rendered service matching %q (rendered: %s)", svcKey, strings.Join(rendered, ", "))
+			}
+			entry := feat.LookupPath(cue.ParsePath("#Values.services." + strconv.Quote(svcKey)))
+			if len(targets) > 0 {
+				err = validateTargets(entry, targets)
+				if err != nil {
+					return nil, err
+				}
+				entry = normalizePayload(entry)
+			}
+			out := feat.FillPath(cue.ParsePath("#Service.s"), entry).LookupPath(cue.ParsePath("#Service.out"))
+			err = out.Validate(cue.Concrete(true))
+			if err != nil {
+				return nil, fmt.Errorf("evaluating #Service for %q: %w", svcKey, err)
+			}
+			svcNode, err := evaluatedNode(out)
+			if err != nil {
+				return nil, fmt.Errorf("encoding #Service for %q: %w", svcKey, err)
+			}
+			if len(svcNode.Content) == 0 {
+				continue
+			}
+			services := mappingValue(overlayRoot, "services")
+			if services == nil {
+				overlayRoot.Content = append(overlayRoot.Content,
+					&yaml.Node{Kind: yaml.ScalarNode, Value: "services"},
+					&yaml.Node{Kind: yaml.MappingNode})
+				services = mappingValue(overlayRoot, "services")
+			}
+			services.Content = append(services.Content,
+				&yaml.Node{Kind: yaml.ScalarNode, Value: svcKey}, svcNode)
+		}
+	}
+
+	if len(overlayRoot.Content) == 0 {
+		return nil, nil
+	}
+
+	out, err := encodeYAML(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{overlayRoot}})
+	if err != nil {
+		return nil, err
+	}
+	return &Overlay{Feature: name, YAML: out}, nil
+}
+
+// concreteServiceNames lists the concrete keys under #Values.services,
+// sorted, so overlay output and error messages are deterministic.
+func concreteServiceNames(feat cue.Value) ([]string, error) {
+	services := feat.LookupPath(cue.ParsePath("#Values.services"))
+	if !services.Exists() {
+		return nil, nil
+	}
+	iter, err := services.Fields()
+	if err != nil {
+		return nil, fmt.Errorf("listing #Values.services: %w", err)
+	}
+	var names []string
+	for iter.Next() {
+		names = append(names, iter.Selector().Unquoted())
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// validateTargets rejects payload keys that are not declared targets. A
+// block declaring `targets` selects label semantics: every service payload
+// key must be one of them.
+func validateTargets(payload cue.Value, targets map[string]bool) error {
+	iter, err := payload.Fields()
+	if err != nil {
+		return err
+	}
+	for iter.Next() {
+		target := iter.Selector().Unquoted()
+		if !targets[target] {
+			valid := make([]string, 0, len(targets))
+			for t := range targets {
+				valid = append(valid, t)
+			}
+			slices.Sort(valid)
+			return fmt.Errorf("unknown label prefix %q (declared targets: %s)", target, strings.Join(valid, ", "))
 		}
 	}
 	return nil
 }
 
-func applyFeature(root *yaml.Node, specs []chartSpec, charts []Chart, name string, fc map[string]any) error {
-	featDef, repoRoot, err := resolveFeatureDefinition(name, charts)
+// mergeEvaluated encodes a concrete CUE value and deep-merges it into dst.
+func mergeEvaluated(v cue.Value, dst *yaml.Node) error {
+	node, err := evaluatedNode(v)
 	if err != nil {
 		return err
 	}
-	targets, err := declaredTargetsFromDef(featDef, fc)
-	if err != nil {
-		return fmt.Errorf("context validation: %w (repo root: %s)", err, repoRoot)
-	}
-	if len(targets) == 0 {
-		return fmt.Errorf("feature active but no targets declared in context (repo root: %s)", repoRoot)
-	}
-
-	servicesNode := mappingValue(root, "services")
-	if servicesNode == nil {
-		return nil
-	}
-	renderedServices := map[string]*yaml.Node{}
-	for i := 0; i+1 < len(servicesNode.Content); i += 2 {
-		renderedServices[servicesNode.Content[i].Value] = servicesNode.Content[i+1]
-	}
-
-	mergeDef := featDef.LookupPath(cue.ParsePath("#Merge"))
-	valuesPath := cue.ParsePath(`features."` + name + `"`)
-	for _, spec := range specs {
-		if !spec.HasValues {
-			continue
-		}
-		featVal := spec.Values.LookupPath(valuesPath)
-		if !featVal.Exists() {
-			continue
-		}
-		err := applyMergeForSpec(mergeDef, featVal, renderedServices, targets)
-		if err != nil {
-			return fmt.Errorf("chart %s: %w", spec.Ref, err)
-		}
-	}
+	mergeNodeIntoService(dst, node)
 	return nil
+}
+
+// evaluatedNode encodes a concrete CUE value to a YAML mapping node.
+func evaluatedNode(v cue.Value) (*yaml.Node, error) {
+	raw, err := cueyaml.Encode(v)
+	if err != nil {
+		return nil, err
+	}
+	var doc yaml.Node
+	err = yaml.Unmarshal(raw, &doc)
+	if err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("evaluated output is not a YAML mapping")
+	}
+	return doc.Content[0], nil
 }
 
 // declaredTargetsFromDef validates the feature context block against the
 // definition's optional `context` schema, then extracts the declared target
-// keys from the context's "targets" map.
+// keys from the context's "targets" map. Targets select label semantics;
+// their absence is valid.
 func declaredTargetsFromDef(featDef cue.Value, fc map[string]any) (map[string]bool, error) {
 	out := map[string]bool{}
 	raw, ok := fc["targets"]
@@ -107,8 +252,6 @@ func declaredTargetsFromDef(featDef cue.Value, fc map[string]any) (map[string]bo
 		out[k] = true
 	}
 
-	// If the feature definition declares a context schema, validate the
-	// config block against it.
 	ctxSchema := featDef.LookupPath(cue.ParsePath("context"))
 	if ctxSchema.Exists() {
 		ctx2 := cuecontext.New()
@@ -121,76 +264,13 @@ func declaredTargetsFromDef(featDef cue.Value, fc map[string]any) (map[string]bo
 	return out, nil
 }
 
-// applyMergeForSpec walks values.features.<name>.<svc> and for each service
-// evaluates the feature's #Merge with the payload, then merges the result
-// into the rendered service node.
-func applyMergeForSpec(mergeDef cue.Value, featVal cue.Value, services map[string]*yaml.Node, targets map[string]bool) error {
-	iter, err := featVal.Fields()
-	if err != nil {
-		return err
-	}
-	for iter.Next() {
-		svcKey := iter.Selector().Unquoted()
-		payload := iter.Value()
+// ErrFeatureNotShipped reports a feature that no chart repo in scope ships.
+var ErrFeatureNotShipped = errors.New("feature not shipped by a chart repo")
 
-		svcNode := findService(services, svcKey)
-		if svcNode == nil {
-			names := make([]string, 0, len(services))
-			for n := range services {
-				names = append(names, n)
-			}
-			slices.Sort(names)
-			return fmt.Errorf("no rendered service matching %q (rendered: %s)", svcKey, strings.Join(names, ", "))
-		}
-
-		// Validate label root prefixes against declared targets.
-		pIter, pErr := payload.Fields()
-		if pErr != nil {
-			return pErr
-		}
-		for pIter.Next() {
-			target := pIter.Selector().Unquoted()
-			if !targets[target] {
-				valid := make([]string, 0, len(targets))
-				for t := range targets {
-					valid = append(valid, t)
-				}
-				slices.Sort(valid)
-				return fmt.Errorf("unknown label prefix %q (declared targets: %s)", target, strings.Join(valid, ", "))
-			}
-		}
-
-		// Evaluate #Merge with the payload. String payloads are normalized to
-		// {"": val} so the CUE template sees a uniform struct shape.
-		normalized := normalizePayload(payload)
-		merged := mergeDef.FillPath(cue.ParsePath("payload"), normalized)
-		err = merged.Validate(cue.Concrete(true))
-		if err != nil {
-			return fmt.Errorf("evaluating merge for service %q: %w", svcKey, err)
-		}
-
-		// Convert the merge result (minus payload) to YAML and merge into the service.
-		rawYAML, err := cueyaml.Encode(merged)
-		if err != nil {
-			return fmt.Errorf("encoding merge for service %q: %w", svcKey, err)
-		}
-		var mergeDoc yaml.Node
-		err = yaml.Unmarshal(rawYAML, &mergeDoc)
-		if err != nil {
-			return fmt.Errorf("parsing merge for service %q: %w", svcKey, err)
-		}
-		mergeRoot := mergeDoc.Content[0]
-		// Drop the payload key — it is input, not output.
-		mergeRoot = dropKey(mergeRoot, "payload")
-		mergeNodeIntoService(svcNode, mergeRoot)
-	}
-	return nil
-}
-
-// resolveFeatureDefinition finds the #Feature definition in the first chart's
+// ResolveFeatureDefinition finds the #Feature definition in the first chart's
 // repo that ships the feature, returning the definition and the repo root for
 // error messages. Feature key = directory name under features/.
-func resolveFeatureDefinition(name string, charts []Chart) (cue.Value, string, error) {
+func ResolveFeatureDefinition(name string, charts []Chart) (cue.Value, string, error) {
 	for _, ch := range charts {
 		if ch.Dir == "" {
 			continue
@@ -209,8 +289,8 @@ func resolveFeatureDefinition(name string, charts []Chart) (cue.Value, string, e
 	if len(charts) > 0 {
 		root = git.FindChartRepoRoot(charts[0].Dir)
 	}
-	return cue.Value{}, root, fmt.Errorf("no definition in chart repo %s (expected %s/%s/r<N>/feature.cue)",
-		root, shared.FeaturesDir, name)
+	return cue.Value{}, root, fmt.Errorf("%w: no definition in chart repo %s (expected %s/%s/r<N>/feature.cue)",
+		ErrFeatureNotShipped, root, shared.FeaturesDir, name)
 }
 
 // loadFeatureDefinition compiles the highest r<N> feature.cue under dir and
@@ -254,11 +334,10 @@ func loadFeatureDefinition(featDir string, name string) (cue.Value, error) {
 	return def, nil
 }
 
-// normalizePayload wraps string values as {"": val} so the CUE #Merge
+// normalizePayload wraps string values as {"": val} so a label #Service
 // template sees a uniform {[string]: string} shape per target.
 func normalizePayload(payload cue.Value) cue.Value {
 	ctx := cuecontext.New()
-	// Build a new struct with normalized values.
 	fields := map[string]cue.Value{}
 	iter, err := payload.Fields()
 	if err != nil {
@@ -274,7 +353,6 @@ func normalizePayload(payload cue.Value) cue.Value {
 			fields[target] = val
 		}
 	}
-	// Build the normalized payload struct.
 	out := ctx.CompileString(`{}`)
 	for target, v := range fields {
 		out = out.FillPath(cue.ParsePath(strconv.Quote(target)), v)
@@ -282,35 +360,23 @@ func normalizePayload(payload cue.Value) cue.Value {
 	return out
 }
 
-// findService locates a rendered service by exact name, then by suffix on -/_ boundary.
-func findService(services map[string]*yaml.Node, svcKey string) *yaml.Node {
-	if n, ok := services[svcKey]; ok {
-		return n
+// renderedServiceNames lists the services of a rendered compose document,
+// sorted.
+func renderedServiceNames(root *yaml.Node) []string {
+	servicesNode := mappingValue(root, "services")
+	if servicesNode == nil || servicesNode.Kind != yaml.MappingNode {
+		return nil
 	}
-	for name, node := range services {
-		if strings.HasSuffix(name, "-"+svcKey) || strings.HasSuffix(name, "_"+svcKey) {
-			return node
-		}
+	names := make([]string, 0, len(servicesNode.Content)/2)
+	for i := 0; i+1 < len(servicesNode.Content); i += 2 {
+		names = append(names, servicesNode.Content[i].Value)
 	}
-	return nil
-}
-
-// dropKey returns a copy of a mapping node without the given key.
-func dropKey(node *yaml.Node, key string) *yaml.Node {
-	if node == nil || node.Kind != yaml.MappingNode {
-		return node
-	}
-	out := &yaml.Node{Kind: yaml.MappingNode, Tag: node.Tag}
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		if node.Content[i].Value != key {
-			out.Content = append(out.Content, node.Content[i], node.Content[i+1])
-		}
-	}
-	return out
+	slices.Sort(names)
+	return names
 }
 
 // mergeNodeIntoService deep-merges a compose fragment (mapping node) into a
-// service mapping node. Mappings merge recursively; scalars/sequences overwrite.
+// mapping node. Mappings merge recursively; scalars/sequences overwrite.
 func mergeNodeIntoService(svc, fragment *yaml.Node) {
 	if svc.Kind != yaml.MappingNode || fragment.Kind != yaml.MappingNode {
 		return

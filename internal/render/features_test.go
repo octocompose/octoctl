@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"cuelang.org/go/cue"
-	"cuelang.org/go/cue/cuecontext"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
@@ -27,14 +26,42 @@ func chartsRepoDir(t *testing.T) string {
 	return repo
 }
 
+func pdnsChart(t *testing.T) Chart {
+	t.Helper()
+	repo := chartsRepoDir(t)
+	return Chart{Ref: "test/pdns", Dir: filepath.Join(repo, "apps", "pdns", "v5.1.5", "r1")}
+}
+
+func overlayRoot(t *testing.T, o Overlay) *yaml.Node {
+	t.Helper()
+	var doc yaml.Node
+	require.NoError(t, yaml.Unmarshal(o.YAML, &doc))
+	require.Len(t, doc.Content, 1)
+	return doc.Content[0]
+}
+
+func scalar(t *testing.T, node *yaml.Node, path ...string) string {
+	t.Helper()
+	for _, key := range path {
+		node = requireMappingValue(t, node, key)
+	}
+	require.Equal(t, yaml.ScalarNode, node.Kind)
+	return node.Value
+}
+
+func requireMappingValue(t *testing.T, node *yaml.Node, key string) *yaml.Node {
+	t.Helper()
+	node = mappingValue(node, key)
+	require.NotNil(t, node, "missing key %q", key)
+	return node
+}
+
 func TestFeatureLookup(t *testing.T) {
 	features := config.FeatureConfig{
 		"incus-templated": map[string]any{
 			"incus": map[string]any{
 				"local": map[string]any{
-					"targets": map[string]any{
-						"caddy-external": map[string]any{"instance": "caddy-ext"},
-					},
+					"values": map[string]any{},
 				},
 			},
 		},
@@ -42,7 +69,7 @@ func TestFeatureLookup(t *testing.T) {
 
 	fc, ok := FeatureLookup(features, "incus-templated", "incus", "local")
 	require.True(t, ok)
-	assert.Contains(t, fc, "targets")
+	assert.Contains(t, fc, "values")
 
 	_, ok = FeatureLookup(features, "incus-templated", "incus", "pve01")
 	assert.False(t, ok)
@@ -65,12 +92,22 @@ func TestDeclaredTargetsFromDef(t *testing.T) {
 			"caddy-external": map[string]any{"instance": "caddy-ext"},
 			"caddy-internal": map[string]any{},
 		},
+		"values": map[string]any{
+			"services": map[string]any{"web": map[string]any{}},
+		},
 	}
 	targets, err := declaredTargetsFromDef(def, fc)
 	require.NoError(t, err)
 	assert.True(t, targets["caddy-external"])
 	assert.True(t, targets["caddy-internal"])
 	assert.Len(t, targets, 2)
+
+	// A block without targets is valid: it selects plain values semantics.
+	targets, err = declaredTargetsFromDef(def, map[string]any{
+		"values": map[string]any{"services": map[string]any{}},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, targets)
 }
 
 func TestMergeLabels(t *testing.T) {
@@ -112,83 +149,167 @@ func makeDocWithService(svcName string) *yaml.Node {
 	}}}
 }
 
-func activeFeatures() config.FeatureConfig {
-	return config.FeatureConfig{
-		"incus-templated": map[string]any{
+func TestApplyFeaturesInactive(t *testing.T) {
+	doc := makeDocWithService("app")
+	root := doc.Content[0]
+
+	overlays, err := ApplyFeatures(context.Background(), root, nil, nil, "incus", "local")
+	require.NoError(t, err)
+	assert.Empty(t, overlays)
+
+	features := config.FeatureConfig{
+		"incus-network": map[string]any{
+			"incus": map[string]any{
+				"pve01": map[string]any{"values": map[string]any{}},
+			},
+		},
+	}
+	overlays, err = ApplyFeatures(context.Background(), root, nil, features, "incus", "local")
+	require.NoError(t, err)
+	assert.Empty(t, overlays)
+}
+
+func TestApplyFeaturesIncusNetwork(t *testing.T) {
+	doc := makeDocWithService("pdns-mariadb")
+	root := doc.Content[0]
+
+	features := config.FeatureConfig{
+		"incus-network": map[string]any{
 			"incus": map[string]any{
 				"local": map[string]any{
-					"targets": map[string]any{
-						"caddy-external": map[string]any{"instance": "caddy-ext"},
+					"values": map[string]any{
+						"global": map[string]any{
+							"network": map[string]any{
+								"subnet":  "10.88.4.1/24",
+								"gateway": "10.88.4.1",
+							},
+						},
+						"services": map[string]any{
+							"pdns-mariadb": map[string]any{
+								"ipv4": "10.88.4.11",
+							},
+						},
 					},
 				},
 			},
 		},
 	}
+
+	overlays, err := ApplyFeatures(context.Background(), root, []Chart{pdnsChart(t)}, features, "incus", "local")
+	require.NoError(t, err)
+	require.Len(t, overlays, 1)
+	require.Equal(t, "incus-network", overlays[0].Feature)
+
+	overlay := overlayRoot(t, overlays[0])
+	assert.Equal(t, "10.88.4.1/24", scalar(t, overlay, "networks", "default", "x-incus", "ipv4.address"))
+	assert.Equal(t, "10.88.4.1", scalar(t, overlay, "networks", "default", "x-incus", "ipv4.gateway"))
+	assert.Equal(t, "true", scalar(t, overlay, "networks", "default", "x-incus", "ipv4.nat"))
+	assert.Equal(t, "10.88.4.11", scalar(t, overlay, "services", "pdns-mariadb", "networks", "default", "ipv4_address"))
 }
 
-func TestApplyFeaturesInactive(t *testing.T) {
+func TestApplyFeaturesIncusNetworkExtraAttachment(t *testing.T) {
 	doc := makeDocWithService("app")
 	root := doc.Content[0]
 
-	err := ApplyFeatures(context.Background(), root, nil, nil, nil, "incus", "local")
+	features := config.FeatureConfig{
+		"incus-network": map[string]any{
+			"incus": map[string]any{
+				"local": map[string]any{
+					"values": map[string]any{
+						"global": map[string]any{
+							"network": map[string]any{
+								"subnet":  "10.88.4.1/24",
+								"gateway": "10.88.4.1",
+							},
+						},
+						"services": map[string]any{
+							"app": map[string]any{
+								"networks": map[string]any{
+									"other": map[string]any{"ipv4": "10.88.5.11"},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	overlays, err := ApplyFeatures(context.Background(), root, []Chart{pdnsChart(t)}, features, "incus", "local")
 	require.NoError(t, err)
+	require.Len(t, overlays, 1)
+	overlay := overlayRoot(t, overlays[0])
+	assert.Equal(t, "10.88.5.11", scalar(t, overlay, "services", "app", "networks", "other", "ipv4_address"))
+}
+
+func TestApplyFeaturesIncusTemplated(t *testing.T) {
+	doc := makeDocWithService("penpot-frontend")
+	root := doc.Content[0]
 
 	features := config.FeatureConfig{
 		"incus-templated": map[string]any{
 			"incus": map[string]any{
-				"pve01": map[string]any{"targets": map[string]any{"caddy": map[string]any{}}},
+				"local": map[string]any{
+					"targets": map[string]any{
+						"caddy-external": map[string]any{},
+						"caddy-internal": map[string]any{},
+					},
+					"values": map[string]any{
+						"services": map[string]any{
+							"penpot-frontend": map[string]any{
+								"caddy-external": "example.com,upstream=8080",
+								"caddy-internal": map[string]any{"0.domain": "example.com"},
+							},
+						},
+					},
+				},
 			},
 		},
 	}
-	err = ApplyFeatures(context.Background(), root, nil, nil, features, "incus", "local")
-	require.NoError(t, err)
 
-	svc := mappingValue(mappingValue(root, "services"), "app")
-	assert.Nil(t, mappingValue(svc, "labels"))
+	overlays, err := ApplyFeatures(context.Background(), root, []Chart{pdnsChart(t)}, features, "incus", "local")
+	require.NoError(t, err)
+	require.Len(t, overlays, 1)
+	require.Equal(t, "incus-templated", overlays[0].Feature)
+
+	overlay := overlayRoot(t, overlays[0])
+	assert.Equal(t, "example.com,upstream=8080", scalar(t, overlay, "services", "penpot-frontend", "labels", "caddy-external"))
+	assert.Equal(t, "example.com", scalar(t, overlay, "services", "penpot-frontend", "labels", "caddy-internal.0.domain"))
 }
 
-func TestApplyFeaturesActive(t *testing.T) {
-	repo := chartsRepoDir(t)
-	doc := makeDocWithService("penpot-frontend")
+func TestApplyFeaturesUnknownService(t *testing.T) {
+	doc := makeDocWithService("app")
 	root := doc.Content[0]
 
-	ctx := cuecontext.New()
-	specs := []chartSpec{{
-		Ref: "test/chart",
-		Values: ctx.CompileString(`{
-			features: "incus-templated": frontend: "caddy-external": "example.com,upstream=8080"
-		}`),
-		HasValues: true,
-	}}
-	charts := []Chart{{Ref: "test/chart", Dir: filepath.Join(repo, "apps", "penpot", "v2.19.5", "r2")}}
-
-	err := ApplyFeatures(context.Background(), root, specs, charts, activeFeatures(), "incus", "local")
-	require.NoError(t, err)
-
-	svc := mappingValue(mappingValue(root, "services"), "penpot-frontend")
-	labels := mappingValue(svc, "labels")
-	require.NotNil(t, labels)
-	labelMap := map[string]string{}
-	for i := 0; i+1 < len(labels.Content); i += 2 {
-		labelMap[labels.Content[i].Value] = labels.Content[i+1].Value
+	features := config.FeatureConfig{
+		"incus-network": map[string]any{
+			"incus": map[string]any{
+				"local": map[string]any{
+					"values": map[string]any{
+						"global": map[string]any{
+							"network": map[string]any{
+								"subnet":  "10.88.4.1/24",
+								"gateway": "10.88.4.1",
+							},
+						},
+						"services": map[string]any{
+							"nonexistent": map[string]any{"ipv4": "10.88.4.11"},
+						},
+					},
+				},
+			},
+		},
 	}
-	assert.Equal(t, "example.com,upstream=8080", labelMap["caddy-external"])
+
+	_, err := ApplyFeatures(context.Background(), root, []Chart{pdnsChart(t)}, features, "incus", "local")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no rendered service matching")
+	assert.Contains(t, err.Error(), "app")
 }
 
-func TestApplyFeaturesActiveStruct(t *testing.T) {
-	repo := chartsRepoDir(t)
-	doc := makeDocWithService("penpot-frontend")
+func TestApplyFeaturesUnknownTarget(t *testing.T) {
+	doc := makeDocWithService("app")
 	root := doc.Content[0]
-
-	ctx := cuecontext.New()
-	specs := []chartSpec{{
-		Ref: "test/chart",
-		Values: ctx.CompileString(`{
-			features: "incus-templated": frontend: "caddy-external": {"0.domain": "example.com", "0.upstream": "8080"}
-		}`),
-		HasValues: true,
-	}}
-	charts := []Chart{{Ref: "test/chart", Dir: filepath.Join(repo, "apps", "penpot", "v2.19.5", "r2")}}
 
 	features := config.FeatureConfig{
 		"incus-templated": map[string]any{
@@ -197,23 +318,44 @@ func TestApplyFeaturesActiveStruct(t *testing.T) {
 					"targets": map[string]any{
 						"caddy-external": map[string]any{},
 					},
+					"values": map[string]any{
+						"services": map[string]any{
+							"app": map[string]any{"unknown-target": "val"},
+						},
+					},
 				},
 			},
 		},
 	}
 
-	err := ApplyFeatures(context.Background(), root, specs, charts, features, "incus", "local")
-	require.NoError(t, err)
+	_, err := ApplyFeatures(context.Background(), root, []Chart{pdnsChart(t)}, features, "incus", "local")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown label prefix")
+	assert.Contains(t, err.Error(), "caddy-external")
+}
 
-	svc := mappingValue(mappingValue(root, "services"), "penpot-frontend")
-	labels := mappingValue(svc, "labels")
-	require.NotNil(t, labels)
-	labelMap := map[string]string{}
-	for i := 0; i+1 < len(labels.Content); i += 2 {
-		labelMap[labels.Content[i].Value] = labels.Content[i+1].Value
+func TestApplyFeaturesStaticIPWithoutSubnetFails(t *testing.T) {
+	doc := makeDocWithService("app")
+	root := doc.Content[0]
+
+	features := config.FeatureConfig{
+		"incus-network": map[string]any{
+			"incus": map[string]any{
+				"local": map[string]any{
+					"values": map[string]any{
+						"services": map[string]any{
+							"app": map[string]any{"ipv4": "10.88.4.11"},
+						},
+					},
+				},
+			},
+		},
 	}
-	assert.Equal(t, "example.com", labelMap["caddy-external.0.domain"])
-	assert.Equal(t, "8080", labelMap["caddy-external.0.upstream"])
+
+	_, err := ApplyFeatures(context.Background(), root, []Chart{pdnsChart(t)}, features, "incus", "local")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid values")
+	assert.Contains(t, err.Error(), "ipv4")
 }
 
 func TestApplyFeaturesMissingDefinition(t *testing.T) {
@@ -222,72 +364,56 @@ func TestApplyFeaturesMissingDefinition(t *testing.T) {
 	doc := makeDocWithService("app")
 	root := doc.Content[0]
 
-	ctx := cuecontext.New()
-	specs := []chartSpec{{
-		Ref: "test/chart",
-		Values: ctx.CompileString(`{
-			features: "incus-templated": app: "caddy-external": "val"
-		}`),
-		HasValues: true,
-	}}
-	charts := []Chart{{Ref: "test/chart", Dir: tmpDir}}
+	features := config.FeatureConfig{
+		"incus-templated": map[string]any{
+			"incus": map[string]any{
+				"local": map[string]any{
+					"values": map[string]any{
+						"services": map[string]any{"app": map[string]any{}},
+					},
+				},
+			},
+		},
+	}
 
-	err := ApplyFeatures(context.Background(), root, specs, charts, activeFeatures(), "incus", "local")
+	_, err := ApplyFeatures(context.Background(), root, []Chart{{Ref: "test/chart", Dir: tmpDir}}, features, "incus", "local")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no definition in chart repo")
 }
 
-func TestApplyFeaturesUnknownTarget(t *testing.T) {
-	repo := chartsRepoDir(t)
-	doc := makeDocWithService("app")
-	root := doc.Content[0]
-
-	ctx := cuecontext.New()
-	specs := []chartSpec{{
-		Ref: "test/chart",
-		Values: ctx.CompileString(`{
-			features: "incus-templated": app: "unknown-target": "val"
-		}`),
-		HasValues: true,
-	}}
-	charts := []Chart{{Ref: "test/chart", Dir: filepath.Join(repo, "apps", "penpot", "v2.19.5", "r2")}}
-
-	err := ApplyFeatures(context.Background(), root, specs, charts, activeFeatures(), "incus", "local")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown label prefix")
-	assert.Contains(t, err.Error(), "caddy-external")
-}
-
-func TestApplyFeaturesUnknownService(t *testing.T) {
-	repo := chartsRepoDir(t)
-	doc := makeDocWithService("app")
-	root := doc.Content[0]
-
-	ctx := cuecontext.New()
-	specs := []chartSpec{{
-		Ref: "test/chart",
-		Values: ctx.CompileString(`{
-			features: "incus-templated": nonexistent: "caddy-external": "val"
-		}`),
-		HasValues: true,
-	}}
-	charts := []Chart{{Ref: "test/chart", Dir: filepath.Join(repo, "apps", "penpot", "v2.19.5", "r2")}}
-
-	err := ApplyFeatures(context.Background(), root, specs, charts, activeFeatures(), "incus", "local")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no rendered service matching")
-}
-
-func TestFindService(t *testing.T) {
-	services := map[string]*yaml.Node{
-		"penpot-frontend": {},
-		"penpot-backend":  {},
-		"app":             {},
+func TestApplyFeaturesValuesOnlyIsInert(t *testing.T) {
+	repo := t.TempDir()
+	write := func(path string, body string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 	}
-	assert.NotNil(t, findService(services, "app"))
-	assert.NotNil(t, findService(services, "frontend"))
-	assert.NotNil(t, findService(services, "penpot-backend"))
-	assert.Nil(t, findService(services, "nonexistent"))
+	write(filepath.Join(repo, "cue.mod", "module.cue"), "module: \"example.com/charts\"\n")
+	write(filepath.Join(repo, "apps", "demo", "v1.0.0", "r1", "chart.cue"), "package demo\n\nmeta: name: \"demo\"\n")
+	write(filepath.Join(repo, "features", "values-only", "r1", "feature.cue"), `package feature
+
+#Feature: {
+	#Values: {services: [string]: {ipv4: *"" | string}}
+}
+`)
+
+	doc := makeDocWithService("app")
+	root := doc.Content[0]
+
+	features := config.FeatureConfig{
+		"values-only": map[string]any{
+			"incus": map[string]any{
+				"local": map[string]any{
+					"values": map[string]any{
+						"services": map[string]any{"app": map[string]any{"ipv4": "10.0.0.1"}},
+					},
+				},
+			},
+		},
+	}
+
+	overlays, err := ApplyFeatures(context.Background(), root, []Chart{{Ref: "test/demo", Dir: filepath.Join(repo, "apps", "demo", "v1.0.0", "r1")}}, features, "incus", "local")
+	require.NoError(t, err)
+	assert.Empty(t, overlays)
 }
 
 func TestConfigMergeFeatures(t *testing.T) {
@@ -327,5 +453,6 @@ func TestLoadFeatureDefinition(t *testing.T) {
 	def, err := loadFeatureDefinition(featDir, "incus-templated")
 	require.NoError(t, err)
 	assert.True(t, def.Exists())
-	assert.True(t, def.LookupPath(cue.ParsePath("#Merge")).Exists())
+	assert.True(t, def.LookupPath(cue.ParsePath("#Values")).Exists())
+	assert.True(t, def.LookupPath(cue.ParsePath("#Service")).Exists())
 }

@@ -117,24 +117,24 @@ services:
 	eng.RenderFunc = testRender
 
 	// EnsureRendered renders when builds/<target>/ does not exist yet.
-	composePath, err := eng.EnsureRendered(context.Background(), "default@incus")
+	composeFiles, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
-	require.Equal(t, filepath.Join(cwd, "builds", "default@incus", "demo", "compose.yaml"), composePath)
-	require.FileExists(t, composePath)
+	require.Equal(t, []string{filepath.Join(cwd, "builds", "default@incus", "demo", "compose.yaml")}, composeFiles)
+	require.FileExists(t, composeFiles[0])
 
 	// Modify rendered file with a marker to prove EnsureRendered reuses it without re-rendering.
-	require.NoError(t, os.WriteFile(composePath, []byte("# cached\nname: demo\n"), 0o600))
+	require.NoError(t, os.WriteFile(composeFiles[0], []byte("# cached\nname: demo\n"), 0o600))
 	reused, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
-	require.Equal(t, composePath, reused)
-	data, err := os.ReadFile(reused)
+	require.Equal(t, composeFiles, reused)
+	data, err := os.ReadFile(reused[0])
 	require.NoError(t, err)
 	require.Contains(t, string(data), "# cached")
 
 	// Render always overwrites with fresh rendered output.
 	fresh, err := eng.Render(context.Background(), "default@incus")
 	require.NoError(t, err)
-	data, err = os.ReadFile(fresh)
+	data, err = os.ReadFile(fresh[0])
 	require.NoError(t, err)
 	require.NotContains(t, string(data), "# cached")
 	require.Contains(t, string(data), "image: nginx:1.27")
@@ -150,9 +150,9 @@ func TestEnsureRenderedPrefersTheBuildDir(t *testing.T) {
 	eng.BuildDir = filepath.Join(cwd, "builds", "default@incus.new")
 	require.NoError(t, os.MkdirAll(eng.BuildDir, 0o750))
 
-	composePath, err := eng.EnsureRendered(context.Background(), "default@incus")
+	composeFiles, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
-	require.Equal(t, filepath.Join(eng.BuildDir, "demo", "compose.yaml"), composePath)
+	require.Equal(t, []string{filepath.Join(eng.BuildDir, "demo", "compose.yaml")}, composeFiles)
 	require.NoDirExists(t, filepath.Join(cwd, "builds", "default@incus"))
 }
 
@@ -166,7 +166,7 @@ func TestEnsureRenderedReadsTheLiveBuildBesideTransientDirs(t *testing.T) {
 
 	live, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(live, []byte("# live\nname: demo\n"), 0o600))
+	require.NoError(t, os.WriteFile(live[0], []byte("# live\nname: demo\n"), 0o600))
 
 	for _, dir := range []string{"default@incus.new", "default@incus.old"} {
 		path := filepath.Join(cwd, "builds", dir, "demo", "compose.yaml")
@@ -178,7 +178,7 @@ func TestEnsureRenderedReadsTheLiveBuildBesideTransientDirs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, live, reused)
 
-	data, err := os.ReadFile(reused)
+	data, err := os.ReadFile(reused[0])
 	require.NoError(t, err)
 	require.Contains(t, string(data), "# live")
 }
@@ -221,7 +221,7 @@ secrets:
 	var stderr bytes.Buffer
 	eng.Err = &stderr
 
-	composePath, err := eng.EnsureRendered(context.Background(), "default@incus")
+	composeFiles, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
 
 	// The decrypted secret reaches the operator process env; the rendered
@@ -231,7 +231,7 @@ secrets:
 	err = eng.Exec(context.Background(), cwd, nil, "/bin/sh", "-c", `printf '%s' "$DB_PASSWORD"`)
 	require.NoError(t, err)
 	require.Equal(t, "managed-secret", stdout.String())
-	data, err := os.ReadFile(composePath)
+	data, err := os.ReadFile(composeFiles[0])
 	require.NoError(t, err)
 	require.Contains(t, string(data), "${DB_PASSWORD}")
 	require.NotContains(t, string(data), "managed-secret")
@@ -239,11 +239,11 @@ secrets:
 	// A cached build that still declares an environment: secret is not reused;
 	// EnsureRendered re-renders so the secret is decrypted again.
 	marked := "# cached\nname: demo\nsecrets:\n  db_password:\n    environment: \"DB_PASSWORD\"\n"
-	require.NoError(t, os.WriteFile(composePath, []byte(marked), 0o600))
+	require.NoError(t, os.WriteFile(composeFiles[0], []byte(marked), 0o600))
 	reused, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
-	require.Equal(t, composePath, reused)
-	data, err = os.ReadFile(reused)
+	require.Equal(t, composeFiles, reused)
+	data, err = os.ReadFile(reused[0])
 	require.NoError(t, err)
 	require.NotContains(t, string(data), "# cached")
 }
@@ -515,7 +515,7 @@ func testRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult
 	if err != nil {
 		return octo.RenderResult{}, err
 	}
-	return octo.RenderResult{ComposeFile: res.ComposeFile, EnvSecrets: res.EnvSecrets}, nil
+	return octo.RenderResult{ComposeFile: res.ComposeFile, Overlays: res.Overlays, EnvSecrets: res.EnvSecrets}, nil
 }
 
 func TestTargets(t *testing.T) {

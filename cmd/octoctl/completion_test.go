@@ -91,8 +91,10 @@ func TestCompletion(t *testing.T) {
 	require.Equal(t, operators, runCmd("-o", "--generate-shell-completion"))
 	require.Equal(t, operators, runCmd("--operator", "--generate-shell-completion"))
 
-	// -P is a path: nothing is offered, the shell's filename fallback answers it.
-	require.Empty(t, runCmd("-P", "--generate-shell-completion"))
+	// -P completes the directories of the working directory; deeper paths are
+	// completed natively by the shells, ~ and variables included.
+	require.Equal(t, "octocompose/\nsub/\n", runCmd("-P", "--generate-shell-completion"))
+	require.Equal(t, "octocompose/\nsub/\n", runCmd("--project-directory", "--generate-shell-completion"))
 
 	// An invalid -P keeps a TAB silent; a real run reports the same error.
 	require.Empty(t, runCmd("-P", "does-not-exist", "-t", "--generate-shell-completion"))
@@ -111,14 +113,24 @@ func TestCompletion(t *testing.T) {
 	require.Contains(t, out, "config:")
 	require.NotContains(t, out, "prod@incus")
 
-	// completion emits the shell scripts.
+	// completion emits the shell scripts, each with a rule that completes
+	// --project-directory natively: the request the scripts send drops the
+	// word being completed, so the CLI could not expand ~ or variables in it.
 	script := runCmd("completion", "bash")
 	require.Contains(t, script, "-F __octoctl_bash_autocomplete octoctl")
+	require.Contains(t, script, "__octoctl_bash_autocomplete_cli")
+	require.Contains(t, script, "_filedir -d")
 
-	// The fish script restores filename completion for a -P value, which its
-	// -f registration would otherwise suppress for every position.
+	zshScript := runCmd("completion", "zsh")
+	require.Contains(t, zshScript, "#compdef octoctl")
+	require.Contains(t, zshScript, "_octoctl_cli")
+	require.Contains(t, zshScript, "_files -/")
+
 	fishScript := runCmd("completion", "fish")
-	require.Contains(t, fishScript, "complete -c octoctl -F -n __octoctl_project_directory_value")
+	require.Contains(t, fishScript,
+		"complete -c octoctl -s P -x -a '(__fish_complete_directories)'")
+	require.Contains(t, fishScript,
+		"complete -c octoctl -l project-directory -x -a '(__fish_complete_directories)'")
 
 	// Round trip: the marker the emitted script appends must be the one the
 	// CLI answers, so an urfave bump renaming it is caught here.

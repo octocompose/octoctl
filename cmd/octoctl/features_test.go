@@ -16,43 +16,77 @@ import (
 const testFeatureDefinition = `package feature
 
 #Feature: {
-	#Merge: {
-		payload: [string]: {[string]: string}
-
-		labels: {
-			for target, sub in payload {
+	#Values: {
+		services: [string]: {[string]: string | {[string]: string}}
+	}
+	#Service: {
+		s: [string]: {[string]: string}
+		out: {
+			for target, sub in s {
 				for k, v in sub {
 					if k == "" {
-						"\(target)": v
+						labels: {"\(target)": v}
 					}
 					if k != "" {
-						"\(target).\(k)": v
+						labels: {"\(target).\(k)": v}
 					}
 				}
 			}
 		}
 	}
+	context?: {
+		targets: [string]: {[string]: string}
+	}
 }
 `
 
-const testFeatureDeployment = `name: demo
+// testSecondFeature always emits one network annotation, so its overlay file
+// exists without any values.
+const testSecondFeature = `package feature
 
-x-octocompose:
-  charts:
-    - chart: %s
-      values:
-        features:
-          incus-templated:
-            web:
-              caddy-external: example.com,upstream=8080
-              caddy-internal:
-                "0.domain": example.com
+#Feature: {
+	#Values: {}
+	#Project: {
+		out: networks: {second: {"x-incus": {"ipv4.nat": true}}}
+	}
+}
 `
 
-// setupFeatureDeployment returns a deployment dir and a global config path with
-// the incus-templated feature declared for the default incus remote.
-func setupFeatureDeployment(t *testing.T, targets string) (string, string) {
+// featureValuesBlock builds the x-octocompose.octoctl.features section of
+// the deployment compose: the incus-templated labels under
+// <operator>@local, plus an empty activation block for each extra feature.
+func featureValuesBlock(operator string, extra ...string) string {
+	body := `x-octocompose:
+  octoctl:
+    features:
+      incus-templated:
+        ` + operator + `:
+          local:
+            targets:
+              caddy-external: {}
+              caddy-internal: {}
+            values:
+              services:
+                web:
+                  caddy-external: example.com,upstream=8080
+                  caddy-internal:
+                    "0.domain": example.com
+`
+	for _, name := range extra {
+		body += "      " + name + ":\n        " + operator + ":\n          local: {}\n"
+	}
+	return body
+}
+
+// setupFeatureDeployment returns a deployment dir, its chart dir, and a
+// global config path, with the features block the caller built via
+// featureValuesBlock in the deployment compose. The fake engine logs its
+// argv to engine.log.
+func setupFeatureDeployment(t *testing.T, featuresYAML string) (string, string, string) {
 	t.Helper()
+	t.Setenv("OCTOCOMPOSE_TARGET", "")
+	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 
 	workDir := t.TempDir()
 	chartRepo := filepath.Join(workDir, "charts")
@@ -66,92 +100,148 @@ func setupFeatureDeployment(t *testing.T, targets string) (string, string) {
 	write(filepath.Join(chartDir, "chart.cue"), "package demo\n\nmeta: name: \"demo\"\n")
 	write(filepath.Join(chartDir, "services.cue"), "package demo\n\nservices: web: image: *\"docker.io/library/nginx:1.27\" | string\n")
 	write(filepath.Join(chartRepo, "features", "incus-templated", "r1", "feature.cue"), testFeatureDefinition)
+	write(filepath.Join(chartRepo, "features", "zzz-second", "r1", "feature.cue"), testSecondFeature)
 
 	deployDir := filepath.Join(workDir, "deploy")
-	write(filepath.Join(deployDir, "compose.yaml"), fmt.Sprintf(testFeatureDeployment, chartDir))
+	write(filepath.Join(deployDir, "compose.yaml"), "name: demo\n\n"+featuresYAML+fmt.Sprintf("  charts:\n    - chart: %s\n", chartDir))
 
 	globalConfig := filepath.Join(workDir, "config.yaml")
-	write(globalConfig, targets)
+	write(globalConfig, "")
 
-	return deployDir, globalConfig
+	callLog := filepath.Join(deployDir, "engine.log")
+	binDir := t.TempDir()
+	writeFakeBin(t, binDir, "incus-compose", `
+if [ "$1" = "ls" ]; then echo '[]'; exit 0; fi
+printf '%s\n' "$*" >> "`+callLog+`"
+`)
+	path, _ := os.LookupEnv("PATH")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+path)
+
+	return deployDir, chartDir, globalConfig
 }
 
-func featureTargets(operator string, context string, targets ...string) string {
-	body := "octoctl:\n  features:\n    incus-templated:\n      " + operator + ":\n        " + context + ":\n          targets:\n"
-	for _, target := range targets {
-		body += "            " + target + ": {}\n"
-	}
-
-	return body
-}
-
-func TestOctoConfigShowAppliesFeatures(t *testing.T) {
-	t.Setenv("OCTOCOMPOSE_TARGET", "")
-	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
-	t.Setenv("INCUS_REMOTE", "")
-	t.Setenv("DOCKER_CONTEXT", "")
-
-	deployDir, globalConfig := setupFeatureDeployment(t, featureTargets("incus", "local", "caddy-external", "caddy-internal"))
+func runFeatureCmd(t *testing.T, deployDir string, globalConfig string, args ...string) string {
+	t.Helper()
 
 	var out, errBuf bytes.Buffer
-	eng := octo.NewEngine(deployDir, []string{"-o", "incus", "octo", "config", "show"})
+	eng := octo.NewEngine(deployDir, args)
 	eng.GlobalConfigPath = globalConfig
 	eng.Out = &out
 	eng.Err = &errBuf
 
 	err := run(context.Background(), eng)
 	require.NoError(t, err, errBuf.String())
-	require.Contains(t, out.String(), "caddy-external: example.com,upstream=8080")
-	require.Contains(t, out.String(), "caddy-internal.0.domain: example.com")
+
+	return out.String()
 }
 
-func TestOctoDeployUsesResolvedOperatorContext(t *testing.T) {
-	t.Setenv("OCTOCOMPOSE_TARGET", "")
-	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+func TestOctoConfigShowAppliesFeatures(t *testing.T) {
+	t.Setenv("INCUS_REMOTE", "")
 
-	binDir := t.TempDir()
-	writeFakeBin(t, binDir, "incus-compose", "exit 0")
-	t.Setenv("PATH", binDir)
+	deployDir, _, globalConfig := setupFeatureDeployment(t, featureValuesBlock("incus"))
+	out := runFeatureCmd(t, deployDir, globalConfig, "-o", "incus", "octo", "config", "show")
 
-	runDeploy := func(t *testing.T, deployDir string, globalConfig string) string {
-		t.Helper()
+	require.Contains(t, out, "caddy-external: example.com,upstream=8080")
+	require.Contains(t, out, "caddy-internal.0.domain: example.com")
+}
 
-		var out, errBuf bytes.Buffer
-		eng := octo.NewEngine(deployDir, []string{"-o", "incus", "up", "-d"})
-		eng.GlobalConfigPath = globalConfig
-		eng.Out = &out
-		eng.Err = &errBuf
+func TestOctoDeployWritesOverlayBesideCompose(t *testing.T) {
+	t.Setenv("INCUS_REMOTE", "")
 
-		err := run(context.Background(), eng)
-		require.NoError(t, err, errBuf.String())
+	deployDir, _, globalConfig := setupFeatureDeployment(t, featureValuesBlock("incus"))
+	require.NoError(t, os.RemoveAll(filepath.Join(deployDir, "engine.log")))
+	runFeatureCmd(t, deployDir, globalConfig, "-o", "incus", "up", "-d")
 
-		rendered, err := os.ReadFile(filepath.Join(deployDir, "builds", "default@incus", "demo", "compose.yaml"))
-		require.NoError(t, err)
+	base, err := os.ReadFile(filepath.Join(deployDir, "builds", "default@incus", "demo", "compose.yaml"))
+	require.NoError(t, err)
+	require.NotContains(t, string(base), "labels:")
 
-		return string(rendered)
-	}
+	overlay, err := os.ReadFile(filepath.Join(deployDir, "builds", "default@incus", "demo", "compose.incus-templated.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(overlay), "caddy-external: example.com,upstream=8080")
+	require.Contains(t, string(overlay), "caddy-internal.0.domain: example.com")
+}
 
+func TestOctoDeployOperatorReceivesBaseThenOverlaysSorted(t *testing.T) {
+	t.Setenv("INCUS_REMOTE", "")
+
+	deployDir, _, globalConfig := setupFeatureDeployment(t, featureValuesBlock("incus", "zzz-second"))
+
+	t.Run("up passes -f base -f overlays in sorted order", func(t *testing.T) {
+		require.NoError(t, os.RemoveAll(filepath.Join(deployDir, "engine.log")))
+		runFeatureCmd(t, deployDir, globalConfig, "-o", "incus", "up", "-d")
+
+		calls := engineCalls(t, filepath.Join(deployDir, "engine.log"))
+		require.Len(t, calls, 1)
+		build := filepath.Join(deployDir, "builds", "default@incus", "demo")
+		require.Contains(t, calls[0], "-f "+filepath.Join(build, "compose.yaml")+
+			" -f "+filepath.Join(build, "compose.incus-templated.yaml")+
+			" -f "+filepath.Join(build, "compose.zzz-second.yaml")+
+			" up -d")
+	})
+
+	t.Run("runtime classes reuse the rendered build with the same files", func(t *testing.T) {
+		require.NoError(t, os.RemoveAll(filepath.Join(deployDir, "engine.log")))
+		runFeatureCmd(t, deployDir, globalConfig, "-o", "incus", "ps")
+
+		calls := engineCalls(t, filepath.Join(deployDir, "engine.log"))
+		require.Len(t, calls, 1)
+		require.Contains(t, calls[0], "compose.incus-templated.yaml")
+		require.Contains(t, calls[0], "compose.zzz-second.yaml")
+	})
+}
+
+func TestOctoDeployFeatureGatingByOperatorContext(t *testing.T) {
 	t.Run("incus defaults to the local remote", func(t *testing.T) {
 		t.Setenv("INCUS_REMOTE", "")
 		t.Setenv("DOCKER_CONTEXT", "decoy")
 
-		deployDir, globalConfig := setupFeatureDeployment(t, featureTargets("incus", "local", "caddy-external", "caddy-internal"))
-		require.Contains(t, runDeploy(t, deployDir, globalConfig), "caddy-external: example.com,upstream=8080")
+		deployDir, _, globalConfig := setupFeatureDeployment(t, featureValuesBlock("incus"))
+		runFeatureCmd(t, deployDir, globalConfig, "-o", "incus", "up", "-d")
+
+		_, err := os.Stat(filepath.Join(deployDir, "builds", "default@incus", "demo", "compose.incus-templated.yaml"))
+		require.NoError(t, err)
 	})
 
 	t.Run("other operators' contexts do not gate", func(t *testing.T) {
 		t.Setenv("INCUS_REMOTE", "")
 		t.Setenv("DOCKER_CONTEXT", "local")
 
-		deployDir, globalConfig := setupFeatureDeployment(t, featureTargets("docker", "local", "caddy-external"))
-		require.NotContains(t, runDeploy(t, deployDir, globalConfig), "labels:")
+		deployDir, _, globalConfig := setupFeatureDeployment(t, featureValuesBlock("docker"))
+		runFeatureCmd(t, deployDir, globalConfig, "-o", "incus", "up", "-d")
+
+		require.NoFileExists(t, filepath.Join(deployDir, "builds", "default@incus", "demo", "compose.incus-templated.yaml"))
+		base, err := os.ReadFile(filepath.Join(deployDir, "builds", "default@incus", "demo", "compose.yaml"))
+		require.NoError(t, err)
+		require.NotContains(t, string(base), "labels:")
 	})
 
 	t.Run("unmatched context stays inert", func(t *testing.T) {
 		t.Setenv("INCUS_REMOTE", "prod")
-		t.Setenv("DOCKER_CONTEXT", "")
 
-		deployDir, globalConfig := setupFeatureDeployment(t, featureTargets("incus", "local", "caddy-external", "caddy-internal"))
-		require.NotContains(t, runDeploy(t, deployDir, globalConfig), "labels:")
+		deployDir, _, globalConfig := setupFeatureDeployment(t, featureValuesBlock("incus"))
+		runFeatureCmd(t, deployDir, globalConfig, "-o", "incus", "up", "-d")
+
+		require.NoFileExists(t, filepath.Join(deployDir, "builds", "default@incus", "demo", "compose.incus-templated.yaml"))
 	})
+}
+
+func TestOctoUpDropsOverlayOfDeactivatedFeature(t *testing.T) {
+	t.Setenv("INCUS_REMOTE", "")
+
+	deployDir, chartDir, globalConfig := setupFeatureDeployment(t, featureValuesBlock("incus"))
+	runFeatureCmd(t, deployDir, globalConfig, "-o", "incus", "up", "-d")
+	overlay := filepath.Join(deployDir, "builds", "default@incus", "demo", "compose.incus-templated.yaml")
+	require.FileExists(t, overlay)
+
+	// Deactivate the feature by removing its block, then re-render: no
+	// cleanup step, the next render simply stops writing the overlay.
+	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(
+		fmt.Sprintf("name: demo\n\nx-octocompose:\n  charts:\n    - chart: %s\n", chartDir)), 0o600))
+	runFeatureCmd(t, deployDir, globalConfig, "-o", "incus", "up", "-d")
+
+	require.NoFileExists(t, overlay)
+	base, err := os.ReadFile(filepath.Join(deployDir, "builds", "default@incus", "demo", "compose.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(base), "image: docker.io/library/nginx:1.27")
 }

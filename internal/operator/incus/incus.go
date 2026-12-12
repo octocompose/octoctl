@@ -79,13 +79,13 @@ func (o *Operator) Init(_ context.Context, target string) error {
 func (o *Operator) Run(ctx context.Context, target string) error {
 	command, class := octo.ClassifyArgs(o.eng.Args, classOverrides)
 
-	var composeFile string
+	var composeFiles []string
 	var err error
 	switch class {
 	case octo.ClassDeploy, octo.ClassRender:
-		composeFile, err = o.eng.Render(ctx, target)
+		composeFiles, err = o.eng.Render(ctx, target)
 	case octo.ClassRuntime:
-		composeFile, err = o.eng.EnsureRendered(ctx, target)
+		composeFiles, err = o.eng.EnsureRendered(ctx, target)
 	case octo.ClassDirect, octo.ClassHelp, octo.ClassVersion:
 	}
 	if err != nil {
@@ -102,9 +102,9 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 		return err
 	}
 
-	argv := make([]string, 0, len(o.eng.Args)+2)
-	if composeFile != "" {
-		argv = append(argv, "-f", composeFile)
+	argv := make([]string, 0, len(o.eng.Args)+2*len(composeFiles)+2)
+	for _, f := range composeFiles {
+		argv = append(argv, "-f", f)
 	}
 	// incus-compose only exposes version as a subcommand and rejects --version/-v.
 	if class == octo.ClassVersion && len(o.eng.Args) == 1 && (o.eng.Args[0] == "--version" || o.eng.Args[0] == "-v") {

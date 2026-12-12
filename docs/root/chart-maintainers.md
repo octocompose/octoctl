@@ -430,6 +430,14 @@ octoctl octo chart package packages/library/mariadb          # human summary
 octoctl octo chart package packages/library/mariadb --json  # tags with resolved images, versions with variants, channels
 ```
 
+## Features (`features/`)
+
+A repository can ship reusable features as CUE packages under
+`features/<name>/r<N>/`; `octoctl` renders the active ones as Compose overlays
+next to the chart output. Charts declare `candidates` from a feature package so
+`octo init` proposes the right services. The contract, the shipped features, and
+how to write one: see [Features](/features).
+
 ## Versioning and immutability
 
 Released directories under `apps/` and library version dirs under

@@ -248,6 +248,13 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		}
 	}
 
+	// Feature values: prompt every feature active on this target's
+	// operator+context and shipped by the chart's repo.
+	features, err := promptFeatureValues(ctx, eng, op, target, globalCfg, chartDir, chartVal, valueLines, formatChoice)
+	if err != nil {
+		return err
+	}
+
 	destRoot, err := os.OpenRoot(workDir)
 	if err != nil {
 		return fmt.Errorf("opening deployment dir %s: %w", workDir, err)
@@ -255,9 +262,9 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	defer func() { _ = destRoot.Close() }()
 
 	if formatChoice == "yaml" {
-		err = writeInitComposeYAML(destRoot, chartArg, projectName, chartRefForConfig, selectedExts, valueLines)
+		err = writeInitComposeYAML(destRoot, chartArg, projectName, chartRefForConfig, selectedExts, valueLines, features)
 	} else {
-		err = writeInitComposeCUE(destRoot, chartArg, projectName, chartRefForConfig, selectedExts, valueLines)
+		err = writeInitComposeCUE(destRoot, chartArg, projectName, chartRefForConfig, selectedExts, valueLines, features)
 	}
 	if err != nil {
 		return err

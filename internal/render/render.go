@@ -71,13 +71,18 @@ type Chart struct {
 	Dir     string
 }
 
-// Result holds the rendered Compose project name, YAML output, output file path, and decrypted environment secrets.
+// Result holds the rendered Compose project name, YAML output, output file path,
+// feature overlay paths, and decrypted environment secrets.
 type Result struct {
 	Project     string
 	ComposeFile string
-	YAML        []byte
-	Charts      []Chart
-	Octoctl     config.Octoctl
+	// Overlays are the rendered feature overlay paths, sorted by feature
+	// name; the engine receives them after ComposeFile as additional -f
+	// files.
+	Overlays []string
+	YAML     []byte
+	Charts   []Chart
+	Octoctl  config.Octoctl
 	// EnvSecrets maps environment variable names to decrypted plaintext of managed
 	// secrets declared with `environment:`; nil on dry-run builds.
 	EnvSecrets map[string]string
@@ -198,12 +203,13 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 	rewriteServiceImages(root, effectiveOctoctl.Registries.Rewrite)
 	normalizeHostPaths(root, cwd)
 
+	var overlays []Overlay
 	if opts.ContextResolver != nil && len(effectiveOctoctl.Features) > 0 {
 		contextName, ctxErr := opts.ContextResolver(ctx, opts.Target)
 		if ctxErr != nil {
 			return Result{}, fmt.Errorf("resolving operator context: %w", ctxErr)
 		}
-		err = ApplyFeatures(ctx, root, specs, chartInfos, effectiveOctoctl.Features, operator, contextName)
+		overlays, err = ApplyFeatures(ctx, root, chartInfos, effectiveOctoctl.Features, operator, contextName)
 		if err != nil {
 			return Result{}, err
 		}
@@ -225,7 +231,18 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	err = validateComposeSpec(cueCtx, v1Val, outYAML)
+	// Base plus overlays, merged in memory: what `config show` prints and
+	// what the Compose Spec check validates. The files are the artifact;
+	// the engine merges them itself.
+	mergedYAML := outYAML
+	if len(overlays) > 0 {
+		mergedYAML, err = mergeOverlays(outYAML, overlays)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+
+	err = validateComposeSpec(cueCtx, v1Val, mergedYAML)
 	if err != nil {
 		return Result{}, fmt.Errorf("validating rendered compose.yaml against Compose Spec: %w", err)
 	}
@@ -233,7 +250,7 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 	if opts.DryRun {
 		return Result{
 			Project: project,
-			YAML:    outYAML,
+			YAML:    mergedYAML,
 			Charts:  chartInfos,
 			Octoctl: effectiveOctoctl,
 		}, nil
@@ -248,7 +265,7 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		}
 	}
 
-	composePath, err := writeBuildOutput(buildDir, project, outYAML, materialized)
+	composePath, overlayPaths, err := writeBuildOutput(buildDir, project, outYAML, materialized, overlays)
 	if err != nil {
 		return Result{}, err
 	}
@@ -256,11 +273,35 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 	return Result{
 		Project:     project,
 		ComposeFile: composePath,
-		YAML:        outYAML,
+		Overlays:    overlayPaths,
+		YAML:        mergedYAML,
 		Charts:      chartInfos,
 		Octoctl:     effectiveOctoctl,
 		EnvSecrets:  envSecrets,
 	}, nil
+}
+
+// mergeOverlays deep-merges the feature overlays into a copy of the rendered
+// base compose YAML. The result is for inspection and validation only - the
+// engine receives the files and merges them itself.
+func mergeOverlays(baseYAML []byte, overlays []Overlay) ([]byte, error) {
+	var doc yaml.Node
+	err := yaml.Unmarshal(baseYAML, &doc)
+	if err != nil {
+		return nil, fmt.Errorf("parsing rendered compose.yaml: %w", err)
+	}
+	for _, o := range overlays {
+		var overlayDoc yaml.Node
+		err = yaml.Unmarshal(o.YAML, &overlayDoc)
+		if err != nil {
+			return nil, fmt.Errorf("parsing overlay %s: %w", o.Feature, err)
+		}
+		if len(overlayDoc.Content) == 0 || overlayDoc.Content[0].Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("overlay %s is not a YAML mapping", o.Feature)
+		}
+		mergeNodeIntoService(doc.Content[0], overlayDoc.Content[0])
+	}
+	return encodeYAML(&doc)
 }
 
 func loadUserCompose(cueCtx *cue.Context, cwd string, targetName string, operator string) (cue.Value, error) {
@@ -1136,15 +1177,21 @@ func validateComposeSpec(cueCtx *cue.Context, v1Val cue.Value, composeYAML []byt
 	return composeDef.Unify(val).Validate(cue.Concrete(true))
 }
 
+// writeBuildOutput writes the rendered build: the compose file, the feature
+// overlays beside it, and the materialized secrets. The project dir is
+// entirely the render's output, so every entry from a previous render
+// (including overlays of features that are no longer active) is dropped
+// before the new set is written.
 func writeBuildOutput(
 	buildDir string,
 	project string,
 	composeYAML []byte,
 	artifacts []secretArtifact,
-) (string, error) {
+	overlays []Overlay,
+) (string, []string, error) {
 	entries, err := os.ReadDir(buildDir)
 	if err != nil {
-		return "", fmt.Errorf("listing build dir %s: %w", buildDir, err)
+		return "", nil, fmt.Errorf("listing build dir %s: %w", buildDir, err)
 	}
 	for _, entry := range entries {
 		if entry.Name() == project {
@@ -1152,31 +1199,48 @@ func writeBuildOutput(
 		}
 		err = os.RemoveAll(filepath.Join(buildDir, entry.Name()))
 		if err != nil {
-			return "", fmt.Errorf("cleaning stale build %s: %w", entry.Name(), err)
+			return "", nil, fmt.Errorf("cleaning stale build %s: %w", entry.Name(), err)
 		}
 	}
 
 	projectDir := filepath.Join(buildDir, project)
 	err = os.MkdirAll(projectDir, 0o750)
 	if err != nil {
-		return "", fmt.Errorf("creating project build dir %s: %w", projectDir, err)
+		return "", nil, fmt.Errorf("creating project build dir %s: %w", projectDir, err)
 	}
 
-	secretsDir := filepath.Join(projectDir, "secrets")
-	err = os.RemoveAll(secretsDir)
+	// Drop the entries this render regenerates - the compose file, its
+	// feature overlays, and the secrets dir - so the overlay of a
+	// deactivated feature cannot survive a render. Other files in the
+	// project dir are not octoctl's to remove (a repaired build keeps them).
+	projEntries, err := os.ReadDir(projectDir)
 	if err != nil {
-		return "", fmt.Errorf("cleaning secrets build dir: %w", err)
+		return "", nil, fmt.Errorf("listing project build dir %s: %w", projectDir, err)
 	}
+	for _, entry := range projEntries {
+		name := entry.Name()
+		regenerated := name == "secrets" || name == "compose.yaml" ||
+			(strings.HasPrefix(name, "compose.") && strings.HasSuffix(name, ".yaml"))
+		if !regenerated {
+			continue
+		}
+		err = os.RemoveAll(filepath.Join(projectDir, name))
+		if err != nil {
+			return "", nil, fmt.Errorf("cleaning stale build output %s: %w", name, err)
+		}
+	}
+
 	if len(artifacts) > 0 {
+		secretsDir := filepath.Join(projectDir, "secrets")
 		err = os.MkdirAll(secretsDir, 0o700)
 		if err != nil {
-			return "", fmt.Errorf("creating secrets build dir: %w", err)
+			return "", nil, fmt.Errorf("creating secrets build dir: %w", err)
 		}
 		for _, a := range artifacts {
 			dest := filepath.Join(secretsDir, a.name)
 			err = atomicWriteFile(dest, a.data, 0o600)
 			if err != nil {
-				return "", fmt.Errorf("writing secret %s: %w", a.name, err)
+				return "", nil, fmt.Errorf("writing secret %s: %w", a.name, err)
 			}
 		}
 	}
@@ -1184,10 +1248,20 @@ func writeBuildOutput(
 	composePath := filepath.Join(projectDir, "compose.yaml")
 	err = atomicWriteFile(composePath, composeYAML, 0o644)
 	if err != nil {
-		return "", fmt.Errorf("writing %s: %w", composePath, err)
+		return "", nil, fmt.Errorf("writing %s: %w", composePath, err)
 	}
 
-	return composePath, nil
+	overlayPaths := make([]string, 0, len(overlays))
+	for _, o := range overlays {
+		p := filepath.Join(projectDir, "compose."+o.Feature+".yaml")
+		err = atomicWriteFile(p, o.YAML, 0o644)
+		if err != nil {
+			return "", nil, fmt.Errorf("writing %s: %w", p, err)
+		}
+		overlayPaths = append(overlayPaths, p)
+	}
+
+	return composePath, overlayPaths, nil
 }
 
 func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
