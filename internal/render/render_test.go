@@ -217,7 +217,7 @@ language: {
 }
 `)
 	writeFile(t, filepath.Join(root, "packages", "library", "postgres", "v15", "postgres.cue"), `
-package postgres
+package pkg
 
 #Service: {
 	image:   *"docker.io/library/postgres:15.8" | string
@@ -249,7 +249,7 @@ values: {
 	writeFile(t, filepath.Join(appDir, "services.cue"), `
 package penpot
 
-import pg "github.com/octocompose/charts/packages/library/postgres/v15:postgres"
+import pg "github.com/octocompose/charts/packages/library/postgres/v15:pkg"
 
 secrets: {
 	postgres_password: {

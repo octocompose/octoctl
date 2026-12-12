@@ -1,4 +1,4 @@
-package postgres
+package pkg
 
 #Service: {
 	image:   *"docker.io/library/postgres:15.8" | string

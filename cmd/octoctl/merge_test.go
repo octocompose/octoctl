@@ -359,7 +359,7 @@ func TestOctoChartMergeLibraryValidation(t *testing.T) {
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-lib-ok", "origin/main")
 	libDir := filepath.Join(f.contribRepo, "packages", "library", "redis", "v7")
 	require.NoError(t, os.MkdirAll(libDir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(libDir, "redis.cue"), []byte(`package redis
+	require.NoError(t, os.WriteFile(filepath.Join(libDir, "redis.cue"), []byte(`package pkg
 
 #Service: {
 	image: *"docker.io/library/redis:7.4.0" | string
@@ -385,7 +385,7 @@ func TestOctoChartMergeLibraryValidation(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(appDir, "chart.cue"), []byte("package cacheapp\n\nmeta: name: \"cacheapp\"\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(appDir, "services.cue"), []byte(`package cacheapp
 
-import redis "github.com/octocompose/charts/packages/library/redis/v7:redis"
+import redis "github.com/octocompose/charts/packages/library/redis/v7:pkg"
 
 services: cache: redis.#Service & {
 	restart: "always"
@@ -401,7 +401,7 @@ services: cache: redis.#Service & {
 	// 2. Invalid CUE in packages/library/ is rejected.
 	testutil.RunGit(t, f.contribRepo, "fetch", "origin")
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-lib-bad-cue", "origin/main")
-	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "packages", "library", "redis", "v7", "redis.cue"), []byte("package redis\n\n#Service: {\n\timage: \n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "packages", "library", "redis", "v7", "redis.cue"), []byte("package pkg\n\n#Service: {\n\timage: \n"), 0o600))
 	testutil.RunGit(t, f.contribRepo, "add", "packages/library/redis/v7/redis.cue")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "fix(library): broken cue")
 	pushPRBranch(t, f.contribRepo, 22, "pr-lib-bad-cue")
@@ -412,7 +412,7 @@ services: cache: redis.#Service & {
 
 	// 3. Valid packages/library/ CUE that breaks an existing app in apps/ is rejected.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-lib-breaks-app", "origin/main")
-	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "packages", "library", "redis", "v7", "redis.cue"), []byte(`package redis
+	require.NoError(t, os.WriteFile(filepath.Join(f.contribRepo, "packages", "library", "redis", "v7", "redis.cue"), []byte(`package pkg
 
 #Service: {
 	image:   *"docker.io/library/redis:7.4.1" | string

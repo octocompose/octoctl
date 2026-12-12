@@ -185,16 +185,15 @@ values: {
 ### `services.cue` and engine-specific files
 
 App charts import shared building blocks from
-`packages/library/<name>/<track>/`. Because the trailing directory segment
-(`v15`, `v8`, `v18-alpine`) differs from the package name, include the `:pkg`
-qualifier:
+`packages/library/<name>/<track>/`. Every library package declares
+`package pkg`, so the import qualifier is always `:pkg`:
 
 ```cue
 package myapp
 
 import (
-	pg "github.com/octocompose/charts/packages/library/postgres/v15:postgres"
-	vk "github.com/octocompose/charts/packages/library/valkey/v8:valkey"
+	pg "github.com/octocompose/charts/packages/library/postgres/v15:pkg"
+	vk "github.com/octocompose/charts/packages/library/valkey/v8:pkg"
 )
 
 secrets: {
