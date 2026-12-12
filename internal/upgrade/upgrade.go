@@ -1,5 +1,5 @@
 // Package upgrade steps a deployment across chart versions with per-step
-// preflight rendering, upgrade hooks, and rollback of pins, signers, and builds.
+// preflight rendering and rollback of pins, signers, and builds.
 package upgrade
 
 import (
@@ -31,12 +31,6 @@ type Options struct {
 	ContextResolver func(ctx context.Context, target string) (string, error)
 }
 
-// plannedStep is one preflight-rendered upgrade step of one chart.
-type plannedStep struct {
-	version   git.Version
-	initHooks []render.InitHook
-}
-
 // chartPlan is one chart instance's upgrade: pins, planned steps, and
 // last completed version for rollback. subpath is the effective chart
 // subpath (the ref's subpath, or the vendor namespace octo/ for bare refs).
@@ -46,7 +40,6 @@ type chartPlan struct {
 	subpath       string
 	curVer        git.Version
 	steps         []git.Version
-	preflight     []plannedStep
 	lastCompleted git.Version
 }
 
@@ -251,7 +244,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				return fmt.Errorf("preflight checkout %s: %w", step.String(), err)
 			}
 
-			stepRes, preflightErr := render.Build(ctx, render.Options{
+			_, preflightErr := render.Build(ctx, render.Options{
 				Cwd:              eng.Cwd,
 				Target:           opts.Target,
 				GlobalConfigPath: eng.GlobalConfigPath,
@@ -266,7 +259,6 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				}
 				return fmt.Errorf("preflight render failed at %s step %s: %w", p.chart.Ref, step.String(), preflightErr)
 			}
-			p.preflight = append(p.preflight, plannedStep{version: step, initHooks: stepRes.InitHooks})
 		}
 	}
 	finalVersions := make(map[*chartPlan]git.Version, len(plans))
@@ -431,7 +423,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			writtenRepos = append(writtenRepos, rp)
 		}
 
-		for _, ps := range p.preflight {
+		for _, step := range p.steps {
 			err = builds.Recover(eng.Cwd, opts.Target)
 			if err != nil {
 				_, rollbackErr := rollback()
@@ -444,7 +436,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				return errors.Join(err, rollbackErr)
 			}
 
-			err = git.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, ps.version)
+			err = git.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, step)
 			if err != nil {
 				_ = builds.Discard(eng.Cwd, opts.Target)
 				_, rollbackErr := rollback()
@@ -452,13 +444,6 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			}
 
 			stepEng := newStepEngine()
-
-			hooks := filterUpgradeHooks(ps.initHooks, opts.OpName)
-			if len(hooks) > 0 {
-				stepEng.AddBefore(octo.ClassDeploy, func(hookCtx context.Context, _ octo.Class, hookTarget string, _ string, _ error) error {
-					return executeUpgradeHooks(hookCtx, stepEng, opts.OpName, hookTarget, hooks)
-				})
-			}
 
 			deployed = true
 			runErr := deploy(ctx, stepEng, staging)
@@ -479,9 +464,9 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				live := builds.Path(eng.Cwd, opts.Target)
 				var stepErr error
 				if len(plans) == 1 {
-					stepErr = fmt.Errorf("upgrade step %s failed (target remains at %s): %w; live build is %s", ps.version.String(), p.curVer.String(), runErr, live)
+					stepErr = fmt.Errorf("upgrade step %s failed (target remains at %s): %w; live build is %s", step.String(), p.curVer.String(), runErr, live)
 				} else {
-					stepErr = fmt.Errorf("upgrade step %s of %s failed: %w; live build is %s", ps.version.String(), p.chart.Ref, runErr, live)
+					stepErr = fmt.Errorf("upgrade step %s of %s failed: %w; live build is %s", step.String(), p.chart.Ref, runErr, live)
 				}
 				if restored {
 					stepErr = fmt.Errorf("%w; all pins and signers restored to their pre-upgrade state", stepErr)
@@ -498,70 +483,12 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				return fmt.Errorf("swapping the staged build into %s: %w", builds.Path(eng.Cwd, opts.Target), err)
 			}
 
-			p.lastCompleted = ps.version
+			p.lastCompleted = step
 			if len(plans) == 1 {
-				_, _ = fmt.Fprintf(eng.Out, "upgraded %s to %s\n", opts.Target, ps.version.String())
+				_, _ = fmt.Fprintf(eng.Out, "upgraded %s to %s\n", opts.Target, step.String())
 			} else {
-				_, _ = fmt.Fprintf(eng.Out, "upgraded %s (%s) to %s\n", opts.Target, p.chart.Ref, ps.version.String())
+				_, _ = fmt.Fprintf(eng.Out, "upgraded %s (%s) to %s\n", opts.Target, p.chart.Ref, step.String())
 			}
-		}
-	}
-
-	return nil
-}
-
-func filterUpgradeHooks(hooks []render.InitHook, opName string) []render.InitHook {
-	var out []render.InitHook
-	for _, h := range hooks {
-		if h.On != "upgrade" && h.On != "always" {
-			continue
-		}
-		if len(h.Operators) > 0 && !slices.Contains(h.Operators, opName) {
-			continue
-		}
-		out = append(out, h)
-	}
-
-	return out
-}
-
-func executeUpgradeHooks(
-	ctx context.Context,
-	baseEng *octo.Engine,
-	opName string,
-	target string,
-	hooks []render.InitHook,
-) error {
-	for _, h := range hooks {
-		if h.Tool == "exec" || h.Tool == "run" {
-			args := make([]string, 0, len(h.Args)+2)
-			args = append(args, h.Tool, h.Service)
-			args = append(args, h.Args...)
-
-			hookEng := octo.NewEngine(baseEng.Cwd, args)
-			hookEng.In = baseEng.In
-			hookEng.Out = baseEng.Out
-			hookEng.Err = baseEng.Err
-			hookEng.GlobalConfigPath = baseEng.GlobalConfigPath
-			hookEng.CacheDir = baseEng.CacheDir
-			hookEng.RenderFunc = baseEng.RenderFunc
-			// A live render would repair the target and delete the drafted step.
-			hookEng.BuildDir = baseEng.BuildDir
-
-			hookOp, err := operator.NewOperator(opName, hookEng)
-			if err != nil {
-				return err
-			}
-			err = hookOp.Run(ctx, target)
-			if err != nil {
-				return fmt.Errorf("upgrade hook %s on %s: %w", h.Tool, h.Service, err)
-			}
-			continue
-		}
-
-		err := baseEng.Exec(ctx, baseEng.Cwd, nil, h.Tool, h.Args...)
-		if err != nil {
-			return fmt.Errorf("upgrade hook %s on %s: %w", h.Tool, h.Service, err)
 		}
 	}
 

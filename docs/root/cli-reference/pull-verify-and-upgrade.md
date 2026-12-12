@@ -122,9 +122,6 @@ restored, so the deployment is exactly where it was.
 5. Otherwise, updates `octocompose/sources/` and `octocompose/signers/`, then
    for each step:
    - Updates `octocompose/targets/<target>/versions/`.
-   - Runs any matching `services.<svc>.x-octocompose.init` hooks with
-     `on: upgrade` or `on: always` (filtered by `operators` if set; `exec` and
-     `run` hooks execute through the selected Compose operator).
    - Renders the step into `builds/<target>.new/` and runs
      `up -d --remove-orphans` from it via the selected operator, swapping it
      into `builds/<target>/` only once that succeeds.

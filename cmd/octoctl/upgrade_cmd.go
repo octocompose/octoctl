@@ -16,7 +16,7 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 	return &cli.Command{
 		Name:     "upgrade",
 		Category: "Deployment",
-		Usage:    "Safely step a deployment across chart versions with preflight rendering and upgrade hooks",
+		Usage:    "Safely step a deployment across chart versions with preflight rendering",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:    "target",

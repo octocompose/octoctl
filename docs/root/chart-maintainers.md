@@ -240,17 +240,8 @@ networks: app: {}
   `environment:` values are visible via `/proc/<pid>/environ`.
 - For engine-specific overrides, add a sibling file with a CUE build attribute
   before `package`, e.g. `services.incus.cue` starting with `@if(incus)`.
-- For upgrade migrations, attach `x-octocompose.init` hooks to a service:
-
-```cue
-services: web: "x-octocompose": init: [
-	{
-		on:   "upgrade"
-		tool: "run"
-		args: ["--rm", "migrate"]
-	},
-]
-```
+- Migrations are not run by `octoctl`. Run them yourself with
+  `octoctl octo run --rm <service> <command>`.
 
 ### Optional extensions (`extensions/`)
 

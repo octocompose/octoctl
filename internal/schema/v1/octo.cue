@@ -70,15 +70,9 @@ _check: {
 	operators?: [..."incus" | "nerdctl" | "podman" | "docker"]
 }
 
-// #Check defines a validation, pre-start init, or health check tool invocation.
+// #Check defines a validation tool invocation under x-octocompose.validate.
 #Check: {
 	_check
-}
-
-// #InitCheck defines a pre-start or upgrade hook under x-octocompose.init.
-#InitCheck: {
-	_check
-	on?: *"always" | "install" | "upgrade"
 }
 
 // #HealthCheck defines a post-start health check under x-octocompose.health.
@@ -97,7 +91,6 @@ _check: {
 // #XService extends a Compose service entry under services.<name>.x-octocompose.
 #XService: {
 	validate?:           [...#Check]
-	init?:               [...#InitCheck]
 	health?:             [...#HealthCheck]
 	templates?:          [string]: #Template
 	"registry-rewrite"?: *true | bool

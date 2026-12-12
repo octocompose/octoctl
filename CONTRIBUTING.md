@@ -84,7 +84,7 @@ octoctl/
     operator/           # Operator interface + incus/nerdctl/podman/docker drivers
     publish/            # Chart push/merge/version/revoke pipelines: validation, immutability, signed commits, PRs
     initx/              # Init flows: deployment init, targets, chart/repo scaffolding, value prompts
-    upgrade/            # Stepped chart upgrades with preflight rendering, hooks, and rollback
+    upgrade/            # Stepped chart upgrades with preflight rendering and rollback
     verify/             # Pinned and standalone chart verification, local module vetting, source pulling
     testutil/           # Shared test helpers (fixtures, local git repos)
 ```

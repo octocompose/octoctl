@@ -17,7 +17,7 @@ import (
 	"github.com/octocompose/octoctl/internal/trust"
 )
 
-func writeDemoChartVersion(t *testing.T, repoDir string, ver string, imageTag string, extraConfig string, initHooks string) {
+func writeDemoChartVersion(t *testing.T, repoDir string, ver string, imageTag string, extraConfig string, extraServices string) {
 	t.Helper()
 	dir := filepath.Join(repoDir, "apps", "demo", filepath.FromSlash(ver))
 	require.NoError(t, os.MkdirAll(dir, 0o750))
@@ -38,12 +38,12 @@ values: {
 services: web: {
 	image: *"docker.io/example/demo:`+imageTag+`" | string
 	environment: HOST: values.host
-`+initHooks+`
+`+extraServices+`
 }
 `), 0o600))
 }
 
-func TestOctoUpgradeSteppedWithHooksTrustRotationAndPreflightAbort(t *testing.T) {
+func TestOctoUpgradeSteppedWithTrustRotationAndPreflightAbort(t *testing.T) {
 	keysDir := t.TempDir()
 	alicePriv, alicePub := testutil.GenSSHKeyPair(t, keysDir, "alice")
 	bobPriv, bobPub := testutil.GenSSHKeyPair(t, keysDir, "bob")
@@ -91,13 +91,8 @@ x-octocompose:
 	}))
 	require.NoError(t, trust.WriteSigner(trust.SignersDir(deployDir, "github.com/octocompose/charts"), "alice/key1.pub", alicePub))
 
-	// Commit 2: v1.2.0/r1 (signed by Alice) with upgrade hook + install-only hook.
-	writeDemoChartVersion(t, mirrorDir, "v1.2.0/r1", "1.2.0", "", `
-	"x-octocompose": init: [
-		{ tool: "exec", args: ["migrate-v1"], on: "upgrade" },
-		{ tool: "exec", args: ["install-only"], on: "install" },
-	]
-`)
+	// Commit 2: v1.2.0/r1 (signed by Alice).
+	writeDemoChartVersion(t, mirrorDir, "v1.2.0/r1", "1.2.0", "", "")
 	testutil.RunGit(t, mirrorDir, "add", "-A")
 	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v1.2.0/r1")
 
@@ -106,14 +101,10 @@ x-octocompose:
 	testutil.RunGit(t, mirrorDir, "add", "-A")
 	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "add signer bob")
 
-	// Commit 4: Bob revokes Alice and publishes v2.0.0/r1 with upgrade hook (signed by Bob).
+	// Commit 4: Bob revokes Alice and publishes v2.0.0/r1 (signed by Bob).
 	testutil.RunGit(t, mirrorDir, "config", "user.signingkey", bobPriv)
 	require.NoError(t, trust.WriteRevocation(filepath.Join(mirrorDir, "signers"), "alice/key1.pub", time.Now().UTC(), "rotated"))
-	writeDemoChartVersion(t, mirrorDir, "v2.0.0/r1", "2.0.0", "", `
-	"x-octocompose": init: [
-		{ tool: "exec", args: ["migrate-v2"], on: "upgrade" },
-	]
-`)
+	writeDemoChartVersion(t, mirrorDir, "v2.0.0/r1", "2.0.0", "", "")
 	testutil.RunGit(t, mirrorDir, "add", "-A")
 	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v2.0.0/r1")
 	revFinal := testutil.RunGit(t, mirrorDir, "rev-parse", "HEAD")
@@ -154,7 +145,8 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	require.Equal(t, "upgrade plan (default@incus): v1.0.0/r1 -> v1.2.0/r1 -> v2.0.0/r1\n", out)
 	require.NoFileExists(t, callLog)
 
-	// 2. Real upgrade executes v1.2.0/r1 (migrate-v1 -> up) then v2.0.0/r1 (migrate-v2 -> up).
+	// 2. Real upgrade deploys v1.2.0/r1 then v2.0.0/r1, exactly one engine
+	// invocation per step.
 	out, err = runUpgradeCmd()
 	require.NoError(t, err)
 	require.Contains(t, out, "upgraded default@incus to v1.2.0/r1")
@@ -163,18 +155,13 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	logBytes, err := os.ReadFile(callLog)
 	require.NoError(t, err)
 	logStr := string(logBytes)
-	require.NotContains(t, logStr, "install-only")
 
 	lines := strings.Split(strings.TrimSpace(logStr), "\n")
-	require.Len(t, lines, 4)
-	require.Contains(t, lines[0], "exec web migrate-v1")
+	require.Len(t, lines, 2)
+	require.Contains(t, lines[0], "up -d --remove-orphans")
 	require.Contains(t, lines[0], "image:docker.io/example/demo:1.2.0")
 	require.Contains(t, lines[1], "up -d --remove-orphans")
-	require.Contains(t, lines[1], "image:docker.io/example/demo:1.2.0")
-	require.Contains(t, lines[2], "exec web migrate-v2")
-	require.Contains(t, lines[2], "image:docker.io/example/demo:2.0.0")
-	require.Contains(t, lines[3], "up -d --remove-orphans")
-	require.Contains(t, lines[3], "image:docker.io/example/demo:2.0.0")
+	require.Contains(t, lines[1], "image:docker.io/example/demo:2.0.0")
 
 	// Verify pins and rotated signers persisted on disk.
 	gotPin, err := git.ReadSourcePin(deployDir, "github.com/octocompose/charts")
@@ -210,13 +197,95 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "preflight render failed at step v3.0.0/r1")
 
-	// Engine call log is untouched (still 4 lines) and version pin remains at v2.0.0/r1.
+	// Engine call log is untouched (still 2 lines) and version pin remains at v2.0.0/r1.
 	logAfter, err := os.ReadFile(callLog)
 	require.NoError(t, err)
 	require.Equal(t, logStr, string(logAfter))
 	stillVer, err := git.ReadTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo")
 	require.NoError(t, err)
 	require.Equal(t, "v2.0.0/r1", stillVer.String())
+}
+
+func TestOctoUpgradeChartDeclaringInitFailsAtPreflight(t *testing.T) {
+	keysDir := t.TempDir()
+	alicePriv, alicePub := testutil.GenSSHKeyPair(t, keysDir, "alice")
+
+	mirrorDir := t.TempDir()
+	testutil.RunGit(t, mirrorDir, "init", "-b", "main")
+	testutil.RunGit(t, mirrorDir, "config", "user.name", "Maintainer")
+	testutil.RunGit(t, mirrorDir, "config", "user.email", "maint@example.com")
+	testutil.RunGit(t, mirrorDir, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, mirrorDir, "config", "user.signingkey", alicePriv)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
+		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
+	require.NoError(t, trust.WriteSigner(filepath.Join(mirrorDir, "signers"), "alice/key1.pub", alicePub))
+
+	writeDemoChartVersion(t, mirrorDir, "v1.0.0/r1", "1.0.0", "", "")
+	testutil.RunGit(t, mirrorDir, "add", "-A")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v1.0.0/r1")
+	rev1 := testutil.RunGit(t, mirrorDir, "rev-parse", "HEAD")
+
+	// v1.1.0/r1 declares x-octocompose.init, which the schema rejects.
+	writeDemoChartVersion(t, mirrorDir, "v1.1.0/r1", "1.1.0", "", `
+	"x-octocompose": init: [
+		{ tool: "exec", args: ["migrate"], on: "upgrade" },
+	]
+`)
+	testutil.RunGit(t, mirrorDir, "add", "-A")
+	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v1.1.0/r1 with init")
+
+	deployDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(`
+name: demo-stack
+x-octocompose:
+  charts:
+    - chart: github.com/octocompose/charts/apps/demo
+      values:
+        host: demo.example.com
+  octoctl:
+    repos:
+      rewrite:
+        github.com/octocompose/charts: `+mirrorDir+`
+`), 0o600))
+	require.NoError(t, git.WriteSourcePin(deployDir, "github.com/octocompose/charts", git.SourcePin{
+		URL:      "https://github.com/octocompose/charts.git",
+		Branch:   "main",
+		Revision: rev1,
+	}))
+	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo", git.Version{
+		Semver:   "v1.0.0",
+		Revision: 1,
+	}))
+	require.NoError(t, trust.WriteSigner(trust.SignersDir(deployDir, "github.com/octocompose/charts"), "alice/key1.pub", alicePub))
+
+	// Fake incus-compose logging every invocation.
+	binDir := t.TempDir()
+	callLog := filepath.Join(deployDir, "engine.log")
+	writeFakeBin(t, binDir, "incus-compose", `
+if [ "$1" = "ls" ] && [ "$2" = "-q" ]; then exit 0; fi
+if [ "$1" = "ls" ] && [ "$2" = "--all" ]; then echo '[]'; exit 0; fi
+printf '%s\n' "$*" >> "`+callLog+`"
+`)
+	path, _ := os.LookupEnv("PATH")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+path)
+	t.Setenv("OCTOCOMPOSE_TARGET", "")
+	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+	t.Setenv("INCUS_REMOTE", "")
+
+	_, err := runUpgrade(t, deployDir, t.TempDir())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "preflight render failed at step v1.1.0/r1")
+
+	// Preflight aborts before any write: no pin moved, no engine call.
+	require.NoFileExists(t, callLog)
+	gotVer, err := git.ReadTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo")
+	require.NoError(t, err)
+	require.Equal(t, "v1.0.0/r1", gotVer.String())
+	gotPin, err := git.ReadSourcePin(deployDir, "github.com/octocompose/charts")
+	require.NoError(t, err)
+	require.Equal(t, rev1, gotPin.Revision)
 }
 
 func TestOctoUpgradeFirstStepFailureRollsBackSourceAndSigners(t *testing.T) {

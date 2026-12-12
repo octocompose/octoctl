@@ -95,8 +95,7 @@ with plain `values:` in their compose file.
 for pull-through caches and air-gapped mirrors.
 
 **Upgrades.** `octoctl octo upgrade` steps `@<semver>/r<N>` chart versions
-with every step preflight-rendered before any container is touched, running
-`on: upgrade` hooks along the way.
+with every step preflight-rendered before any container is touched.
 
 **Operable.** `octoctl octo config validate|show|diff` (with `--json`) for
 deterministic, machine-friendly inspection.

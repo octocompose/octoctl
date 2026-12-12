@@ -71,23 +71,13 @@ type Chart struct {
 	Dir     string
 }
 
-// InitHook describes a service x-octocompose.init hook extracted during render.
-type InitHook struct {
-	Service   string
-	Tool      string
-	Args      []string
-	Operators []string
-	On        string
-}
-
-// Result holds the rendered Compose project name, YAML output, output file path, extracted hooks, and decrypted environment secrets.
+// Result holds the rendered Compose project name, YAML output, output file path, and decrypted environment secrets.
 type Result struct {
 	Project     string
 	ComposeFile string
 	YAML        []byte
 	Charts      []Chart
 	Octoctl     config.Octoctl
-	InitHooks   []InitHook
 	// EnvSecrets maps environment variable names to decrypted plaintext of managed
 	// secrets declared with `environment:`; nil on dry-run builds.
 	EnvSecrets map[string]string
@@ -228,7 +218,6 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		}
 	}
 
-	initHooks := extractInitHooks(root)
 	stripAuthoringKeys(root)
 
 	outYAML, err := encodeYAML(&doc)
@@ -243,11 +232,10 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 
 	if opts.DryRun {
 		return Result{
-			Project:   project,
-			YAML:      outYAML,
-			Charts:    chartInfos,
-			Octoctl:   effectiveOctoctl,
-			InitHooks: initHooks,
+			Project: project,
+			YAML:    outYAML,
+			Charts:  chartInfos,
+			Octoctl: effectiveOctoctl,
 		}, nil
 	}
 
@@ -271,7 +259,6 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		YAML:        outYAML,
 		Charts:      chartInfos,
 		Octoctl:     effectiveOctoctl,
-		InitHooks:   initHooks,
 		EnvSecrets:  envSecrets,
 	}, nil
 }
@@ -1123,52 +1110,6 @@ func isExternalSecret(sec *yaml.Node) bool {
 		return false
 	}
 	return ext.Kind != yaml.ScalarNode || ext.Value != "false"
-}
-
-func extractInitHooks(root *yaml.Node) []InitHook {
-	services := mapValue(root, "services")
-	if services == nil || services.Kind != yaml.MappingNode {
-		return nil
-	}
-
-	var hooks []InitHook
-	for i := 0; i+1 < len(services.Content); i += 2 {
-		svcName := services.Content[i].Value
-		svc := services.Content[i+1]
-		xOcto := mapValue(svc, "x-octocompose")
-		initList := mapValue(xOcto, "init")
-		if initList == nil || initList.Kind != yaml.SequenceNode {
-			continue
-		}
-
-		for _, item := range initList.Content {
-			if item.Kind != yaml.MappingNode {
-				continue
-			}
-			var raw struct {
-				Tool      string   `yaml:"tool"`
-				Args      []string `yaml:"args"`
-				Operators []string `yaml:"operators"`
-				On        string   `yaml:"on"`
-			}
-			err := item.Decode(&raw)
-			if err != nil || raw.Tool == "" {
-				continue
-			}
-			if raw.On == "" {
-				raw.On = "always"
-			}
-			hooks = append(hooks, InitHook{
-				Service:   svcName,
-				Tool:      raw.Tool,
-				Args:      raw.Args,
-				Operators: raw.Operators,
-				On:        raw.On,
-			})
-		}
-	}
-
-	return hooks
 }
 
 // stripAuthoringKeys removes chart authoring keys (meta, values) from the

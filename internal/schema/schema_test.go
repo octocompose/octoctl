@@ -38,7 +38,6 @@ func TestV1DefinitionsExist(t *testing.T) {
 		"XSecret",
 		"XService",
 		"Check",
-		"InitCheck",
 		"HealthCheck",
 		"Template",
 	}
@@ -184,11 +183,6 @@ services: {
 				args: ["8080"]
 				operators: ["incus", "docker"]
 			}]
-			init: [{
-				tool: "exec"
-				args: ["migrate"]
-				on:   "upgrade"
-			}]
 			health: [{
 				tool:     "http"
 				args:     ["http://127.0.0.1:8080/health"]
@@ -302,8 +296,8 @@ services: app: image: "nginx:1.27"
 			src:  `secrets: db: { file: "./s", "x-octocompose": bogus: true }`,
 		},
 		{
-			name: "rejects invalid init on value",
-			src:  `services: app: { image: "nginx", "x-octocompose": init: [{ tool: "exec", on: "never" }] }`,
+			name: "rejects init in service x-octocompose",
+			src:  `services: app: { image: "nginx", "x-octocompose": init: [{ tool: "exec" }] }`,
 		},
 		{
 			name: "rejects non-positive health retries",
@@ -374,11 +368,6 @@ func TestSchemaDefaults(t *testing.T) {
 	pref, err := xSecret.LookupPath(cue.MakePath(cue.Str("pref-method").Optional())).String()
 	require.NoError(t, err)
 	require.Equal(t, "age", pref)
-
-	initCheck := val.LookupPath(cue.MakePath(cue.Def("InitCheck"))).Unify(ctx.CompileString(`{tool: "exec"}`))
-	on, err := initCheck.LookupPath(cue.MakePath(cue.Str("on").Optional())).String()
-	require.NoError(t, err)
-	require.Equal(t, "always", on)
 
 	healthCheck := val.LookupPath(cue.MakePath(cue.Def("HealthCheck"))).Unify(ctx.CompileString(`{tool: "tcp"}`))
 	retries, err := healthCheck.LookupPath(cue.MakePath(cue.Str("retries").Optional())).Int64()
