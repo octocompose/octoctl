@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+
+version: 2
+
+# The archive name is the string self-update matches on (`linux_amd64` and so
+# on), so it must not follow the checkout directory name.
+project_name: octoctl
+
+builds:
+  - id: "octoctl"
+    main: ./cmd/octoctl
+    binary: octoctl
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+    env:
+      - CGO_ENABLED=0
+
+archives:
+  - id: "octoctl"
+    ids:
+      - "octoctl"
+    # GoReleaser's default, pinned: the suffix match in go-selfupdate depends
+    # on it, and the binary has to sit at the archive root.
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    wrap_in_directory: false
+    # Windows users get a .zip; self-update accepts either suffix.
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
+release:
+  # Never publish straight from a tag push; the release is published by hand.
+  draft: true
+  # Marks the release pre-release when the tag carries a semver pre-release part.
+  prerelease: auto

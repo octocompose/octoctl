@@ -23,7 +23,6 @@ leafwiki_last_author_id: system
   - `nerdctl` (`nerdctl compose`)
   - `podman` (`podman compose`)
   - `docker` (`docker compose`)
-- Go (to build from source until prebuilt releases are published)
 
 Git operations (clone, fetch, push, signed commits) run in-process via a Go
 library; the `git` binary is not required at runtime. You still need Git config
@@ -32,13 +31,23 @@ for SSH signing when authoring charts - see
 
 ## Install
 
-Build `octoctl` from source and place it on your `$PATH`:
+Download the archive for your platform from the
+[releases page](https://github.com/octocompose/octoctl/releases), then put the
+binary on your `$PATH`:
+
+```bash
+curl -fsSLO https://github.com/octocompose/octoctl/releases/download/v<version>/octoctl_<version>_linux_amd64.tar.gz
+tar -xzf octoctl_<version>_linux_amd64.tar.gz
+install -m 0755 octoctl ~/.local/bin/octoctl
+```
+
+`octoctl octo self-update` replaces that binary in place once a newer release is
+published. Building from source stays available and needs `go`:
 
 ```bash
 git clone https://github.com/octocompose/octoctl.git
 cd octoctl
-just build                      # or: go build -o dist/octoctl ./cmd/octoctl
-install -m 0755 dist/octoctl ~/.local/bin/octoctl
+just build
 ```
 
 Verify the binary and auto-detected engine:

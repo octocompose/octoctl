@@ -120,3 +120,23 @@ writable and the version is not `latest`.
 | --------------- | ------------------------------------- | ---------------------- |
 | `--draft`       | `OCTOCOMPOSE_SELF_UPDATE_DRAFT`       | Include draft releases |
 | `--pre-release` | `OCTOCOMPOSE_SELF_UPDATE_PRE_RELEASE` | Include pre-releases   |
+
+Every update is verified before the running binary is replaced: `octoctl` reads
+the release's `checksums.txt` and compares the sha256 of the downloaded archive
+against the line for that archive. A release that publishes no `checksums.txt`
+is refused, and so is a checksum that does not match - either way the binary is
+left untouched. The checksum covers the published archive (`.tar.gz` or `.zip`),
+not the unpacked binary.
+
+Provenance is a separate question and is not verified in-process. To check where
+an archive was built:
+
+```bash
+gh attestation verify octoctl_<version>_<os>_<arch>.tar.gz --repo octocompose/octoctl
+```
+
+Archive names carry the bare version, so `octoctl_1.0.0_linux_amd64.tar.gz`,
+never `v1.0.0`.
+
+Set `GITHUB_TOKEN` to raise the unauthenticated 60 requests per hour limit.
+Seeing draft releases needs a token with push access to the repository.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -47,12 +48,16 @@ func selfUpdateCommand(eng *octo.Engine) *cli.Command {
 			updater, err := selfupdate.NewUpdater(selfupdate.Config{
 				Draft:      cmd.Bool("draft"),
 				Prerelease: cmd.Bool("pre-release"),
+				Validator:  &selfupdate.ChecksumValidator{UniqueFilename: "checksums.txt"},
 			})
 			if err != nil {
 				return fmt.Errorf("creating updater: %w", err)
 			}
 
 			latest, found, err := updater.DetectLatest(ctx, selfupdate.ParseSlug(selfUpdateSlug))
+			if errors.Is(err, selfupdate.ErrValidationAssetNotFound) {
+				return fmt.Errorf("%s publishes no checksums.txt for %s/%s, and octoctl refuses to update without it: check https://github.com/%s/releases", selfUpdateSlug, runtime.GOOS, runtime.GOARCH, selfUpdateSlug)
+			}
 			if err != nil {
 				return fmt.Errorf("detecting latest release: %w", err)
 			}
@@ -71,6 +76,9 @@ func selfUpdateCommand(eng *octo.Engine) *cli.Command {
 			}
 
 			err = updater.UpdateTo(ctx, latest, exe)
+			if errors.Is(err, selfupdate.ErrHashNotFound) || errors.Is(err, selfupdate.ErrIncorrectChecksumFile) || errors.Is(err, selfupdate.ErrChecksumValidationFailed) {
+				return fmt.Errorf("%s %s failed verification against checksums.txt and octoctl was not replaced: %w", latest.Version(), latest.AssetName, err)
+			}
 			if err != nil {
 				return fmt.Errorf("updating binary %s: %w", exe, err)
 			}

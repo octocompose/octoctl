@@ -1,7 +1,7 @@
 # octoctl development commands
 #
 # Quick start:
-#   just build          # Build dist/octoctl
+#   just build          # Build ~/go/bin/octoctl
 #   just run <args>     # Run octoctl from source
 #   just test           # Run tests with coverage, then report it
 #   just test-e2e       # Also run remote end-to-end tests against a real engine

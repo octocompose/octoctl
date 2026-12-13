@@ -102,11 +102,13 @@ deterministic, machine-friendly inspection.
 
 ## Quick Start
 
-There are no prebuilt releases yet - build from source (needs `go`):
+Grab the archive for your platform from the
+[releases page](https://github.com/octocompose/octoctl/releases) and put the
+binary on your `$PATH`. Building from source needs `go`:
 
 ```bash
 git clone https://github.com/octocompose/octoctl.git && cd octoctl
-go build -o dist/octoctl ./cmd/octoctl   # or: just build
+just build
 ```
 
 Then initialize a deployment from a signed chart:
