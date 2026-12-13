@@ -62,18 +62,16 @@ Verifies SSH signatures and pinned chart paths.
   post-revocation commit fails the run and is named by SHA. Afterwards, every
   `<semver>/r<N>` chart version at the default-branch tip is CUE-validated,
   every package under `packages/` is validated (its `package.cue` bindings plus
-  every version dir), then the module as a whole is
-  vetted (`module vets clean at <sha>`): the sparse cache clone is expanded
-  first so `packages/` and cross-package imports are covered.
-  Output:
+  every version dir), then the module as a whole is vetted
+  (`module vets clean at <sha>`): the sparse cache clone is expanded first so
+  `packages/` and cross-package imports are covered. Output:
   `<repo>: N commits across M refs verified, K active signer(s), tip <sha> (<branch>) signed by <name> <fp>`
   followed by `K chart versions valid at <sha>` and
   `J package versions valid at <sha>`.
 - **Local module (`--dir`):** Vets a chart module on the working tree - every
   CUE package under it, every `<semver>/r<N>` chart version, and every package
-  under `packages/` - with no git or trust checks, since
-  uncommitted work has no signatures yet. Mutually exclusive with `--repo`.
-  Output:
+  under `packages/` - with no git or trust checks, since uncommitted work has no
+  signatures yet. Mutually exclusive with `--repo`. Output:
   `<dir>: module vets clean, K chart versions valid, J package versions valid`.
 
 | Flag                           | Description                                                                            |
@@ -123,13 +121,15 @@ restored, so the deployment is exactly where it was.
    container or pin. If any step cannot produce a valid `compose.yaml`,
    `octo upgrade` aborts immediately.
 4. With `--dry-run`, prints the plan (`v1.0.0/r1 -> v1.2.0/r1 -> v2.0.0/r1`) and
-   exits.
+   the [lifecycle phases](../chart-maintainers.md#lifecycle-phases-lifecyclecue)
+   the upgrade would run, then exits.
 5. Otherwise, updates `octocompose/sources/` and `octocompose/signers/`, then
    for each step:
    - Updates `octocompose/targets/<target>/versions/`.
-   - Renders the step into `builds/<target>.new/` and runs
-     `up -d --remove-orphans` from it via the selected operator, swapping it
-     into `builds/<target>/` only once that succeeds.
+   - Renders the step into `builds/<target>.new/`, runs the chart's
+     `pre-upgrade` steps from that build, then runs `up -d --remove-orphans`
+     from it via the selected operator, swapping it into `builds/<target>/` only
+     once that succeeds.
    - If a step fails, rolls back everything written so far: every touched
      chart's version pin to its pre-upgrade version, every written repo's source
      pin and signers to the old revision and hash, and then re-renders and
@@ -137,3 +137,7 @@ restored, so the deployment is exactly where it was.
      the running instances match the restored pins (all-or-nothing). A rollback
      deploy that fails as well is reported, not retried, and its instances may
      stay mixed until the next `octo up`.
+6. After the last chart's last step is swapped in, runs the deployment's
+   `post-upgrade` steps once, from the build that swap left live. A failing
+   `post-upgrade` step stops the command and reports the step and its phase
+   file; the upgrade itself stays applied, with nothing rolled back.

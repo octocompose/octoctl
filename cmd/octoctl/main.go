@@ -269,5 +269,16 @@ func engineRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResu
 	if err != nil {
 		return octo.RenderResult{}, err
 	}
-	return octo.RenderResult{ComposeFile: res.ComposeFile, Overlays: res.Overlays, EnvSecrets: res.EnvSecrets}, nil
+	steps := make([]octo.Step, 0, len(res.Phases))
+	for _, phase := range res.Phases {
+		steps = append(steps, octo.Step{Phase: phase.Phase, Address: phase.Address, Service: phase.Service})
+	}
+
+	return octo.RenderResult{
+		ComposeFile: res.ComposeFile,
+		Overlays:    res.Overlays,
+		EnvSecrets:  res.EnvSecrets,
+		BuildDir:    res.BuildDir,
+		Steps:       steps,
+	}, nil
 }

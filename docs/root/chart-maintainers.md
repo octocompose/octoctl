@@ -185,9 +185,8 @@ values: {
 
 ### `services.cue` and engine-specific files
 
-App charts import a package (`packages/<kind>/<name>:pkg`) and pick one
-of its tags; moving a tag later is a one-line diff in the package's
-`package.cue`:
+App charts import a package (`packages/<kind>/<name>:pkg`) and pick one of its
+tags; moving a tag later is a one-line diff in the package's `package.cue`:
 
 ```cue
 package myapp
@@ -243,8 +242,84 @@ a tag or add a variant.
   `environment:` values are visible via `/proc/<pid>/environ`.
 - For engine-specific overrides, add a sibling file with a CUE build attribute
   before `package`, e.g. `services.incus.cue` starting with `@if(incus)`.
-- Migrations are not run by `octoctl`. Run them yourself with
-  `octoctl octo run --rm <service> <command>`.
+- Migrations belong in a [lifecycle phase](#lifecycle-phases-lifecyclecue); a
+  one-off stays `octoctl octo run --rm <service> <command>`.
+
+### Lifecycle phases (`lifecycle.cue`)
+
+A chart declares the steps its deployment has to run around a transaction - a
+schema migration, a first-boot bootstrap, a DNS record - as one-shot containers,
+at its own top level (`lifecycle.cue` is only the conventional file name):
+
+```cue
+package myapp
+
+lifecycle: {
+	steps: {
+		migrate: {
+			image:   "docker.io/myorg/myapp:1.0.0"
+			volumes: ["pgdata:/var/lib/postgresql/data"]
+			command: ["myapp", "migrate", "up"]
+			depends_on: ["postgres"]
+		}
+		zone: {
+			service: "web" // run with web's image and volumes instead
+			command: ["sh", "-c", "zone create if not exists"]
+			networks: ["app"]
+			secrets: ["app_secret"]
+		}
+	}
+	run: {
+		"pre-upgrade":  ["migrate"]
+		"post-install": ["zone"]
+		test:           ["zone"]
+	}
+}
+```
+
+- Nine phase names, and no others: `pre-install`, `post-install`, `pre-upgrade`,
+  `post-upgrade`, `pre-rollback`, `post-rollback`, `pre-delete`, `post-delete`,
+  `test`. Only `pre-upgrade` and `post-upgrade` have a caller today
+  (`octo upgrade`); the rest are declared, validated and rendered, and run once
+  install, delete, rollback and test land.
+- A step carries `image` and `volumes`, or `service` to inherit both from one of
+  the chart's services. It also takes `command` (required), `entrypoint`,
+  `user`, `working_dir`, `environment`, `secrets`, `networks` and `depends_on`,
+  which names project services.
+- A deployment declares its own steps under its `x-octocompose` block - it is a
+  Compose file, so that is the only place an `octoctl` key may sit - and there
+  it also lists what to skip:
+
+  ```yaml
+  x-octocompose:
+    lifecycle:
+      steps:
+        report:
+          image: busybox:1.36
+          volumes: ["data:/data"]
+          command: ["sh", "-c", "ls /data"]
+      run:
+        "post-upgrade": ["myapp/migrate", "report"]
+    skip: ["myapp/zone"]
+  ```
+
+- Steps are addressed `<chart>/<step>` (`myapp/migrate`). A deployment runs
+  another chart's step from its own `run` list by using that address, and drops
+  steps it does not want with `skip`. A chart's own `x-octocompose` must not
+  carry `lifecycle` or `skip`; `octoctl` rejects those rather than ignore them.
+- `octoctl` renders each phase to `builds/<target>/octo_phases/<phase>.yaml` and
+  runs a step as `run --rm <phase>-<n>` with the project's `compose.yaml` beside
+  it, so the step sees the project's volumes, networks and secrets, and
+  `depends_on` gates it on a healthy service. Steps never appear in
+  `compose.yaml`: `up` cannot start one by accident.
+- The first failing step stops the phase, and the error names the step and the
+  phase file, which is also the command to re-run it by hand:
+  `-f builds/<target>/octo_phases/post-upgrade.yaml run --rm post-upgrade-1`.
+- A step runs every time its phase runs; making it idempotent is the chart's job
+  ("create if not exists", a migration tool's own state).
+- `pre_start`/`post_start` are incus-compose extensions: `octoctl` renders them,
+  `incus-compose` executes them, and the docker, podman and nerdctl operators
+  accept and ignore them. Use phases for anything that must run on all four.
 
 ### Optional extensions (`extensions/`)
 

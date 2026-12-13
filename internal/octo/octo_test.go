@@ -119,22 +119,22 @@ services:
 	// EnsureRendered renders when builds/<target>/ does not exist yet.
 	composeFiles, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
-	require.Equal(t, []string{filepath.Join(cwd, "builds", "default@incus", "demo", "compose.yaml")}, composeFiles)
-	require.FileExists(t, composeFiles[0])
+	require.Equal(t, []string{filepath.Join(cwd, "builds", "default@incus", "demo", "compose.yaml")}, composeFiles.Files())
+	require.FileExists(t, composeFiles.ComposeFile)
 
 	// Modify rendered file with a marker to prove EnsureRendered reuses it without re-rendering.
-	require.NoError(t, os.WriteFile(composeFiles[0], []byte("# cached\nname: demo\n"), 0o600))
+	require.NoError(t, os.WriteFile(composeFiles.ComposeFile, []byte("# cached\nname: demo\n"), 0o600))
 	reused, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
-	require.Equal(t, composeFiles, reused)
-	data, err := os.ReadFile(reused[0])
+	require.Equal(t, composeFiles.Files(), reused.Files())
+	data, err := os.ReadFile(reused.ComposeFile)
 	require.NoError(t, err)
 	require.Contains(t, string(data), "# cached")
 
 	// Render always overwrites with fresh rendered output.
 	fresh, err := eng.Render(context.Background(), "default@incus")
 	require.NoError(t, err)
-	data, err = os.ReadFile(fresh[0])
+	data, err = os.ReadFile(fresh.ComposeFile)
 	require.NoError(t, err)
 	require.NotContains(t, string(data), "# cached")
 	require.Contains(t, string(data), "image: nginx:1.27")
@@ -152,7 +152,7 @@ func TestEnsureRenderedPrefersTheBuildDir(t *testing.T) {
 
 	composeFiles, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
-	require.Equal(t, []string{filepath.Join(eng.BuildDir, "demo", "compose.yaml")}, composeFiles)
+	require.Equal(t, []string{filepath.Join(eng.BuildDir, "demo", "compose.yaml")}, composeFiles.Files())
 	require.NoDirExists(t, filepath.Join(cwd, "builds", "default@incus"))
 }
 
@@ -166,7 +166,7 @@ func TestEnsureRenderedReadsTheLiveBuildBesideTransientDirs(t *testing.T) {
 
 	live, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(live[0], []byte("# live\nname: demo\n"), 0o600))
+	require.NoError(t, os.WriteFile(live.ComposeFile, []byte("# live\nname: demo\n"), 0o600))
 
 	for _, dir := range []string{"default@incus.new", "default@incus.old"} {
 		path := filepath.Join(cwd, "builds", dir, "demo", "compose.yaml")
@@ -176,9 +176,9 @@ func TestEnsureRenderedReadsTheLiveBuildBesideTransientDirs(t *testing.T) {
 
 	reused, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
-	require.Equal(t, live, reused)
+	require.Equal(t, live.Files(), reused.Files())
 
-	data, err := os.ReadFile(reused[0])
+	data, err := os.ReadFile(reused.ComposeFile)
 	require.NoError(t, err)
 	require.Contains(t, string(data), "# live")
 }
@@ -231,7 +231,7 @@ secrets:
 	err = eng.Exec(context.Background(), cwd, nil, "/bin/sh", "-c", `printf '%s' "$DB_PASSWORD"`)
 	require.NoError(t, err)
 	require.Equal(t, "managed-secret", stdout.String())
-	data, err := os.ReadFile(composeFiles[0])
+	data, err := os.ReadFile(composeFiles.ComposeFile)
 	require.NoError(t, err)
 	require.Contains(t, string(data), "${DB_PASSWORD}")
 	require.NotContains(t, string(data), "managed-secret")
@@ -239,11 +239,11 @@ secrets:
 	// A cached build that still declares an environment: secret is not reused;
 	// EnsureRendered re-renders so the secret is decrypted again.
 	marked := "# cached\nname: demo\nsecrets:\n  db_password:\n    environment: \"DB_PASSWORD\"\n"
-	require.NoError(t, os.WriteFile(composeFiles[0], []byte(marked), 0o600))
+	require.NoError(t, os.WriteFile(composeFiles.ComposeFile, []byte(marked), 0o600))
 	reused, err := eng.EnsureRendered(context.Background(), "default@incus")
 	require.NoError(t, err)
-	require.Equal(t, composeFiles, reused)
-	data, err = os.ReadFile(reused[0])
+	require.Equal(t, composeFiles.Files(), reused.Files())
+	data, err = os.ReadFile(reused.ComposeFile)
 	require.NoError(t, err)
 	require.NotContains(t, string(data), "# cached")
 }

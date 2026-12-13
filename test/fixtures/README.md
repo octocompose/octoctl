@@ -7,6 +7,11 @@ One directory per scenario; the name is the description.
   (plain files; tests git-init and SSH-sign a copy at
   runtime via `testutil.SignedChartsRepo`, injecting the generated signer key
   into `signers/maint/key1.pub`). Never commit private keys here.
+- `lifecycle-repo/` - charts monorepo whose `apps/serve` chart wants a working
+  http server on every version: `v1.0.0/r1` boots `busybox httpd`, `v1.1.0/r1`
+  boots bare `busybox`, and both declare the same `post-upgrade` `probe` step,
+  so an upgrade to v1.1.0 lands and its phase fails. Signed at runtime via
+  `testutil.SignedChartsRepo`.
 - `vendor-repo/` - vendor repo with unrelated files at the git root and the
   whole octo module under `octo/` (`cue.mod`, `v1.0.0/r1`, `v1.1.0/r1`);
   tests git-init and SSH-sign a copy at runtime via

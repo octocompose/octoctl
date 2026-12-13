@@ -80,17 +80,23 @@ func (o *Operator) Init(_ context.Context, target string) error {
 func (o *Operator) Run(ctx context.Context, target string) error {
 	command, class := octo.ClassifyArgs(o.eng.Args, classOverrides)
 
-	var composeFiles []string
+	composeFiles := o.eng.Files
 	var err error
-	switch class {
-	case octo.ClassDeploy, octo.ClassRender:
-		composeFiles, err = o.eng.Render(ctx, target)
-	case octo.ClassRuntime:
-		composeFiles, err = o.eng.EnsureRendered(ctx, target)
-	case octo.ClassDirect, octo.ClassHelp, octo.ClassVersion:
-	}
-	if err != nil {
-		return err
+	if len(composeFiles) == 0 {
+		switch class {
+		case octo.ClassDeploy, octo.ClassRender:
+			var res octo.RenderResult
+			res, err = o.eng.Render(ctx, target)
+			composeFiles = res.Files()
+		case octo.ClassRuntime:
+			var res octo.RenderResult
+			res, err = o.eng.EnsureRendered(ctx, target)
+			composeFiles = res.Files()
+		case octo.ClassDirect, octo.ClassHelp, octo.ClassVersion:
+		}
+		if err != nil {
+			return err
+		}
 	}
 
 	extraEnv, err := o.targetEnv(target)

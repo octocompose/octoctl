@@ -231,6 +231,55 @@ services: app: image: "nginx:1.27"
 `
 	require.NoError(t, chartDef.Unify(ctx.CompileString(standalone)).Validate(cue.Concrete(true)))
 
+	// Lifecycle steps are one shape for every phase, declared by charts and
+	// deployments alike.
+	withLifecycle := `
+name: "phased"
+"x-octocompose": {
+	lifecycle: {
+		steps: {
+			migrate: {
+				image:   "busybox:1.36"
+				volumes: ["data:/data"]
+				command: ["sh", "-c", "migrate"]
+				environment: ["A=1"]
+				secrets: ["s3cret"]
+				networks: ["default"]
+				depends_on: ["db"]
+			}
+			zone: {
+				service: "app"
+				command: ["sh", "-c", "zone create"]
+			}
+		}
+		run: {
+			"post-upgrade": ["migrate"]
+			test:           ["zone"]
+		}
+	}
+	skip: ["zone"]
+}
+services: app: image: "nginx:1.27"
+`
+	require.NoError(t, chartDef.Unify(ctx.CompileString(withLifecycle)).Validate(cue.Concrete(true)))
+
+	// A chart declares its phases at its own top level, not in the
+	// deployment's x-octocompose block.
+	chartLifecycle := `
+meta: name: "phased-chart"
+lifecycle: {
+	steps: migrate: {
+		image:   "busybox:1.36"
+		volumes: ["data:/data"]
+		command: ["sh", "-c", "migrate"]
+	}
+	run: "post-upgrade": ["migrate"]
+}
+services: app: image: "nginx:1.27"
+volumes: data: {}
+`
+	require.NoError(t, chartDef.Unify(ctx.CompileString(chartLifecycle)).Validate(cue.Concrete(true)))
+
 	// Missing required value fails concrete validation.
 	incomplete := chartDef.Unify(ctx.CompileString(penpotChart))
 	require.Error(t, incomplete.Validate(cue.Concrete(true)))
@@ -254,6 +303,18 @@ services: app: image: "nginx:1.27"
 		{
 			name: "rejects non-bool default in meta extension",
 			src:  `meta: { name: "penpot", extensions: collabora: default: "yes" }`,
+		},
+		{
+			name: "rejects an unknown lifecycle phase",
+			src:  `"x-octocompose": lifecycle: run: "pre-deploy": ["migrate"]`,
+		},
+		{
+			name: "rejects a step without a command",
+			src:  `"x-octocompose": lifecycle: steps: migrate: {image: "busybox:1.36", volumes: ["data:/data"]}`,
+		},
+		{
+			name: "rejects an unknown step field",
+			src:  `"x-octocompose": lifecycle: steps: migrate: {image: "busybox:1.36", volumes: ["data:/data"], command: ["true"], retries: 3}`,
 		},
 		{
 			name: "rejects non-string chart in a charts entry",

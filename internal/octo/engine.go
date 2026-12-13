@@ -77,6 +77,10 @@ type Engine struct {
 	// live builds/<target> dir. Upgrade steps set it to a staging dir.
 	BuildDir string
 
+	// Files overrides the render: when set, the operator passes these compose
+	// files instead of rendering or reading a build. Lifecycle steps set it.
+	Files []string
+
 	// contextResolver resolves the connection context for feature gating; the
 	// caller sets it from the resolved operator before rendering.
 	contextResolver func(ctx context.Context, target string) (string, error)
@@ -224,6 +228,59 @@ type RenderResult struct {
 	// follow ComposeFile in every engine invocation.
 	Overlays   []string
 	EnvSecrets map[string]string
+	// BuildDir is the target dir the render wrote the build under.
+	BuildDir string
+	// Steps are the resolved lifecycle steps, in phase order then run order.
+	Steps []Step
+}
+
+// Files lists the compose files to pass to the engine: the base file first, then
+// the overlays.
+func (r RenderResult) Files() []string {
+	files := make([]string, 0, 1+len(r.Overlays))
+	files = append(files, r.ComposeFile)
+	files = append(files, r.Overlays...)
+
+	return files
+}
+
+// Step is one resolved lifecycle step: the phase it belongs to, the address it
+// is declared under, and the service that runs it.
+type Step struct {
+	Phase   string
+	Address string
+	Service string
+}
+
+// PhaseFile is the render's output for one phase, beside the project dir.
+func (r RenderResult) PhaseFile(phase string) string {
+	return filepath.Join(r.BuildDir, "octo_phases", phase+".yaml")
+}
+
+// RunPhase runs one lifecycle phase's steps in order, and stops at the first
+// failure.
+func (e *Engine) RunPhase(ctx context.Context, target string, op Operator, res RenderResult, phase string) error {
+	args, files := e.Args, e.Files
+	defer func() {
+		e.Args = args
+		e.Files = files
+	}()
+
+	for _, step := range res.Steps {
+		if step.Phase != phase {
+			continue
+		}
+
+		e.Args = []string{"run", "--rm", step.Service}
+		e.Files = append(res.Files(), res.PhaseFile(phase))
+
+		err := op.Run(ctx, target)
+		if err != nil {
+			return fmt.Errorf("%s step %s (%s in %s): %w", phase, step.Address, step.Service, res.PhaseFile(phase), err)
+		}
+	}
+
+	return nil
 }
 
 // SetContextResolver registers the resolved operator's context resolver for feature gating.
@@ -232,13 +289,12 @@ func (e *Engine) SetContextResolver(f func(ctx context.Context, target string) (
 }
 
 // Render runs the injected render step for target, records its decrypted
-// environment: secrets for operator execs, and returns the compose files to
-// pass to the engine: the base compose file first, then the feature
-// overlays in sorted order.
-func (e *Engine) Render(ctx context.Context, target string) ([]string, error) {
+// environment: secrets for operator execs, and returns the build it produced.
+func (e *Engine) Render(ctx context.Context, target string) (RenderResult, error) {
 	if e.RenderFunc == nil {
-		return nil, ErrNoRenderStep
+		return RenderResult{}, ErrNoRenderStep
 	}
+
 	res, err := e.RenderFunc(ctx, RenderOptions{
 		Cwd:              e.Cwd,
 		Target:           target,
@@ -248,21 +304,17 @@ func (e *Engine) Render(ctx context.Context, target string) ([]string, error) {
 		BuildDir:         e.BuildDir,
 	})
 	if err != nil {
-		return nil, err
+		return RenderResult{}, err
 	}
 
 	e.SetEnvSecrets(res.EnvSecrets)
 
-	files := make([]string, 0, 1+len(res.Overlays))
-	files = append(files, res.ComposeFile)
-	files = append(files, res.Overlays...)
-	return files, nil
+	return res, nil
 }
 
-// EnsureRendered returns the compose files of an existing build if present,
-// or calls Render. The files are the build's compose.yaml plus its feature
-// overlays (compose.*.yaml beside it), base first.
-func (e *Engine) EnsureRendered(ctx context.Context, target string) ([]string, error) {
+// EnsureRendered returns the build on disk if present, or calls Render.
+// A build read from disk carries no lifecycle steps: only a render resolves them.
+func (e *Engine) EnsureRendered(ctx context.Context, target string) (RenderResult, error) {
 	if target != "" {
 		targetDir := filepath.Join(e.Cwd, "builds", target)
 		if e.BuildDir != "" {
@@ -288,10 +340,15 @@ func (e *Engine) EnsureRendered(ctx context.Context, target string) ([]string, e
 			if found != "" {
 				hasEnv, scanErr := HasEnvSecrets(found)
 				if scanErr != nil {
-					return nil, scanErr
+					return RenderResult{}, scanErr
 				}
 				if !hasEnv {
-					return buildFiles(found)
+					files, fileErr := buildFiles(found)
+					if fileErr != nil {
+						return RenderResult{}, fileErr
+					}
+
+					return RenderResult{ComposeFile: files[0], Overlays: files[1:], BuildDir: targetDir}, nil
 				}
 				// environment: secrets are decrypted per invocation, so fall
 				// through to a fresh render instead of reusing the build.

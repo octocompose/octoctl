@@ -72,10 +72,13 @@ type Chart struct {
 }
 
 // Result holds the rendered Compose project name, YAML output, output file path,
-// feature overlay paths, and decrypted environment secrets.
+// feature overlay paths, decrypted environment secrets, and the lifecycle steps
+// the deployment declares.
 type Result struct {
 	Project     string
 	ComposeFile string
+	// BuildDir is the target dir the build was written under, empty on dry run.
+	BuildDir string
 	// Overlays are the rendered feature overlay paths, sorted by feature
 	// name; the engine receives them after ComposeFile as additional -f
 	// files.
@@ -83,6 +86,8 @@ type Result struct {
 	YAML     []byte
 	Charts   []Chart
 	Octoctl  config.Octoctl
+	// Phases are the resolved lifecycle steps, in phase order then run order.
+	Phases []Step
 	// EnvSecrets maps environment variable names to decrypted plaintext of managed
 	// secrets declared with `environment:`; nil on dry-run builds.
 	EnvSecrets map[string]string
@@ -140,16 +145,18 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	specs, deployOctoctl, cleanUser, err := extractXTopLevel(cueCtx, v1Val, userVal)
+	deploy, err := extractXTopLevel(cueCtx, v1Val, userVal)
+	specs := deploy.specs
 	if err != nil {
 		return Result{}, err
 	}
 
-	effectiveOctoctl := config.MergeOctoctl(globalOctoctl, deployOctoctl)
+	effectiveOctoctl := config.MergeOctoctl(globalOctoctl, deploy.octoctl)
 
 	chartDef := v1Val.LookupPath(cue.MakePath(cue.Def("Chart")))
 	unified := chartDef
 	var chartInfos []Chart
+	decls := make([]lifecycle, 0, len(specs)+1)
 	if len(specs) > 0 {
 		loaded, loadErr := loadCharts(ctx, cueCtx, cwd, opts.Target, specs, operator, opts.CacheDir, opts.ChartDirs, effectiveOctoctl.Repos.Rewrite)
 		if loadErr != nil {
@@ -165,6 +172,13 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 			if err != nil {
 				return Result{}, fmt.Errorf("validating chart instance %s: %w", lc.spec.Ref, err)
 			}
+
+			decl, err := chartLifecycle(inst, lc.spec.Ref)
+			if err != nil {
+				return Result{}, err
+			}
+
+			decls = append(decls, decl)
 			fragments[i] = liftCompose(cueCtx, inst)
 			chartInfos = append(chartInfos, lc.info)
 		}
@@ -176,7 +190,18 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 			unified = unified.Unify(fragment)
 		}
 	}
-	unified = unified.Unify(cleanUser)
+	unified = unified.Unify(deploy.clean)
+
+	decls = append(decls, lifecycle{value: deploy.xOcto.LookupPath(cue.MakePath(cue.Str("lifecycle")))})
+	skip, err := skipList(deploy.xOcto)
+	if err != nil {
+		return Result{}, err
+	}
+
+	runs, steps, err := collectPhases(decls, skip)
+	if err != nil {
+		return Result{}, err
+	}
 
 	err = unified.Validate(cue.Concrete(true))
 	if err != nil {
@@ -253,6 +278,7 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 			YAML:    mergedYAML,
 			Charts:  chartInfos,
 			Octoctl: effectiveOctoctl,
+			Phases:  steps,
 		}, nil
 	}
 
@@ -265,7 +291,14 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		}
 	}
 
-	composePath, overlayPaths, err := writeBuildOutput(buildDir, project, outYAML, materialized, overlays)
+	composePath, overlayPaths, err := writeBuildOutput(buildDir, buildOutput{
+		project:     project,
+		composeYAML: outYAML,
+		artifacts:   materialized,
+		overlays:    overlays,
+		runs:        runs,
+		services:    mapValue(root, "services"),
+	})
 	if err != nil {
 		return Result{}, err
 	}
@@ -273,10 +306,12 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 	return Result{
 		Project:     project,
 		ComposeFile: composePath,
+		BuildDir:    buildDir,
 		Overlays:    overlayPaths,
 		YAML:        mergedYAML,
 		Charts:      chartInfos,
 		Octoctl:     effectiveOctoctl,
+		Phases:      steps,
 		EnvSecrets:  envSecrets,
 	}, nil
 }
@@ -355,38 +390,46 @@ func loadUserCompose(cueCtx *cue.Context, cwd string, targetName string, operato
 	return val, nil
 }
 
-// extractXTopLevel pulls the x-octocompose block out of the user compose value:
-// the charts list, the deployment octoctl config, and the user value without it.
+// topLevel is the parsed x-octocompose block: the charts list, the deployment
+// octoctl config, the lifecycle declaration, and the user value without it.
+type topLevel struct {
+	specs   []chartSpec
+	octoctl config.Octoctl
+	xOcto   cue.Value
+	clean   cue.Value
+}
+
+// extractXTopLevel pulls the x-octocompose block out of the user compose value.
 // Legacy chart/values/extensions keys are rejected with a migration message.
-func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) ([]chartSpec, config.Octoctl, cue.Value, error) {
-	var specs []chartSpec
-	var deployOctoctl config.Octoctl
+func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (topLevel, error) {
+	var out topLevel
 
 	xOcto := userVal.LookupPath(cue.MakePath(cue.Str("x-octocompose")))
+	out.xOcto = xOcto
 	if xOcto.Exists() {
 		for _, field := range []string{"chart", "values", "extensions"} {
 			if xOcto.LookupPath(cue.MakePath(cue.Str(field))).Exists() {
-				return nil, config.Octoctl{}, cue.Value{}, legacyXOctoFieldErr(field)
+				return topLevel{}, legacyXOctoFieldErr(field)
 			}
 		}
 
 		xTopDef := v1Val.LookupPath(cue.MakePath(cue.Def("XTopLevel")))
 		err := xTopDef.Unify(xOcto).Validate(cue.Concrete(true))
 		if err != nil {
-			return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("validating x-octocompose: %w", err)
+			return topLevel{}, fmt.Errorf("validating x-octocompose: %w", err)
 		}
 
 		chartsVal := xOcto.LookupPath(cue.MakePath(cue.Str("charts")))
 		if chartsVal.Exists() {
 			iter, err := chartsVal.List()
 			if err != nil {
-				return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.charts: %w", err)
+				return topLevel{}, fmt.Errorf("reading x-octocompose.charts: %w", err)
 			}
 			for iter.Next() {
 				el := iter.Value()
 				ref, err := el.LookupPath(cue.ParsePath("chart")).String()
 				if err != nil {
-					return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.charts entry chart: %w", err)
+					return topLevel{}, fmt.Errorf("reading x-octocompose.charts entry chart: %w", err)
 				}
 				spec := chartSpec{Ref: ref}
 
@@ -394,12 +437,12 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 				if extVal.Exists() {
 					extIter, err := extVal.List()
 					if err != nil {
-						return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.charts entry extensions: %w", err)
+						return topLevel{}, fmt.Errorf("reading x-octocompose.charts entry extensions: %w", err)
 					}
 					for extIter.Next() {
 						s, err := extIter.Value().String()
 						if err != nil {
-							return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("reading x-octocompose.charts entry extension: %w", err)
+							return topLevel{}, fmt.Errorf("reading x-octocompose.charts entry extension: %w", err)
 						}
 						spec.Extensions = append(spec.Extensions, s)
 					}
@@ -411,7 +454,7 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 					spec.HasValues = true
 				}
 
-				specs = append(specs, spec)
+				out.specs = append(out.specs, spec)
 			}
 		}
 
@@ -419,11 +462,11 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 		if octoctlVal.Exists() {
 			encoded, err := cueyaml.Encode(octoctlVal)
 			if err != nil {
-				return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("encoding x-octocompose.octoctl: %w", err)
+				return topLevel{}, fmt.Errorf("encoding x-octocompose.octoctl: %w", err)
 			}
-			err = yaml.Unmarshal(encoded, &deployOctoctl)
+			err = yaml.Unmarshal(encoded, &out.octoctl)
 			if err != nil {
-				return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("parsing x-octocompose.octoctl: %w", err)
+				return topLevel{}, fmt.Errorf("parsing x-octocompose.octoctl: %w", err)
 			}
 		}
 	}
@@ -431,7 +474,7 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 	clean := cueCtx.CompileString("{}")
 	iter, err := userVal.Fields(cue.Optional(true))
 	if err != nil {
-		return nil, config.Octoctl{}, cue.Value{}, fmt.Errorf("inspecting compose fields: %w", err)
+		return topLevel{}, fmt.Errorf("inspecting compose fields: %w", err)
 	}
 
 	for iter.Next() {
@@ -442,7 +485,9 @@ func extractXTopLevel(cueCtx *cue.Context, v1Val cue.Value, userVal cue.Value) (
 		clean = clean.FillPath(cue.MakePath(sel), iter.Value())
 	}
 
-	return specs, deployOctoctl, clean, nil
+	out.clean = clean
+
+	return out, nil
 }
 
 // legacyXOctoFieldErr explains how to move a removed x-octocompose.<field> key
@@ -1177,24 +1222,29 @@ func validateComposeSpec(cueCtx *cue.Context, v1Val cue.Value, composeYAML []byt
 	return composeDef.Unify(val).Validate(cue.Concrete(true))
 }
 
+// buildOutput is everything one render writes under the target dir.
+type buildOutput struct {
+	project     string
+	composeYAML []byte
+	artifacts   []secretArtifact
+	overlays    []Overlay
+	runs        []phaseRun
+	services    *yaml.Node
+}
+
 // writeBuildOutput writes the rendered build: the compose file, the feature
-// overlays beside it, and the materialized secrets. The project dir is
-// entirely the render's output, so every entry from a previous render
-// (including overlays of features that are no longer active) is dropped
-// before the new set is written.
-func writeBuildOutput(
-	buildDir string,
-	project string,
-	composeYAML []byte,
-	artifacts []secretArtifact,
-	overlays []Overlay,
-) (string, []string, error) {
+// overlays beside it, the materialized secrets, and one file per non-empty
+// lifecycle phase. The project dir is entirely the render's output, so every
+// entry from a previous render (including overlays of features that are no
+// longer active) is dropped before the new set is written; the phase dir is a
+// sibling of it and goes with the target dir's own sweep.
+func writeBuildOutput(buildDir string, out buildOutput) (string, []string, error) {
 	entries, err := os.ReadDir(buildDir)
 	if err != nil {
 		return "", nil, fmt.Errorf("listing build dir %s: %w", buildDir, err)
 	}
 	for _, entry := range entries {
-		if entry.Name() == project {
+		if entry.Name() == out.project {
 			continue
 		}
 		err = os.RemoveAll(filepath.Join(buildDir, entry.Name()))
@@ -1203,7 +1253,7 @@ func writeBuildOutput(
 		}
 	}
 
-	projectDir := filepath.Join(buildDir, project)
+	projectDir := filepath.Join(buildDir, out.project)
 	err = os.MkdirAll(projectDir, 0o750)
 	if err != nil {
 		return "", nil, fmt.Errorf("creating project build dir %s: %w", projectDir, err)
@@ -1230,13 +1280,13 @@ func writeBuildOutput(
 		}
 	}
 
-	if len(artifacts) > 0 {
+	if len(out.artifacts) > 0 {
 		secretsDir := filepath.Join(projectDir, "secrets")
 		err = os.MkdirAll(secretsDir, 0o700)
 		if err != nil {
 			return "", nil, fmt.Errorf("creating secrets build dir: %w", err)
 		}
-		for _, a := range artifacts {
+		for _, a := range out.artifacts {
 			dest := filepath.Join(secretsDir, a.name)
 			err = atomicWriteFile(dest, a.data, 0o600)
 			if err != nil {
@@ -1246,19 +1296,24 @@ func writeBuildOutput(
 	}
 
 	composePath := filepath.Join(projectDir, "compose.yaml")
-	err = atomicWriteFile(composePath, composeYAML, 0o644)
+	err = atomicWriteFile(composePath, out.composeYAML, 0o644)
 	if err != nil {
 		return "", nil, fmt.Errorf("writing %s: %w", composePath, err)
 	}
 
-	overlayPaths := make([]string, 0, len(overlays))
-	for _, o := range overlays {
+	overlayPaths := make([]string, 0, len(out.overlays))
+	for _, o := range out.overlays {
 		p := filepath.Join(projectDir, "compose."+o.Feature+".yaml")
 		err = atomicWriteFile(p, o.YAML, 0o644)
 		if err != nil {
 			return "", nil, fmt.Errorf("writing %s: %w", p, err)
 		}
 		overlayPaths = append(overlayPaths, p)
+	}
+
+	err = writePhases(buildDir, out.runs, out.services)
+	if err != nil {
+		return "", nil, err
 	}
 
 	return composePath, overlayPaths, nil
@@ -1343,6 +1398,17 @@ func setMapScalar(m *yaml.Node, key string, val string) {
 	keyNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}
 	valNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: val}
 	m.Content = append([]*yaml.Node{keyNode, valNode}, m.Content...)
+}
+
+func setMapNode(m *yaml.Node, key string, val *yaml.Node) {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			m.Content[i+1] = val
+			return
+		}
+	}
+
+	m.Content = append([]*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, val}, m.Content...)
 }
 
 func deleteMapKey(m *yaml.Node, key string) {

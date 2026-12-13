@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 )
 
@@ -174,6 +175,12 @@ func writeLocalChartsGlobalConfig(t *testing.T) string {
 		return ""
 	}
 
+	// A checkout with no commits cannot be cloned, which is how this sibling
+	// repository looks mid-setup.
+	if !git.HasCommit(context.Background(), chartsRepo, "HEAD") {
+		return ""
+	}
+
 	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
 	content := fmt.Sprintf("octoctl:\n  repos:\n    rewrite:\n      github.com/octocompose/charts: %s\n", filepath.ToSlash(chartsRepo))
 	err = os.WriteFile(cfgPath, []byte(content), 0o600)
@@ -284,7 +291,7 @@ func TestDocGettingStartedOffline(t *testing.T) {
 	t.Run("chart init and validate", func(t *testing.T) {
 		globalCfg := writeLocalChartsGlobalConfig(t)
 		if globalCfg == "" {
-			t.Skip("sibling ../charts repository not present")
+			t.Skip("sibling ../charts repository not present, or has no commits")
 		}
 
 		id, err := age.GenerateHybridIdentity()

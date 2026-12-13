@@ -27,7 +27,19 @@ func testRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult
 	if err != nil {
 		return octo.RenderResult{}, err
 	}
-	return octo.RenderResult{ComposeFile: res.ComposeFile, Overlays: res.Overlays, EnvSecrets: res.EnvSecrets}, nil
+
+	steps := make([]octo.Step, 0, len(res.Phases))
+	for _, phase := range res.Phases {
+		steps = append(steps, octo.Step{Phase: phase.Phase, Address: phase.Address, Service: phase.Service})
+	}
+
+	return octo.RenderResult{
+		ComposeFile: res.ComposeFile,
+		Overlays:    res.Overlays,
+		EnvSecrets:  res.EnvSecrets,
+		BuildDir:    res.BuildDir,
+		Steps:       steps,
+	}, nil
 }
 
 func writeFakeBin(t *testing.T, dir string, name string, script string) {
@@ -620,4 +632,113 @@ printf '%s\n' "$*" >> "`+argLog+`"
 		require.NoError(t, err)
 		require.Contains(t, string(data), "compose -f ")
 	})
+}
+
+func TestRunPhaseRunsStepsInOrderAndStopsAtTheFirstFailure(t *testing.T) {
+	cwd := t.TempDir()
+	binDir := t.TempDir()
+	argLog := filepath.Join(cwd, "args.log")
+
+	writeCompose(t, cwd, `
+name: phase-app
+x-octocompose:
+  lifecycle:
+    steps:
+      first:
+        image:   docker.io/library/busybox:1.36
+        volumes: ["data:/data"]
+        command: ["sh", "-c", "true"]
+      second:
+        image:   docker.io/library/busybox:1.36
+        volumes: ["data:/data"]
+        command: ["sh", "-c", "exit 3"]
+      third:
+        image:   docker.io/library/busybox:1.36
+        volumes: ["data:/data"]
+        command: ["sh", "-c", "true"]
+    run:
+      "pre-upgrade":  ["first"]
+      "post-upgrade": ["first", "second", "third"]
+volumes:
+  data: {}
+services:
+  web:
+    image: docker.io/library/nginx:1.27
+`)
+	writeFakeBin(t, binDir, "incus-compose", `
+printf 'ARGS=%s\n' "$*" >> "`+argLog+`"
+case "$*" in
+  *"run --rm post-upgrade-2"*) exit 3 ;;
+esac
+`)
+	t.Setenv("PATH", binDir)
+
+	eng := octo.NewEngine(cwd, []string{"up", "-d"})
+	eng.GlobalConfigPath = ""
+	eng.RenderFunc = testRender
+
+	op, err := operator.NewOperator("incus", eng)
+	require.NoError(t, err)
+
+	res, err := eng.Render(context.Background(), "default@incus")
+	require.NoError(t, err)
+	require.Equal(t, []octo.Step{
+		{Phase: "pre-upgrade", Address: "first", Service: "pre-upgrade-1"},
+		{Phase: "post-upgrade", Address: "first", Service: "post-upgrade-1"},
+		{Phase: "post-upgrade", Address: "second", Service: "post-upgrade-2"},
+		{Phase: "post-upgrade", Address: "third", Service: "post-upgrade-3"},
+	}, res.Steps)
+
+	require.NoError(t, eng.RunPhase(context.Background(), "default@incus", op, res, "pre-upgrade"))
+
+	phaseFile := filepath.Join(res.BuildDir, "octo_phases", "pre-upgrade.yaml")
+	logBytes, err := os.ReadFile(argLog)
+	require.NoError(t, err)
+	require.Contains(t, string(logBytes), "-f "+res.ComposeFile+" -f "+phaseFile+" --os-env run --rm pre-upgrade-1\n")
+
+	// The step loop stops at the first non-zero exit and names the step.
+	runErr := eng.RunPhase(context.Background(), "default@incus", op, res, "post-upgrade")
+	require.Error(t, runErr)
+	require.Contains(t, runErr.Error(), "post-upgrade step second (post-upgrade-2")
+	require.Contains(t, runErr.Error(), "post-upgrade.yaml")
+
+	logBytes, err = os.ReadFile(argLog)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
+	require.Len(t, lines, 3, "two post-upgrade steps ran, the third never did: %v", lines)
+	require.Contains(t, lines[1], "run --rm post-upgrade-1")
+	require.Contains(t, lines[2], "run --rm post-upgrade-2")
+
+	// The phase run leaves the engine's own argv and files alone.
+	require.Equal(t, []string{"up", "-d"}, eng.Args)
+	require.Empty(t, eng.Files)
+}
+
+func TestRunPhaseIgnoresAPhaseTheRenderDoesNotDeclare(t *testing.T) {
+	cwd := t.TempDir()
+	binDir := t.TempDir()
+	argLog := filepath.Join(cwd, "args.log")
+
+	writeCompose(t, cwd, `
+name: phase-app
+services:
+  web:
+    image: docker.io/library/nginx:1.27
+`)
+	writeFakeBin(t, binDir, "incus-compose", `printf 'ARGS=%s\n' "$*" >> "`+argLog+`"`)
+	t.Setenv("PATH", binDir)
+
+	eng := octo.NewEngine(cwd, nil)
+	eng.GlobalConfigPath = ""
+	eng.RenderFunc = testRender
+
+	op, err := operator.NewOperator("incus", eng)
+	require.NoError(t, err)
+
+	res, err := eng.Render(context.Background(), "default@incus")
+	require.NoError(t, err)
+	require.Empty(t, res.Steps)
+
+	require.NoError(t, eng.RunPhase(context.Background(), "default@incus", op, res, "post-upgrade"))
+	require.NoFileExists(t, argLog)
 }

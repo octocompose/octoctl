@@ -277,7 +277,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	for _, p := range plans {
 		finalDirs[p.chart.Ref] = chartDirAt(repos[p.ref.Repo], p, finalVersions[p])
 	}
-	if _, err := render.Build(ctx, render.Options{
+	finalRes, err := render.Build(ctx, render.Options{
 		Cwd:              eng.Cwd,
 		Target:           opts.Target,
 		GlobalConfigPath: eng.GlobalConfigPath,
@@ -285,7 +285,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		CacheDir:         opts.CacheDir,
 		ChartDirs:        finalDirs,
 		DryRun:           true,
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("preflight render failed for the fully upgraded combination: %w", err)
 	}
 
@@ -297,23 +298,38 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				stepNames = append(stepNames, s.String())
 			}
 			_, err = fmt.Fprintf(eng.Out, "upgrade plan (%s): %s\n", opts.Target, strings.Join(stepNames, " -> "))
-			return err
-		}
-		_, err = fmt.Fprintf(eng.Out, "upgrade plan (%s):\n", opts.Target)
-		if err != nil {
-			return err
-		}
-		for _, p := range plans {
-			stepNames := make([]string, 0, len(p.steps)+1)
-			stepNames = append(stepNames, p.curVer.String())
-			for _, s := range p.steps {
-				stepNames = append(stepNames, s.String())
+			if err != nil {
+				return err
 			}
-			_, err = fmt.Fprintf(eng.Out, "  %s: %s\n", p.chart.Ref, strings.Join(stepNames, " -> "))
+		} else {
+			_, err = fmt.Fprintf(eng.Out, "upgrade plan (%s):\n", opts.Target)
+			if err != nil {
+				return err
+			}
+
+			for _, p := range plans {
+				stepNames := make([]string, 0, len(p.steps)+1)
+				stepNames = append(stepNames, p.curVer.String())
+				for _, s := range p.steps {
+					stepNames = append(stepNames, s.String())
+				}
+
+				_, err = fmt.Fprintf(eng.Out, "  %s: %s\n", p.chart.Ref, strings.Join(stepNames, " -> "))
+				if err != nil {
+					return err
+				}
+			}
+		}
+
+		// The phases are the fully upgraded combination's: pre-upgrade runs from
+		// each staged step, which a dry run cannot render one version at a time.
+		for _, line := range phaseLines(finalRes.Phases) {
+			_, err = fmt.Fprintf(eng.Out, "  %s\n", line)
 			if err != nil {
 				return err
 			}
 		}
+
 		return nil
 	}
 
@@ -333,6 +349,26 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		}
 
 		return op.Run(ctx, opts.Target)
+	}
+
+	// runPhase renders the build under e's BuildDir and runs one lifecycle phase
+	// of it, so a phase always comes from the build it belongs to.
+	runPhase := func(ctx context.Context, e *octo.Engine, phase string) error {
+		res, err := e.Render(ctx, opts.Target)
+		if err != nil {
+			return fmt.Errorf("rendering %s steps: %w", phase, err)
+		}
+
+		if len(res.Steps) == 0 {
+			return nil
+		}
+
+		op, err := operator.NewOperator(opts.OpName, e)
+		if err != nil {
+			return err
+		}
+
+		return e.RunPhase(ctx, opts.Target, op, res, phase)
 	}
 
 	newStepEngine := func() *octo.Engine {
@@ -444,6 +480,20 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			}
 
 			stepEng := newStepEngine()
+			stepEng.BuildDir = staging
+
+			preErr := runPhase(ctx, stepEng, "pre-upgrade")
+			if preErr != nil {
+				_ = builds.Discard(eng.Cwd, opts.Target)
+
+				restored, rollbackErr := rollback()
+				phaseErr := fmt.Errorf("pre-upgrade for %s failed: %w; nothing deployed, pins restored", step.String(), preErr)
+				if restored {
+					phaseErr = fmt.Errorf("%w; source pins and signers restored", phaseErr)
+				}
+
+				return errors.Join(phaseErr, rollbackErr)
+			}
 
 			deployed = true
 			runErr := deploy(ctx, stepEng, staging)
@@ -492,5 +542,41 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		}
 	}
 
+	// post-upgrade runs once, against the build the swap left live: the
+	// deployment is already upgraded, so a failure reports and stops rather
+	// than rolling anything back.
+	postEng := newStepEngine()
+	postErr := runPhase(ctx, postEng, "post-upgrade")
+	if postErr != nil {
+		return fmt.Errorf("%w; the upgrade itself completed, live build is %s", postErr, builds.Path(eng.Cwd, opts.Target))
+	}
+
 	return nil
+}
+
+// phaseLines summarizes the lifecycle steps an upgrade would run, one line per
+// phase, in the order they run.
+func phaseLines(steps []render.Step) []string {
+	var lines []string
+	var phase string
+	var addresses []string
+	flush := func() {
+		if phase != "" {
+			lines = append(lines, fmt.Sprintf("phase %s: %s", phase, strings.Join(addresses, ", ")))
+		}
+	}
+
+	for _, step := range steps {
+		if step.Phase != phase {
+			flush()
+			phase = step.Phase
+			addresses = nil
+		}
+
+		addresses = append(addresses, step.Address)
+	}
+
+	flush()
+
+	return lines
 }

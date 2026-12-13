@@ -43,6 +43,7 @@ func branchVanityHost(t *testing.T) string {
 func TestUserDeploymentVanityBranchPin(t *testing.T) {
 	cfgHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	t.Setenv("INCUS_REMOTE", "")
 	t.Setenv("OCTOCOMPOSE_AGE_RECIPIENTS", "")
 	t.Setenv("OCTOCOMPOSE_AGE_KEY", "")
 	t.Setenv("OCTOCOMPOSE_AGE_KEY_FILE", "")
