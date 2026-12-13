@@ -23,6 +23,7 @@
             gotestsum
             just
             golangci-lint
+            python3
             jq
             nix
             curl
@@ -31,6 +32,8 @@
             shellcheck
             prettier
 
+            cue
+            age
             age-plugin-yubikey
           ];
 

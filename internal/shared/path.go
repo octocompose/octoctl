@@ -16,15 +16,10 @@ const (
 	AppsDir     = "apps"
 	FeaturesDir = "features"
 
-	// PackagesDir holds the chart kinds that are not apps, so the tree mirrors
-	// the module paths charts import (github.com/<owner>/<repo>/packages/...).
+	// PackagesDir holds the chart kinds that are not apps, one directory per
+	// kind: packages/<kind>/<name>/<semver>/r<N>/ holds a version, with a
+	// mutable package.cue binding tags to versions and variants beside it.
 	PackagesDir = "packages"
-
-	// LibraryDir is the library kind's repo-relative directory: reusable
-	// service packages live at packages/library/<name>/<semver>/r<N>/version.cue
-	// with a mutable package.cue binding tags to versions and variants next to
-	// them.
-	LibraryDir = PackagesDir + "/library"
 
 	SignersDir          = "signers"
 	CueModDir           = "cue.mod"
@@ -64,8 +59,8 @@ func (v Version) Major() string {
 }
 
 // ChartVersionPath returns the repo-relative path of a chart version, where
-// kindDir is the kind's directory (shared.AppsDir for apps, shared.LibraryDir
-// for library tracks) and chartDir is the chart directory relative to it.
+// kindDir is the kind's directory (shared.AppsDir for apps, packages/<kind>
+// for packages) and chartDir is the chart directory relative to it.
 func ChartVersionPath(kindDir string, chartDir string, ver Version) string {
 	return path.Join(kindDir, chartDir, ver.String())
 }

@@ -7,7 +7,10 @@ import (
 	"github.com/octocompose/octoctl/internal/shared"
 )
 
-// ParseChartPath splits a repo-relative path into kind ("apps"|"library"), the chart directory (everything before the trailing <semver>/r<N>), and the version. ok is false when no <semver>/r<N> pair is found after the kind segment.
+// ParseChartPath splits a repo-relative path into its chart kind ("apps" for an
+// app chart, the kind directory's own name for packages/<kind>/...), the chart
+// directory (everything before the trailing <semver>/r<N>), and the version. ok
+// is false when no <semver>/r<N> pair is found after the kind segment.
 func ParseChartPath(rel string) (kind, chartDir string, ver Version, ok bool) {
 	parts := strings.Split(path.Clean(rel), "/")
 	kindDir, segments := chartKindDir(parts)
@@ -23,29 +26,21 @@ func ParseChartPath(rel string) (kind, chartDir string, ver Version, ok bool) {
 		if err != nil {
 			continue
 		}
-		return chartKindName(kindDir), path.Join(parts[:i]...), Version{Semver: parts[i], Revision: rev}, true
+		return path.Base(kindDir), path.Join(parts[:i]...), Version{Semver: parts[i], Revision: rev}, true
 	}
 
 	return "", "", Version{}, false
 }
 
-// chartKindName maps a kind directory back to its kind name.
-func chartKindName(kindDir string) string {
-	if kindDir == shared.LibraryDir {
-		return "library"
-	}
-
-	return kindDir
-}
-
 // chartKindDir reports the chart kind owning a repo-relative path and how many
-// leading segments spell its directory. Library tracks live under packages/.
+// leading segments spell its directory: apps/, or packages/<kind>/, so any
+// directory under packages/ is a kind.
 func chartKindDir(parts []string) (kindDir string, segments int) {
 	switch {
 	case len(parts) > 0 && parts[0] == shared.AppsDir:
 		return shared.AppsDir, 1
-	case len(parts) > 1 && parts[0] == shared.PackagesDir && parts[1] == "library":
-		return shared.LibraryDir, 2
+	case len(parts) > 1 && parts[0] == shared.PackagesDir:
+		return path.Join(shared.PackagesDir, parts[1]), 2
 	}
 
 	return "", 0

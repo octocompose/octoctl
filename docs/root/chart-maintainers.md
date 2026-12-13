@@ -76,9 +76,9 @@ This creates:
 - `cue.mod/module.cue` - CUE module root so `cue vet`, `cue fmt`, and CUE LSP
   work natively
 - `signers/` - populated with your local Git `user.signingkey` if configured
-- `packages/library/` - reusable service packages: `<name>/package.cue` (tags +
-  channels) plus immutable `<name>/<semver>/r<N>/version.cue` (#Service +
-  variants)
+- `packages/` - package kinds, one directory per kind (`library/` for reusable
+  service packages): `<kind>/<name>/package.cue` (tags + channels) plus
+  immutable `<kind>/<name>/<semver>/r<N>/version.cue` (#Service + variants)
 - `apps/` - immutable deployable app charts (`<name>/<semver>/r<N>/`)
 
 ### New app chart
@@ -185,7 +185,7 @@ values: {
 
 ### `services.cue` and engine-specific files
 
-App charts import a library package (`packages/library/<name>:pkg`) and pick one
+App charts import a package (`packages/<kind>/<name>:pkg`) and pick one
 of its tags; moving a tag later is a one-line diff in the package's
 `package.cue`:
 
@@ -344,10 +344,12 @@ and secret name a chart defines must derive from `values.prefix` (all `apps/`
 charts default one), because a name defined by two chart instances is a render
 error.
 
-## Library packages
+## Packages
 
-A library package is one reusable service (postgres, mariadb, valkey, ...) split
-into an immutable version history and one mutable binding file:
+A package is one reusable service (postgres, mariadb, valkey, ...) split into an
+immutable version history and one mutable binding file. Any directory under
+`packages/` is a kind, and each kind carries the same rules; `library/` is the
+one that ships and the rest of this section uses it:
 
 ```text
 packages/library/mariadb/
@@ -440,10 +442,10 @@ how to write one: see [Features](/features).
 
 ## Versioning and immutability
 
-Released directories under `apps/` and library version dirs under
-`packages/library/<name>/<semver>/r<N>/` are **strictly immutable** (enforced by
+Released directories under `apps/` and package version dirs under
+`packages/<kind>/<name>/<semver>/r<N>/` are **strictly immutable** (enforced by
 `octo chart push`, `octo chart merge`, and the repository's CI immutability
-workflow). Never edit an already-published `<semver>/r<N>/` directory; a library
+workflow). Never edit an already-published `<semver>/r<N>/` directory; a
 package's `package.cue` stays editable, so moving a tag is not an immutability
 question.
 
@@ -499,9 +501,9 @@ octoctl octo chart push charts/apps/penpot/v2.19.5/r2
 
 ### Publishing a whole monorepo
 
-Changes that span apps - a `packages/library/` bump, a new signer, a `packages/`
-update - are pushed as one partitioned batch, pointed at the monorepo root (or
-any directory inside it):
+Changes that span apps - a package bump under `packages/`, a new signer - are
+pushed as one partitioned batch, pointed at the monorepo root (or any directory
+inside it):
 
 ```bash
 octoctl octo chart push --dry-run .   # show the buckets, validate the module

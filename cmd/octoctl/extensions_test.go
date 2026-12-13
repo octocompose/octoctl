@@ -342,7 +342,7 @@ meta: {
 
 	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--dry-run", "72")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "validating apps/ after library update")
+	assert.Contains(t, err.Error(), "validating apps/ after package update")
 }
 
 func TestOctoUpgradeAbortsWhenExtensionDropped(t *testing.T) {

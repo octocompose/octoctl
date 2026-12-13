@@ -20,31 +20,31 @@ type PackageOptions struct {
 	JSON bool
 }
 
-// LibraryPackage is the read-only view of a library package: tag bindings with
+// Package is the read-only view of a package: tag bindings with
 // their resolved image, version dirs with their newest revision, default
 // image, and variants, and the flavor channels.
-type LibraryPackage struct {
-	Tags     map[string]LibraryBinding `json:"tags"`
-	Versions map[string]LibraryVersion `json:"versions"`
+type Package struct {
+	Tags     map[string]PackageBinding `json:"tags"`
+	Versions map[string]PackageVersion `json:"versions"`
 	Channels map[string][]string       `json:"channels"`
 }
 
-// LibraryBinding is a tag or variant binding with its resolved image.
-type LibraryBinding struct {
+// PackageBinding is a tag or variant binding with its resolved image.
+type PackageBinding struct {
 	Image string `json:"image"`
 }
 
-// LibraryVersion is one version dir of a package.
-type LibraryVersion struct {
+// PackageVersion is one version dir of a package.
+type PackageVersion struct {
 	Revision int                       `json:"r"`
 	Image    string                    `json:"image"`
-	Variants map[string]LibraryBinding `json:"variants"`
+	Variants map[string]PackageBinding `json:"variants"`
 }
 
-// ChartPackage prints a library package's tag bindings, versions, and
+// ChartPackage prints a package's tag bindings, versions, and
 // channels, as JSON for scripts (--json) or as a human-readable summary.
 func ChartPackage(eng *octo.Engine, opts PackageOptions) error {
-	pkg, err := ReadLibraryPackage(opts.Dir)
+	pkg, err := ReadPackage(opts.Dir)
 	if err != nil {
 		return err
 	}
@@ -90,31 +90,31 @@ func ChartPackage(eng *octo.Engine, opts PackageOptions) error {
 	return nil
 }
 
-// ReadLibraryPackage resolves a library package dir into its read-only view.
-func ReadLibraryPackage(pkgDir string) (LibraryPackage, error) {
-	pkg := LibraryPackage{
-		Tags:     map[string]LibraryBinding{},
-		Versions: map[string]LibraryVersion{},
+// ReadPackage resolves a package dir into its read-only view.
+func ReadPackage(pkgDir string) (Package, error) {
+	pkg := Package{
+		Tags:     map[string]PackageBinding{},
+		Versions: map[string]PackageVersion{},
 		Channels: map[string][]string{},
 	}
 
-	manifest, err := render.LoadLibraryManifest(pkgDir)
+	manifest, err := render.LoadPackageManifest(pkgDir)
 	if err != nil {
-		return LibraryPackage{}, fmt.Errorf("loading package.cue in %s: %w", pkgDir, err)
+		return Package{}, fmt.Errorf("loading package.cue in %s: %w", pkgDir, err)
 	}
 
 	tags := manifest.LookupPath(cue.MakePath(cue.Str("tags")))
 	if tags.Exists() {
 		iter, err := tags.Fields()
 		if err != nil {
-			return LibraryPackage{}, fmt.Errorf("reading tags in %s: %w", pkgDir, err)
+			return Package{}, fmt.Errorf("reading tags in %s: %w", pkgDir, err)
 		}
 		for iter.Next() {
 			image, err := bindingImage(iter.Value(), "tag "+iter.Selector().Unquoted())
 			if err != nil {
-				return LibraryPackage{}, fmt.Errorf("reading tags in %s: %w", pkgDir, err)
+				return Package{}, fmt.Errorf("reading tags in %s: %w", pkgDir, err)
 			}
-			pkg.Tags[iter.Selector().Unquoted()] = LibraryBinding{Image: image}
+			pkg.Tags[iter.Selector().Unquoted()] = PackageBinding{Image: image}
 		}
 	}
 
@@ -122,13 +122,13 @@ func ReadLibraryPackage(pkgDir string) (LibraryPackage, error) {
 	if channels.Exists() {
 		err = channels.Decode(&pkg.Channels)
 		if err != nil {
-			return LibraryPackage{}, fmt.Errorf("reading channels in %s: %w", pkgDir, err)
+			return Package{}, fmt.Errorf("reading channels in %s: %w", pkgDir, err)
 		}
 	}
 
 	versions, err := git.DiscoverVersions(pkgDir)
 	if err != nil {
-		return LibraryPackage{}, err
+		return Package{}, err
 	}
 	for _, v := range versions {
 		cur, ok := pkg.Versions[v.Semver]
@@ -136,29 +136,29 @@ func ReadLibraryPackage(pkgDir string) (LibraryPackage, error) {
 			continue
 		}
 		verDir := filepath.Join(pkgDir, v.Semver, fmt.Sprintf("r%d", v.Revision))
-		val, err := render.LoadLibraryVersionDir(verDir)
+		val, err := render.LoadPackageVersionDir(verDir)
 		if err != nil {
-			return LibraryPackage{}, fmt.Errorf("loading %s: %w", verDir, err)
+			return Package{}, fmt.Errorf("loading %s: %w", verDir, err)
 		}
 
-		out := LibraryVersion{Revision: v.Revision, Variants: map[string]LibraryBinding{}}
+		out := PackageVersion{Revision: v.Revision, Variants: map[string]PackageBinding{}}
 		out.Image, err = bindingImage(val.LookupPath(cue.MakePath(cue.Def("Service"))), "#Service")
 		if err != nil {
-			return LibraryPackage{}, fmt.Errorf("loading %s: %w", verDir, err)
+			return Package{}, fmt.Errorf("loading %s: %w", verDir, err)
 		}
 
 		variants := val.LookupPath(cue.MakePath(cue.Str("variants")))
 		if variants.Exists() {
 			iter, iterErr := variants.Fields()
 			if iterErr != nil {
-				return LibraryPackage{}, fmt.Errorf("reading variants in %s: %w", verDir, iterErr)
+				return Package{}, fmt.Errorf("reading variants in %s: %w", verDir, iterErr)
 			}
 			for iter.Next() {
 				image, imgErr := bindingImage(iter.Value(), "variant "+iter.Selector().Unquoted())
 				if imgErr != nil {
-					return LibraryPackage{}, fmt.Errorf("reading variants in %s: %w", verDir, imgErr)
+					return Package{}, fmt.Errorf("reading variants in %s: %w", verDir, imgErr)
 				}
-				out.Variants[iter.Selector().Unquoted()] = LibraryBinding{Image: image}
+				out.Variants[iter.Selector().Unquoted()] = PackageBinding{Image: image}
 			}
 		}
 		pkg.Versions[v.Semver] = out

@@ -241,7 +241,17 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	} else {
 		valuesVal := chartVal.LookupPath(cue.ParsePath("values"))
 		if valuesVal.Exists() {
-			err = collectValuePrompts(eng, valuesVal, nil, 2, formatChoice, &valueLines, false, map[string]string{})
+			// Pattern-constrained values fields are keyed by rendered
+			// service name, so proposing services needs the chart filled
+			// with the answers collected so far.
+			propose := func() ([]string, error) {
+				inst, err := filledChartInstance(chartVal, valueLines, formatChoice)
+				if err != nil {
+					return nil, err
+				}
+				return proposedServices(inst)
+			}
+			err = collectValuePrompts(eng, valuesVal, nil, 2, formatChoice, &valueLines, false, map[string]string{}, propose)
 			if err != nil {
 				return err
 			}

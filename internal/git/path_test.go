@@ -23,6 +23,8 @@ func TestParseChartPath(t *testing.T) {
 		{rel: "apps/x/v1.0.0/r1/examples/y/compose.yaml", wantKind: "apps", wantDir: "apps/x", wantVer: git.Version{Semver: "v1.0.0", Revision: 1}, wantOK: true},
 		{rel: "apps/vendor/x/v2.0.0-beta.1/r2/extensions/y/a.cue", wantKind: "apps", wantDir: "apps/vendor/x", wantVer: git.Version{Semver: "v2.0.0-beta.1", Revision: 2}, wantOK: true},
 		{rel: "packages/library/apps-like/v1.0.0/r1", wantKind: "library", wantDir: "packages/library/apps-like", wantVer: git.Version{Semver: "v1.0.0", Revision: 1}, wantOK: true},
+		{rel: "packages/media/jellyfin/v1.0.0/r1", wantKind: "media", wantDir: "packages/media/jellyfin", wantVer: git.Version{Semver: "v1.0.0", Revision: 1}, wantOK: true},
+		{rel: "packages/library/db/postgres/v16.9.0/r2", wantKind: "library", wantDir: "packages/library/db/postgres", wantVer: git.Version{Semver: "v16.9.0", Revision: 2}, wantOK: true},
 		{rel: "packages/library/postgres/v15/postgres.cue", wantOK: false},
 		{rel: "packages/library/vendor/postgres/v15/postgres.cue", wantOK: false},
 		{rel: "library/postgres/v15/postgres.cue", wantOK: false},
@@ -58,7 +60,8 @@ func TestChartVersionPathRoundTrip(t *testing.T) {
 	}{
 		{kind: "apps", kindDir: shared.AppsDir, chartDir: "x", ver: git.Version{Semver: "v1.0.0", Revision: 1}},
 		{kind: "apps", kindDir: shared.AppsDir, chartDir: "vendor/x", ver: git.Version{Semver: "v2.5.4", Revision: 10}},
-		{kind: "library", kindDir: shared.LibraryDir, chartDir: "postgres", ver: git.Version{Semver: "v15.3.0", Revision: 2}},
+		{kind: "library", kindDir: shared.PackagesDir + "/library", chartDir: "postgres", ver: git.Version{Semver: "v15.3.0", Revision: 2}},
+		{kind: "media", kindDir: shared.PackagesDir + "/media", chartDir: "jellyfin", ver: git.Version{Semver: "v1.0.0", Revision: 1}},
 	}
 
 	for _, tc := range tests {

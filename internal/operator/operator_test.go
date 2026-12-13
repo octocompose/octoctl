@@ -274,7 +274,7 @@ fi
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
 	require.GreaterOrEqual(t, len(lines), 3)
-	require.Contains(t, lines[len(lines)-2], "REMOTE=prod-remote ARGS=-f "+filepath.Join(cwd, "builds", "prod@incus", "incus-app", "compose.yaml")+" up -d")
+	require.Contains(t, lines[len(lines)-2], "REMOTE=prod-remote ARGS=-f "+filepath.Join(cwd, "builds", "prod@incus", "incus-app", "compose.yaml")+" --os-env up -d")
 	require.Contains(t, lines[len(lines)-1], "REMOTE=env-remote ARGS=healthd status")
 }
 

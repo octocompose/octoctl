@@ -86,7 +86,7 @@ charts/
   signers/                          # root trust dir, one .pub file per key
     jochumdev/
       yubikey-1.pub
-  packages/library/                 # reusable service packages
+  packages/<kind>/                  # package kinds (library/, media/, ...); library/ ships
     postgres/
       package.cue                   # package pkg: tag bindings + channels (mutable)
       v15.20.0/r1/version.cue       # package ver: #Service + variants (immutable)
@@ -107,22 +107,24 @@ charts/
           compose.yaml            # full deployment, for extensions/octoctl/multi-chart
 ```
 
-- **Fixed kind segments, free depth below:** `apps/` and `packages/library/` are
+- **Fixed kind segments, free depth below:** `apps/` and `packages/<kind>/` are
   the only fixed path segments; below them any depth is allowed, and a release
   is the directory ending in `<semver>/r<N>` (e.g.
-  `apps/vendor/immich/v3.4.2/r1`).
+  `apps/vendor/immich/v3.4.2/r1`). Any directory under `packages/` is a kind,
+  so `packages/media/db/jellyfin/package.cue` is a package like
+  `packages/library/postgres/package.cue`.
 - **Two-level `<semver>/r<N>` versioning:** Parent directories are pure SemVer
   2.0 (`v2.19.5`, `v2.19.5-beta.1`), ordered with standard `semver.Compare`;
   `r<N>` tie-breaks on the integer revision (`r1 < r2 < r10`).
 - **Strict immutability:** Already-released directories under `apps/` and
-  library version dirs under `packages/library/<name>/<semver>/r<N>/` are never
+  package version dirs under `packages/<kind>/<name>/<semver>/r<N>/` are never
   modified - always bump to `r<N+1>` (or a new SemVer) using
   `octoctl octo chart version`. Enforced by `octo chart push`,
-  `octo chart merge`, and CI. A library package's `package.cue` stays editable:
-  moving a tag is a one-line diff there.
+  `octo chart merge`, and CI. A package's `package.cue` stays editable: moving a
+  tag is a one-line diff there.
 - **Native CUE imports:** Because the repo root is a standard CUE module, apps
-  import `packages/library/<name>:pkg` and pick a tag (`db.tags."v15"`), and
-  `cue vet` / CUE LSP work out of the box.
+  import `packages/<kind>/<name>:pkg` (e.g. `packages/library/postgres:pkg`) and
+  pick a tag (`db.tags."v15"`), and `cue vet` / CUE LSP work out of the box.
 
 ## Vendor repo layout (`octo/`)
 
@@ -138,7 +140,7 @@ immich/
       module.cue                    # module: "github.com/immich-app/immich/octo"
     signers/                        # trust anchor, sibling of cue.mod
       <name>/<key>.pub
-    packages/library/               # optional own packages (same-module imports)
+    packages/<kind>/                # optional own packages (same-module imports)
     apps/<app>/vX/rN/               # optional multi-app layout
     v3.4.2/r1/                      # single-app layout
       chart.cue

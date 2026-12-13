@@ -113,7 +113,7 @@ func chartInitCommand(eng *octo.Engine) *cli.Command {
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:  "repo",
-				Usage: "Scaffold a charts monorepo root (cue.mod/, signers/, packages/library/, apps/)",
+				Usage: "Scaffold a charts monorepo root (cue.mod/, signers/, packages/, apps/)",
 			},
 			&cli.BoolFlag{
 				Name:  "vendor",
@@ -186,7 +186,7 @@ func chartVersionCommand(eng *octo.Engine) *cli.Command {
 func chartPackageCommand(eng *octo.Engine) *cli.Command {
 	return &cli.Command{
 		Name:      "package",
-		Usage:     "Print a library package's tag bindings, versions, and channels (package.cue + <semver>/r<N>/version.cue)",
+		Usage:     "Print a package's tag bindings, versions, and channels (package.cue + <semver>/r<N>/version.cue)",
 		ArgsUsage: "<package-dir>",
 		Flags: []cli.Flag{
 			&cli.BoolFlag{

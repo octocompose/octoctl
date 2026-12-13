@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/octocompose/octoctl/internal/octo"
 )
@@ -102,9 +103,15 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 		return err
 	}
 
-	argv := make([]string, 0, len(o.eng.Args)+2*len(composeFiles)+2)
+	argv := make([]string, 0, len(o.eng.Args)+2*len(composeFiles)+3)
 	for _, f := range composeFiles {
 		argv = append(argv, "-f", f)
+	}
+	// incus-compose resolves ${VAR} interpolation and environment: secret
+	// sources from the project environment only with --os-env; octoctl hands
+	// decrypted secrets to the engine through the process environment.
+	if len(composeFiles) > 0 && !osEnvFlag(o.eng.Args) {
+		argv = append(argv, "--os-env")
 	}
 	// incus-compose only exposes version as a subcommand and rejects --version/-v.
 	if class == octo.ClassVersion && len(o.eng.Args) == 1 && (o.eng.Args[0] == "--version" || o.eng.Args[0] == "-v") {
@@ -115,6 +122,18 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 
 	runErr := o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)
 	return o.eng.After(ctx, class, target, command, runErr)
+}
+
+// osEnvFlag reports whether args already carry incus-compose's --os-env/-E
+// flag, so an explicit user choice is never duplicated or overridden.
+func osEnvFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "--os-env" || arg == "-E" || strings.HasPrefix(arg, "--os-env=") {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (o *Operator) targetEnv(target string) ([]string, error) {

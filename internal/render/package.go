@@ -16,32 +16,31 @@ import (
 	"github.com/octocompose/octoctl/internal/shared"
 )
 
-// The two CUE package names of a library package: package.cue declares pkg,
-// every file in a <semver>/r<N> version dir declares ver. The split is
-// load-bearing - the same name on both sides of the package boundary is an
-// import cycle, and a version file drifted to pkg only fails to load once a
-// tag happens to import it, so the clause is checked by reading it.
+// The two CUE package names of a package: package.cue declares pkg, every file
+// in a <semver>/r<N> version dir declares ver. The split is load-bearing - the
+// same name on both sides of the package boundary is an import cycle, and a
+// version file drifted to pkg only fails to load once a tag happens to import
+// it, so the clause is checked by reading it.
 const (
-	// LibraryManifestPackage is the package.cue package name.
-	LibraryManifestPackage = "pkg"
+	// ManifestPackage is the package.cue package name.
+	ManifestPackage = "pkg"
 
-	// LibraryVersionPackage is the version dir package name.
-	LibraryVersionPackage = "ver"
+	// VersionPackage is the version dir package name.
+	VersionPackage = "ver"
 )
 
-// libraryAllowlist names the non-CUE files an entry under a library package
-// may be besides package.cue and version dirs.
-var libraryAllowlist = []string{"README.md", "config.json"}
+// packageAllowlist names the non-CUE files an entry under a package may be
+// besides package.cue and version dirs.
+var packageAllowlist = []string{"README.md", "config.json"}
 
-// ValidateLibraryPackages validates every library package under moduleRoot's
-// packages/library: each package.cue declares package pkg and loads with every
-// tag binding resolving, each <semver>/r<N> version dir declares package ver
-// and validates as a chart dir, and every entry under a package is a version
-// dir, package.cue, or an allowlisted non-CUE file. It returns the number of
-// validated version dirs.
-func ValidateLibraryPackages(moduleRoot string) (int, error) {
-	libRoot := filepath.Join(moduleRoot, filepath.FromSlash(shared.LibraryDir))
-	rootEntries, err := os.ReadDir(libRoot)
+// ValidatePackages validates every package under moduleRoot's packages/: each
+// package.cue declares package pkg and loads with every tag binding resolving,
+// each <semver>/r<N> version dir declares package ver and validates as a chart
+// dir, and every entry under a package is a version dir, package.cue, or an
+// allowlisted non-CUE file. It returns the number of validated version dirs.
+func ValidatePackages(moduleRoot string) (int, error) {
+	packagesRoot := filepath.Join(moduleRoot, filepath.FromSlash(shared.PackagesDir))
+	rootEntries, err := os.ReadDir(packagesRoot)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return 0, nil
@@ -60,7 +59,7 @@ func ValidateLibraryPackages(moduleRoot string) (int, error) {
 		}
 		for _, e := range entries {
 			if !e.IsDir() && e.Name() == "package.cue" {
-				n, err := validateLibraryPackageDir(moduleRoot, dir)
+				n, err := validatePackageDir(moduleRoot, dir)
 				if err != nil {
 					return err
 				}
@@ -82,7 +81,7 @@ func ValidateLibraryPackages(moduleRoot string) (int, error) {
 		if !e.IsDir() {
 			continue
 		}
-		err = walk(filepath.Join(libRoot, e.Name()))
+		err = walk(filepath.Join(packagesRoot, e.Name()))
 		if err != nil {
 			return 0, err
 		}
@@ -91,9 +90,9 @@ func ValidateLibraryPackages(moduleRoot string) (int, error) {
 	return count, nil
 }
 
-// validateLibraryPackageDir validates one package dir and returns its number
+// validatePackageDir validates one package dir and returns its number
 // of version dirs.
-func validateLibraryPackageDir(moduleRoot string, pkgDir string) (int, error) {
+func validatePackageDir(moduleRoot string, pkgDir string) (int, error) {
 	rel := func(dir string) string {
 		out, err := filepath.Rel(moduleRoot, dir)
 		if err != nil {
@@ -102,7 +101,7 @@ func validateLibraryPackageDir(moduleRoot string, pkgDir string) (int, error) {
 		return filepath.ToSlash(out)
 	}
 
-	err := ValidateLibraryManifest(pkgDir)
+	err := ValidatePackageManifest(pkgDir)
 	if err != nil {
 		return 0, fmt.Errorf("package %s: %w", rel(pkgDir), err)
 	}
@@ -123,7 +122,7 @@ func validateLibraryPackageDir(moduleRoot string, pkgDir string) (int, error) {
 		switch {
 		case !e.IsDir() && name == "package.cue":
 			continue
-		case !e.IsDir() && allowlistedLibraryFile(name):
+		case !e.IsDir() && allowlistedPackageFile(name):
 			continue
 		case e.IsDir() && git.ValidateVersionSegment(name) == nil:
 			found := 0
@@ -132,7 +131,7 @@ func validateLibraryPackageDir(moduleRoot string, pkgDir string) (int, error) {
 					continue
 				}
 				verDir := filepath.Join(full, fmt.Sprintf("r%d", v.Revision))
-				err = ValidateLibraryVersionDir(verDir)
+				err = ValidatePackageVersionDir(verDir)
 				if err != nil {
 					return 0, fmt.Errorf("package version %s: %w", rel(verDir), err)
 				}
@@ -144,15 +143,15 @@ func validateLibraryPackageDir(moduleRoot string, pkgDir string) (int, error) {
 			count += found
 		default:
 			return 0, fmt.Errorf("package %s: %s is not a version dir, package.cue, or a listed non-CUE file (%s)",
-				rel(pkgDir), name, strings.Join(libraryAllowlist, ", "))
+				rel(pkgDir), name, strings.Join(packageAllowlist, ", "))
 		}
 	}
 
 	return count, nil
 }
 
-func allowlistedLibraryFile(name string) bool {
-	for _, allowed := range libraryAllowlist {
+func allowlistedPackageFile(name string) bool {
+	for _, allowed := range packageAllowlist {
 		if name == allowed {
 			return true
 		}
@@ -160,17 +159,17 @@ func allowlistedLibraryFile(name string) bool {
 	return false
 }
 
-// LibraryAllowlist names the non-CUE files an entry under a library package
-// may hold besides package.cue and version dirs.
-func LibraryAllowlist() []string {
-	return slices.Clone(libraryAllowlist)
+// PackageAllowlist names the non-CUE files an entry under a package may hold
+// besides package.cue and version dirs.
+func PackageAllowlist() []string {
+	return slices.Clone(packageAllowlist)
 }
 
-// ValidateLibraryManifest loads a library package's package.cue instance so
-// every tag binding resolves.
-func ValidateLibraryManifest(pkgDir string) error {
+// ValidatePackageManifest loads a package's package.cue instance so every tag
+// binding resolves.
+func ValidatePackageManifest(pkgDir string) error {
 	manifest := filepath.Join(pkgDir, "package.cue")
-	err := checkCuePackage(manifest, LibraryManifestPackage)
+	err := checkCuePackage(manifest, ManifestPackage)
 	if err != nil {
 		return err
 	}
@@ -182,19 +181,19 @@ func ValidateLibraryManifest(pkgDir string) error {
 	return val.Validate()
 }
 
-// LoadLibraryManifest loads a library package's package.cue instance without
-// validating it.
-func LoadLibraryManifest(pkgDir string) (cue.Value, error) {
-	err := checkCuePackage(filepath.Join(pkgDir, "package.cue"), LibraryManifestPackage)
+// LoadPackageManifest loads a package's package.cue instance without validating
+// it.
+func LoadPackageManifest(pkgDir string) (cue.Value, error) {
+	err := checkCuePackage(filepath.Join(pkgDir, "package.cue"), ManifestPackage)
 	if err != nil {
 		return cue.Value{}, err
 	}
 	return loadDirInstance(pkgDir)
 }
 
-// LoadLibraryVersionDir loads a library version dir's CUE instance without
+// LoadPackageVersionDir loads a package version dir's CUE instance without
 // validating it.
-func LoadLibraryVersionDir(verDir string) (cue.Value, error) {
+func LoadPackageVersionDir(verDir string) (cue.Value, error) {
 	files, err := dirCUEFiles(verDir)
 	if err != nil {
 		return cue.Value{}, err
@@ -203,7 +202,7 @@ func LoadLibraryVersionDir(verDir string) (cue.Value, error) {
 		return cue.Value{}, fmt.Errorf("no .cue files in %s", verDir)
 	}
 	for _, f := range files {
-		err = checkCuePackage(f, LibraryVersionPackage)
+		err = checkCuePackage(f, VersionPackage)
 		if err != nil {
 			return cue.Value{}, err
 		}
@@ -211,10 +210,10 @@ func LoadLibraryVersionDir(verDir string) (cue.Value, error) {
 	return loadDirInstance(verDir)
 }
 
-// ValidateLibraryVersionDir validates a library <semver>/r<N> dir: every .cue
+// ValidatePackageVersionDir validates a package <semver>/r<N> dir: every .cue
 // file in it declares package ver, and the dir validates as a chart dir.
-func ValidateLibraryVersionDir(verDir string) error {
-	_, err := LoadLibraryVersionDir(verDir)
+func ValidatePackageVersionDir(verDir string) error {
+	_, err := LoadPackageVersionDir(verDir)
 	if err != nil {
 		return err
 	}

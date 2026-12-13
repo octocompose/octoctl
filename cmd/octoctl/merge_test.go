@@ -352,7 +352,7 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 	assert.Contains(t, err.Error(), "bare ref without @<semver>/r<N>")
 }
 
-func TestOctoChartMergeLibraryValidation(t *testing.T) {
+func TestOctoChartMergePackageValidation(t *testing.T) {
 	f := setupMergeFixture(t)
 
 	// 1. A new library package (package.cue plus a version dir) merges cleanly.
@@ -423,7 +423,7 @@ services: cache: redis.tags."v7" & {
 
 	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "22")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "validating library version packages/library/redis/v7.4.1/r1")
+	assert.Contains(t, err.Error(), "validating package version packages/library/redis/v7.4.1/r1")
 
 	// 4. An edit inside an existing version dir is an immutability violation.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-lib-edit-r1", "origin/main")
@@ -508,7 +508,7 @@ tags: {
 
 	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "26")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "validating apps/ after library update")
+	assert.Contains(t, err.Error(), "validating apps/ after package update")
 
 	// 8. A version file declaring pkg is rejected even when no tag imports it.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-lib-drifted-clause", "origin/main")
@@ -537,6 +537,51 @@ tags: {
 	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "28")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "version dir v7.4.4 has no r<N> revision")
+
+	// 10. Any kind under packages/ carries the same rules: a package merges,
+	// and its released version dir is immutable.
+	testutil.RunGit(t, f.contribRepo, "fetch", "origin")
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-media-pkg", "origin/main")
+	mediaPkg := filepath.Join(f.contribRepo, "packages", "media", "jellyfin")
+	newVersion(t, filepath.Join(mediaPkg, "v10.9.0", "r1"), `package ver
+
+#Service: {
+	image:   *"docker.io/jellyfin/jellyfin:10.9.0" | string
+	restart: *"always" | string
+	...
+}
+`)
+	require.NoError(t, os.WriteFile(filepath.Join(mediaPkg, "package.cue"), []byte(`package pkg
+
+import v109 "github.com/octocompose/charts/packages/media/jellyfin/v10.9.0/r1:ver"
+
+tags: "latest": v109.#Service
+`), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "packages/media/jellyfin")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(media): add jellyfin package")
+	pushPRBranch(t, f.contribRepo, 29, "pr-media-pkg")
+
+	out, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "29")
+	require.NoError(t, err)
+	assert.Contains(t, out, "packages/media/jellyfin/package.cue")
+
+	testutil.RunGit(t, f.contribRepo, "fetch", "origin")
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-media-edit-r1", "origin/main")
+	require.NoError(t, os.WriteFile(filepath.Join(mediaPkg, "v10.9.0", "r1", "version.cue"), []byte(`package ver
+
+#Service: {
+	image:   *"docker.io/jellyfin/jellyfin:10.9.1" | string
+	restart: *"always" | string
+	...
+}
+`), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "packages/media/jellyfin/v10.9.0/r1/version.cue")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "fix(media): edit released version dir")
+	pushPRBranch(t, f.contribRepo, 30, "pr-media-edit-r1")
+
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "30")
+	require.Error(t, err)
+	require.ErrorIs(t, err, publish.ErrImmutabilityViolation)
 }
 
 func TestOctoChartMergeWithRepoFlag(t *testing.T) {

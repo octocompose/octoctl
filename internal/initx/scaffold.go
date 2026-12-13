@@ -80,7 +80,7 @@ func ChartsRepo(ctx context.Context, eng *octo.Engine, dir string, module string
 	if err != nil {
 		return err
 	}
-	for _, sub := range []string{shared.LibraryDir, shared.AppsDir} {
+	for _, sub := range []string{shared.PackagesDir, shared.AppsDir} {
 		err = os.MkdirAll(filepath.Join(dir, sub), 0o750)
 		if err != nil {
 			return fmt.Errorf("creating %s: %w", sub, err)

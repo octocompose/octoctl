@@ -122,11 +122,11 @@ directory (or `-P`). It never touches `compose.yaml`/`compose.cue`, `secrets/`,
 
 | Command                                           | Purpose                                                                                                                                                                             |
 | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `library/`, `apps/`)                                                                                             |
+| `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `packages/`, `apps/`)                                                                                             |
 | `octoctl octo chart init --vendor <dir>`          | Scaffold a vendor `octo/` module root inside an existing repo (`octo/cue.mod`, `octo/signers/`, `octo/v1.0.0/r1/`)                                                                  |
 | `octoctl octo chart init <dir>`                   | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default/values.yaml`)                                                          |
 | `octoctl octo chart version <from-dir> [new-ver]` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE; without `new-ver`, report findings and prompt |
-| `octoctl octo chart package <dir> [--json]`       | Print a library package's tag bindings, versions (with variants), and channels; `--json` for scripts                                                                                |
+| `octoctl octo chart package <dir> [--json]`       | Print a package's tag bindings, versions (with variants), and channels; `--json` for scripts                                                                                |
 
 Use `--module <path>` with `octo chart init` to set the CUE module path
 (default: `github.com/octocompose/charts`; with `--vendor`, defaults to
@@ -173,7 +173,7 @@ Execution steps:
 2. Loads and validates the CUE package, every extension under `extensions/`, and
    `meta.extensions` keys; for `apps/`, renders and validates every example
    under `examples/` (`*/values.yaml`, `*/compose.yaml`) against the chart.
-3. For a `packages/library/<name>/<semver>/r<N>/` version dir, validates it like
+3. For a `packages/<kind>/<name>/<semver>/r<N>/` version dir, validates it like
    any other chart version (the `ver` package and its `variants`); apps are
    re-validated against the re-pointed `package.cue` when the PR merges.
 4. Aborts if `<version-dir>` already exists on the remote base branch (checked
@@ -206,7 +206,7 @@ octoctl octo chart push --draft apps/penpot  # only pending changes under one ap
 A partitioned push collects every pending change under `<dir>` - `git diff`
 against the remote base branch, uncommitted edits, and untracked files - and
 splits it by ownership: a path under `apps/<name>/` belongs to that app, every
-other path (`signers/`, `library/`, `packages/`, `apps/` itself) to one
+other path (`signers/`, `packages/`, `apps/` itself) to one
 repo-wide bucket. It is monorepo-only: a vendor `octo/` module root is refused.
 
 Validation runs once, before anything is committed: the whole module is vetted,
@@ -254,8 +254,8 @@ to the target base branch.
 | `--dry-run`                      | `false`                    | Run fetch, merge, immutability, CUE, and signer checks without pushing                                                                        |
 | `-y`, `--yes`                    | `false`                    | Skip interactive summary confirmation prompt                                                                                                  |
 
-When a PR modifies files under `packages/library/`, `octo chart merge` groups
-the changes by meaning: a path inside a `<name>/<semver>/r<N>` version dir
+When a PR modifies files under `packages/`, `octo chart merge` groups the
+changes by meaning: a path inside a `<name>/<semver>/r<N>` version dir
 validates that dir, the package's own `package.cue` is validated by loading its
 `pkg` instance so every tag binding resolves, and any other entry must be a
 version dir, `package.cue`, or an allowlisted non-CUE file. Version dirs are

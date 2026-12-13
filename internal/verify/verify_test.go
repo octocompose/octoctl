@@ -54,12 +54,29 @@ func runLocalDir(t *testing.T, dir string) (string, error) {
 	return out.String(), err
 }
 
-func TestLocalDirCountsAppsAndLibraryVersions(t *testing.T) {
+func TestLocalDirCountsAppsAndPackageVersions(t *testing.T) {
 	dir := setupVerifyModule(t)
+
+	// A package under another kind and deeper than <kind>/<name> counts too.
+	pkgDir := filepath.Join(dir, "packages", "media", "db", "jellyfin")
+	require.NoError(t, os.MkdirAll(filepath.Join(pkgDir, "v1.0.0", "r1"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "v1.0.0", "r1", "version.cue"), []byte(`package ver
+
+#Service: {
+	image: *"docker.io/jellyfin/jellyfin:10.9" | string
+	...
+}
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(pkgDir, "package.cue"), []byte(`package pkg
+
+import v1 "example.com/team/charts/packages/media/db/jellyfin/v1.0.0/r1:ver"
+
+tags: "v1": v1.#Service
+`), 0o600))
 
 	out, err := runLocalDir(t, dir)
 	require.NoError(t, err)
-	assert.Contains(t, out, "module vets clean, 1 chart versions valid, 1 package versions valid")
+	assert.Contains(t, out, "module vets clean, 1 chart versions valid, 2 package versions valid")
 }
 
 func TestLocalDirLibraryStructuralRejections(t *testing.T) {

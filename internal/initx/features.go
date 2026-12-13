@@ -126,7 +126,7 @@ func promptOneFeature(eng *octo.Engine, name string, fc map[string]any, chartDir
 		return nil, err
 	}
 
-	err = collectValuePrompts(eng, valuesDef, nil, 5, format, &fv.globalLines, false, map[string]string{})
+	err = collectValuePrompts(eng, valuesDef, nil, 5, format, &fv.globalLines, false, map[string]string{}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +188,7 @@ func promptFeatureServices(eng *octo.Engine, valuesDef cue.Value, chartVal cue.V
 			svcInst = svcInst.FillPath(cue.ParsePath("volumes."+strconv.Quote(vol)), map[string]any{})
 		}
 		var lines []string
-		err = collectValuePrompts(eng, svcInst, []string{"services", svc}, 5, format, &lines, false, map[string]string{})
+		err = collectValuePrompts(eng, svcInst, []string{"services", svc}, 5, format, &lines, false, map[string]string{}, nil)
 		if err != nil {
 			return nil, err
 		}

@@ -65,29 +65,29 @@ channels: {
 	return pkgDir
 }
 
-func TestReadLibraryPackage(t *testing.T) {
+func TestReadPackage(t *testing.T) {
 	pkgDir := writeVariantModule(t, t.TempDir())
 
-	pkg, err := ReadLibraryPackage(pkgDir)
+	pkg, err := ReadPackage(pkgDir)
 	require.NoError(t, err)
 
-	assert.Equal(t, map[string]LibraryBinding{
+	assert.Equal(t, map[string]PackageBinding{
 		"v15":        {Image: "docker.io/library/postgres:15.8"},
 		"v16":        {Image: "docker.io/library/postgres:16.9"},
 		"latest":     {Image: "docker.io/library/postgres:16.9"},
 		"v16-alpine": {Image: "docker.io/library/postgres:16.9-alpine3.24"},
 	}, pkg.Tags)
 
-	assert.Equal(t, map[string]LibraryVersion{
+	assert.Equal(t, map[string]PackageVersion{
 		"v15.8.0": {
 			Revision: 1,
 			Image:    "docker.io/library/postgres:15.8",
-			Variants: map[string]LibraryBinding{},
+			Variants: map[string]PackageBinding{},
 		},
 		"v16.9.0": {
 			Revision: 1,
 			Image:    "docker.io/library/postgres:16.9",
-			Variants: map[string]LibraryBinding{
+			Variants: map[string]PackageBinding{
 				"alpine3.24": {Image: "docker.io/library/postgres:16.9-alpine3.24"},
 				"ubi":        {Image: "docker.io/library/postgres:16.9-ubi"},
 			},
@@ -106,7 +106,7 @@ func TestChartPackageJSON(t *testing.T) {
 	err := ChartPackage(eng, PackageOptions{Dir: pkgDir, JSON: true})
 	require.NoError(t, err)
 
-	var pkg LibraryPackage
+	var pkg Package
 	require.NoError(t, json.Unmarshal(out.Bytes(), &pkg))
 	assert.Equal(t, "docker.io/library/postgres:16.9-alpine3.24", pkg.Tags["v16-alpine"].Image)
 	assert.Equal(t, 1, pkg.Versions["v16.9.0"].Revision)

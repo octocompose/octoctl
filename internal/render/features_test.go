@@ -149,6 +149,55 @@ func makeDocWithService(svcName string) *yaml.Node {
 	}}}
 }
 
+// testNetFeature is a synthetic feature: global values drive the project
+// overlay (a compose-spec ipam network), per-service values drive the
+// service overlays (static attachments), and the guard rejects a static
+// address without the CIDR pair. It stands in for chart-repo features so
+// the overlay mechanics stay testable without a sibling repository.
+const testNetFeature = `package feature
+
+#Feature: {
+	#Values: {
+		subnet:  *"" | string
+		gateway: *"" | string
+		if subnet == "" || gateway == "" {
+			services: [string]: ipv4: ""
+		}
+		services: [string]: {ipv4: *"" | string}
+	}
+	#Project: {
+		out: {
+			if #Values.subnet != "" && #Values.gateway != "" {
+				networks: default: ipam: config: [{subnet: #Values.subnet, gateway: #Values.gateway}]
+			}
+		}
+	}
+	#Service: {
+		s: {ipv4: *"" | string}
+		out: {
+			if s.ipv4 != "" {
+				networks: default: {ipv4_address: s.ipv4}
+			}
+		}
+	}
+}
+`
+
+// featureTestRepo scaffolds a minimal chart repo: a module root shipping
+// testNetFeature and one chart dir to anchor the feature lookup.
+func featureTestRepo(t *testing.T) Chart {
+	t.Helper()
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "cue.mod"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "cue.mod", "module.cue"), []byte("module: \"example.com/testrepo\"\nlanguage: {\n\tversion: \"v0.18.0\"\n}\n"), 0o600))
+	featDir := filepath.Join(root, "features", "testnet", "r1")
+	require.NoError(t, os.MkdirAll(featDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(featDir, "feature.cue"), []byte(testNetFeature), 0o600))
+	chartDir := filepath.Join(root, "apps", "testapp", "r1")
+	require.NoError(t, os.MkdirAll(chartDir, 0o750))
+	return Chart{Ref: "test/testapp", Dir: chartDir}
+}
+
 func TestApplyFeaturesInactive(t *testing.T) {
 	doc := makeDocWithService("app")
 	root := doc.Content[0]
@@ -158,35 +207,31 @@ func TestApplyFeaturesInactive(t *testing.T) {
 	assert.Empty(t, overlays)
 
 	features := config.FeatureConfig{
-		"incus-network": map[string]any{
+		"testnet": map[string]any{
 			"incus": map[string]any{
 				"pve01": map[string]any{"values": map[string]any{}},
 			},
 		},
 	}
-	overlays, err = ApplyFeatures(context.Background(), root, nil, features, "incus", "local")
+	overlays, err = ApplyFeatures(context.Background(), root, []Chart{featureTestRepo(t)}, features, "incus", "local")
 	require.NoError(t, err)
 	assert.Empty(t, overlays)
 }
 
-func TestApplyFeaturesIncusNetwork(t *testing.T) {
-	doc := makeDocWithService("pdns-mariadb")
+func TestApplyFeaturesProjectAndService(t *testing.T) {
+	doc := makeDocWithService("web")
 	root := doc.Content[0]
 
 	features := config.FeatureConfig{
-		"incus-network": map[string]any{
+		"testnet": map[string]any{
 			"incus": map[string]any{
 				"local": map[string]any{
 					"values": map[string]any{
-						"global": map[string]any{
-							"network": map[string]any{
-								"subnet":  "10.88.4.1/24",
-								"gateway": "10.88.4.1",
-							},
-						},
+						"subnet":  "10.88.4.0/24",
+						"gateway": "10.88.4.1",
 						"services": map[string]any{
-							"pdns-mariadb": map[string]any{
-								"ipv4": "10.88.4.11",
+							"web": map[string]any{
+								"ipv4": "10.88.4.10",
 							},
 						},
 					},
@@ -195,51 +240,29 @@ func TestApplyFeaturesIncusNetwork(t *testing.T) {
 		},
 	}
 
-	overlays, err := ApplyFeatures(context.Background(), root, []Chart{pdnsChart(t)}, features, "incus", "local")
+	overlays, err := ApplyFeatures(context.Background(), root, []Chart{featureTestRepo(t)}, features, "incus", "local")
 	require.NoError(t, err)
 	require.Len(t, overlays, 1)
-	require.Equal(t, "incus-network", overlays[0].Feature)
+	require.Equal(t, "testnet", overlays[0].Feature)
 
 	overlay := overlayRoot(t, overlays[0])
-	assert.Equal(t, "10.88.4.1/24", scalar(t, overlay, "networks", "default", "x-incus", "ipv4.address"))
-	assert.Equal(t, "10.88.4.1", scalar(t, overlay, "networks", "default", "x-incus", "ipv4.gateway"))
-	assert.Equal(t, "true", scalar(t, overlay, "networks", "default", "x-incus", "ipv4.nat"))
-	assert.Equal(t, "10.88.4.11", scalar(t, overlay, "services", "pdns-mariadb", "networks", "default", "ipv4_address"))
+	pool := ipamPool(t, overlay, "networks", "default")
+	assert.Equal(t, "10.88.4.0/24", mappingValue(pool, "subnet").Value)
+	assert.Equal(t, "10.88.4.1", mappingValue(pool, "gateway").Value)
+	assert.Equal(t, "10.88.4.10", scalar(t, overlay, "services", "web", "networks", "default", "ipv4_address"))
 }
 
-func TestApplyFeaturesIncusNetworkExtraAttachment(t *testing.T) {
-	doc := makeDocWithService("app")
-	root := doc.Content[0]
-
-	features := config.FeatureConfig{
-		"incus-network": map[string]any{
-			"incus": map[string]any{
-				"local": map[string]any{
-					"values": map[string]any{
-						"global": map[string]any{
-							"network": map[string]any{
-								"subnet":  "10.88.4.1/24",
-								"gateway": "10.88.4.1",
-							},
-						},
-						"services": map[string]any{
-							"app": map[string]any{
-								"networks": map[string]any{
-									"other": map[string]any{"ipv4": "10.88.5.11"},
-								},
-							},
-						},
-					},
-				},
-			},
-		},
+// ipamPool returns the single ipam.config pool of the network at path.
+func ipamPool(t *testing.T, node *yaml.Node, path ...string) *yaml.Node {
+	t.Helper()
+	for _, key := range path {
+		node = requireMappingValue(t, node, key)
 	}
-
-	overlays, err := ApplyFeatures(context.Background(), root, []Chart{pdnsChart(t)}, features, "incus", "local")
-	require.NoError(t, err)
-	require.Len(t, overlays, 1)
-	overlay := overlayRoot(t, overlays[0])
-	assert.Equal(t, "10.88.5.11", scalar(t, overlay, "services", "app", "networks", "other", "ipv4_address"))
+	ipam := requireMappingValue(t, node, "ipam")
+	config := requireMappingValue(t, ipam, "config")
+	require.Equal(t, yaml.SequenceNode, config.Kind)
+	require.Len(t, config.Content, 1)
+	return config.Content[0]
 }
 
 func TestApplyFeaturesIncusTemplated(t *testing.T) {
@@ -282,16 +305,12 @@ func TestApplyFeaturesUnknownService(t *testing.T) {
 	root := doc.Content[0]
 
 	features := config.FeatureConfig{
-		"incus-network": map[string]any{
+		"testnet": map[string]any{
 			"incus": map[string]any{
 				"local": map[string]any{
 					"values": map[string]any{
-						"global": map[string]any{
-							"network": map[string]any{
-								"subnet":  "10.88.4.1/24",
-								"gateway": "10.88.4.1",
-							},
-						},
+						"subnet":  "10.88.4.0/24",
+						"gateway": "10.88.4.1",
 						"services": map[string]any{
 							"nonexistent": map[string]any{"ipv4": "10.88.4.11"},
 						},
@@ -301,7 +320,7 @@ func TestApplyFeaturesUnknownService(t *testing.T) {
 		},
 	}
 
-	_, err := ApplyFeatures(context.Background(), root, []Chart{pdnsChart(t)}, features, "incus", "local")
+	_, err := ApplyFeatures(context.Background(), root, []Chart{featureTestRepo(t)}, features, "incus", "local")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no rendered service matching")
 	assert.Contains(t, err.Error(), "app")
@@ -339,7 +358,7 @@ func TestApplyFeaturesStaticIPWithoutSubnetFails(t *testing.T) {
 	root := doc.Content[0]
 
 	features := config.FeatureConfig{
-		"incus-network": map[string]any{
+		"testnet": map[string]any{
 			"incus": map[string]any{
 				"local": map[string]any{
 					"values": map[string]any{
@@ -352,7 +371,7 @@ func TestApplyFeaturesStaticIPWithoutSubnetFails(t *testing.T) {
 		},
 	}
 
-	_, err := ApplyFeatures(context.Background(), root, []Chart{pdnsChart(t)}, features, "incus", "local")
+	_, err := ApplyFeatures(context.Background(), root, []Chart{featureTestRepo(t)}, features, "incus", "local")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid values")
 	assert.Contains(t, err.Error(), "ipv4")
