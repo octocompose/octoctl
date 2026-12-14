@@ -1,7 +1,7 @@
 ---
 date: "2026-12-07T23:25:00Z"
 dateCreated: "2026-12-07T23:25:00Z"
-description: A drop-in Compose wrapper adding CUE charts, age-encrypted secrets, registry rewriting, and safe stepped upgrades across Incus, nerdctl, Podman, and Docker.
+description: A drop-in Compose wrapper adding CUE charts, age-encrypted secrets, registry rewriting, and safe stepped upgrades across Incus, Podman, and Docker.
 editor: markdown
 published: true
 tags: []
@@ -20,7 +20,7 @@ leafwiki_last_author_id: system
 wrapper for your existing `compose.yaml` that adds CUE charts, `age`-encrypted
 secrets, registry and Git repo rewriting, and a safe stepped upgrade lifecycle
 on top of the Compose runtimes you already use - `incus-compose`,
-`nerdctl compose`, `podman compose`, and `docker compose`.
+`podman compose`, and `docker compose`.
 
 Start from a signed chart. `octo init` checks the chart out, verifies its SSH
 signatures, prompts for the chart's `values:`, writes the secrets, and lays out
@@ -78,7 +78,7 @@ flowchart LR
         DEC["secrets/&lt;name&gt;"]
     end
 
-    B --> ENG["incus-compose / nerdctl / podman / docker"]
+    B --> ENG["incus-compose / podman / docker"]
 ```
 
 ## Features
@@ -100,10 +100,10 @@ get `.age` secrets, per-engine `<stem>.<operator>.yaml` overlays, and
 
 ### Multi-engine and multi-target
 
-Four Compose engines are compiled directly into `octoctl`: `incus`, `nerdctl`,
-`podman`, and `docker`. Deploy the same repository to `default@podman`,
-`staging@incus`, and `prod@incus` with isolated target state, secrets, and chart
-versions. See [Operators and Targets](/operators-and-targets).
+Three Compose engines are compiled directly into `octoctl`: `incus`, `podman`,
+and `docker`. Deploy the same repository to `default@podman`, `staging@incus`,
+and `prod@incus` with isolated target state, secrets, and chart versions. See
+[Operators and Targets](/operators-and-targets).
 
 ### Encrypted secrets
 

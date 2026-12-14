@@ -55,7 +55,7 @@ x-octocompose:
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
 | `--format <yaml\|cue>`         | Config format (`yaml` writes `compose.yaml`, `cue` writes `compose.cue`)                                                          |
 | `-t`, `--target <name>[@<op>]` | Target name (default `default`) and optional operator; cannot be combined with `--operator`                                       |
-| `-o`, `--operator <op>`        | Compose operator (`incus`, `nerdctl`, `podman`, `docker`) for the default target name; cannot be combined with `--target`         |
+| `-o`, `--operator <op>`        | Compose operator (`incus`, `podman`, `docker`) for the default target name; cannot be combined with `--target`                    |
 | `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                                                               |
 | `--ext <name,...>`             | Chart extensions to enable for the first chart (comma-separated or repeated; use `none` to disable defaults)                      |
 | `--values <file>`              | Values file used instead of prompting for values (YAML, or CUE with `--format cue`); validated before anything is written         |
@@ -74,7 +74,7 @@ For Git chart references, `octo init`:
    the selected chart version under
    `octocompose/targets/<target>/versions/<repo>/<subpath>`.
 4. Runs the selected operator's `Init` hook (e.g. Incus remote, Podman
-   connection, `nerdctl` namespace, Docker context) and saves target vars under
+   connection, Docker context) and saves target vars under
    `octocompose/targets/<target>/`.
 5. When the chart provides `extensions/`, lists available extensions with
    descriptions/defaults and prompts which to enable (or applies `--ext` /
@@ -96,7 +96,7 @@ For Git chart references, `octo init`:
 ```bash
 octoctl -o podman octo init                     # default@podman next to default@incus
 octoctl -P ./stack -t staging@docker octo init  # a staging target on Docker, run from elsewhere
-octoctl octo init -t qa@nerdctl --yes
+octoctl octo init -t qa@podman --yes
 ```
 
 With no `<chart-ref>`, `octo init` adds one target

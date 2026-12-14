@@ -318,8 +318,8 @@ lifecycle: {
 - A step runs every time its phase runs; making it idempotent is the chart's job
   ("create if not exists", a migration tool's own state).
 - `pre_start`/`post_start` are incus-compose extensions: `octoctl` renders them,
-  `incus-compose` executes them, and the docker, podman and nerdctl operators
-  accept and ignore them. Use phases for anything that must run on all four.
+  `incus-compose` executes them, and the docker and podman operators accept and
+  ignore them. Use phases for anything that must run on all three.
 
 ### Optional extensions (`extensions/`)
 

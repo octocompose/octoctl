@@ -30,7 +30,7 @@ func TestCompletion(t *testing.T) {
 
 	binDir := t.TempDir()
 	engineLog := filepath.Join(t.TempDir(), "engine.log")
-	for _, name := range []string{"incus-compose", "nerdctl", "podman", "docker"} {
+	for _, name := range []string{"incus-compose", "podman", "docker"} {
 		writeFakeBin(t, binDir, name, `printf '%s\n' "$*" >> "`+engineLog+`"`)
 	}
 	t.Setenv("PATH", binDir)
@@ -87,7 +87,7 @@ func TestCompletion(t *testing.T) {
 	require.Equal(t, "dev@incus\nother@podman\n",
 		runCmd("-P", "sub", "-t", "--generate-shell-completion"))
 
-	operators := "incus\nnerdctl\npodman\ndocker\n"
+	operators := "incus\npodman\ndocker\n"
 	require.Equal(t, operators, runCmd("-o", "--generate-shell-completion"))
 	require.Equal(t, operators, runCmd("--operator", "--generate-shell-completion"))
 

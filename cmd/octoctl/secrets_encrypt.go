@@ -31,7 +31,7 @@ func secretsEncryptCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 			&cli.StringFlag{
 				Name:    "operator",
 				Aliases: []string{"o"},
-				Usage:   "Compose operator (incus, nerdctl, podman, docker)",
+				Usage:   "Compose operator (incus, podman, docker)",
 			},
 			&cli.BoolFlag{
 				Name:  "dry-run",

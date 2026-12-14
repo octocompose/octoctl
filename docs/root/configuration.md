@@ -36,7 +36,7 @@ Compose order:
 
 When using YAML, `octoctl` automatically overlays `<stem>.<operator>.<ext>` on
 top of the base file when present - for example `compose.incus.yaml`,
-`compose.podman.yaml`, `docker-compose.docker.yaml`, or `compose.nerdctl.yaml`.
+`compose.podman.yaml` or `docker-compose.docker.yaml`.
 
 Overlay merging uses explicit override semantics: maps merge recursively, while
 scalars and lists replace cleanly (no implicit list concatenation).

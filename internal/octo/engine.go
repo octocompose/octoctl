@@ -38,7 +38,7 @@ type HookFunc func(ctx context.Context, class Class, target string, command stri
 
 // Operator drives a single Compose engine; constructed with *Engine via operator.NewOperator.
 type Operator interface {
-	// Name returns the operator identifier ("incus", "nerdctl", "podman", "docker").
+	// Name returns the operator identifier ("incus", "podman", "docker").
 	Name() string
 
 	// Available reports whether the engine binary is installed and reachable.
@@ -54,7 +54,7 @@ type Operator interface {
 	Run(ctx context.Context, target string) error
 
 	// ContextName returns the operator's connection context for the target
-	// (incus remote, docker context, podman connection, nerdctl namespace),
+	// (incus remote, docker context, podman connection),
 	// honoring env overrides, or the operator default when unset.
 	ContextName(ctx context.Context, target string) (string, error)
 }

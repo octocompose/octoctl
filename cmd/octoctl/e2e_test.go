@@ -63,8 +63,8 @@ func e2eOperators(t *testing.T) []octo.Operator {
 
 // resolveE2EOperators maps requested operator names to operators.
 // EnvE2EOperators is a comma-separated list of operator names (incus,
-// nerdctl, podman, docker - the incus operator is always "incus", never
-// "incus-compose"); empty means all four in reverse-popularity order,
+// podman, docker - the incus operator is always "incus", never
+// "incus-compose"); empty means all three in reverse-popularity order,
 // skipping the ones that are unavailable. A non-empty list is authoritative -
 // the justfile sets it from the binaries it detected - so an unknown or
 // unavailable entry is an error, which fails `go test` hard.
@@ -153,7 +153,7 @@ func TestResolveE2EOperators(t *testing.T) {
 		ops, skipped, err := resolveE2EOperators(ctx, eng, "")
 		require.NoError(t, err)
 		require.Empty(t, ops)
-		require.Len(t, skipped, 4)
+		require.Len(t, skipped, 3)
 	})
 }
 
@@ -215,7 +215,7 @@ services:
 	out, err := runCLI("ps")
 	require.NoError(t, err)
 	require.Contains(t, out, "app")
-	// Status wording differs per engine: docker "Running", podman "Up", nerdctl "running".
+	// Status wording differs per engine: docker "Running", podman "Up".
 	require.True(t, strings.Contains(out, "Running") || strings.Contains(out, "Up") || strings.Contains(out, "running"),
 		"ps should show the container as running, got:\n%s", out)
 

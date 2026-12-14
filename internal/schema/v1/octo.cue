@@ -63,7 +63,7 @@ package v1
 
 // #Octoctl holds octoctl runtime configuration (global ~/.config/octocompose/config.yaml and per-deployment x-octocompose.octoctl).
 #Octoctl: {
-	operator?: "incus" | "nerdctl" | "podman" | "docker"
+	operator?: "incus" | "podman" | "docker"
 	registries?: {
 		rewrite?: [string]: string
 	}
@@ -76,7 +76,6 @@ package v1
 	}
 	features?: [string]: {
 		incus?:    [string]: #FeatureContext
-		nerdctl?: [string]: #FeatureContext
 		podman?:  [string]: #FeatureContext
 		docker?:  [string]: #FeatureContext
 	}
@@ -110,7 +109,7 @@ package v1
 _check: {
 	tool:       string
 	args?:      [...string]
-	operators?: [..."incus" | "nerdctl" | "podman" | "docker"]
+	operators?: [..."incus" | "podman" | "docker"]
 }
 
 // #Check defines a validation tool invocation under x-octocompose.validate.

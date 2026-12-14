@@ -57,12 +57,12 @@ func TestAllAndNewOperator(t *testing.T) {
 	eng := octo.NewEngine(t.TempDir(), nil)
 	eng.RenderFunc = testRender
 	all := operator.All(eng)
-	require.Len(t, all, 4)
-	require.Equal(t, []string{"incus", "nerdctl", "podman", "docker"}, []string{
-		all[0].Name(), all[1].Name(), all[2].Name(), all[3].Name(),
+	require.Len(t, all, 3)
+	require.Equal(t, []string{"incus", "podman", "docker"}, []string{
+		all[0].Name(), all[1].Name(), all[2].Name(),
 	})
 
-	for _, name := range []string{"incus", "nerdctl", "podman", "docker"} {
+	for _, name := range []string{"incus", "podman", "docker"} {
 		op, err := operator.NewOperator(name, eng)
 		require.NoError(t, err)
 		require.Equal(t, name, op.Name())
@@ -157,11 +157,11 @@ func TestResolveFiveSteps(t *testing.T) {
 		eng.RenderFunc = testRender
 
 		target, op, err := octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{
-			ConfiguredOp: "nerdctl",
+			ConfiguredOp: "podman",
 		})
 		require.NoError(t, err)
-		require.Equal(t, "default@nerdctl", target)
-		require.Equal(t, "nerdctl", op.Name())
+		require.Equal(t, "default@podman", target)
+		require.Equal(t, "podman", op.Name())
 	})
 
 	t.Run("step 4 parallel Exists probe picks single match or errors on multiple", func(t *testing.T) {
@@ -200,19 +200,21 @@ echo '[{"Name":"my-penpot"}]'
 		require.ErrorIs(t, err, octo.ErrAmbiguousEngine)
 	})
 
-	t.Run("step 5 fresh ranking fallback incus -> nerdctl -> podman -> docker and ErrNoOperator", func(t *testing.T) {
+	t.Run("step 5 fresh ranking fallback incus -> podman -> docker and ErrNoOperator", func(t *testing.T) {
 		cwd := t.TempDir()
 		binDir := t.TempDir()
-		writeFakeBin(t, binDir, "nerdctl", `exit 0`)
+		writeFakeBin(t, binDir, "podman", `exit 0`)
 		writeFakeBin(t, binDir, "docker", `exit 0`)
 		t.Setenv("PATH", binDir)
+		t.Setenv("CONTAINER_CONNECTION", "")
+		t.Setenv("CONTAINER_HOST", "")
 
 		eng := octo.NewEngine(cwd, nil)
 		eng.RenderFunc = testRender
 		target, op, err := octo.Resolve(context.Background(), cwd, operator.All(eng), octo.ResolveOptions{})
 		require.NoError(t, err)
-		require.Equal(t, "default@nerdctl", target)
-		require.Equal(t, "nerdctl", op.Name())
+		require.Equal(t, "default@podman", target)
+		require.Equal(t, "podman", op.Name())
 
 		// Empty PATH -> ErrNoOperator.
 		t.Setenv("PATH", t.TempDir())
@@ -290,75 +292,8 @@ fi
 	require.Contains(t, lines[len(lines)-1], "REMOTE=env-remote ARGS=healthd status")
 }
 
-func TestNerdctlOperatorLifecycle(t *testing.T) {
-	cwd := t.TempDir()
-	binDir := t.TempDir()
-	argLog := filepath.Join(cwd, "args.log")
-
-	writeCompose(t, cwd, `
-name: nerd-app
-services:
-  web:
-    image: nginx:1.27
-`)
-	writeFakeBin(t, binDir, "nerdctl", `
-printf 'NS=%s ARGS=%s\n' "${NERDCTL_NAMESPACE:-}" "$*" >> "`+argLog+`"
-if [ "$1" = "ps" ] && [ "$2" = "-a" ]; then
-  printf '[{"Names":"nerd-app"}]\n'
-fi
-`)
-	t.Setenv("PATH", binDir)
-	t.Setenv("NERDCTL_NAMESPACE", "")
-	t.Setenv("CONTAINERD_NAMESPACE", "")
-
-	eng := octo.NewEngine(cwd, []string{"up", "-d"})
-	eng.RenderFunc = testRender
-	eng.GlobalConfigPath = ""
-	var out bytes.Buffer
-	eng.Out = &out
-	eng.In = strings.NewReader("k8s.io\n")
-
-	op, err := operator.NewOperator("nerdctl", eng)
-	require.NoError(t, err)
-	require.True(t, op.Available(context.Background()))
-
-	require.NoError(t, op.Init(context.Background(), "default@nerdctl"))
-	exists, err := op.Exists(context.Background(), "nerd-app", "default@nerdctl")
-	require.NoError(t, err)
-	require.True(t, exists)
-
-	require.NoError(t, op.Run(context.Background(), "default@nerdctl"))
-	logBytes, err := os.ReadFile(argLog)
-	require.NoError(t, err)
-	require.Contains(t, string(logBytes), "NS=k8s.io ARGS=compose -f "+filepath.Join(cwd, "builds", "default@nerdctl", "nerd-app", "compose.yaml")+" up -d")
-}
-
 func TestContextName(t *testing.T) {
 	ctx := context.Background()
-
-	t.Run("nerdctl namespace var", func(t *testing.T) {
-		cwd := t.TempDir()
-		eng := octo.NewEngine(cwd, nil)
-		op, err := operator.NewOperator("nerdctl", eng)
-		require.NoError(t, err)
-
-		// No var, no env -> empty
-		name, err := op.ContextName(ctx, "default@nerdctl")
-		require.NoError(t, err)
-		assert.Empty(t, name)
-
-		// Write var
-		require.NoError(t, octo.WriteVar(eng.TargetDir("default@nerdctl"), "namespace", "k8s.io"))
-		name, err = op.ContextName(ctx, "default@nerdctl")
-		require.NoError(t, err)
-		assert.Equal(t, "k8s.io", name)
-
-		// Env override
-		t.Setenv("NERDCTL_NAMESPACE", "env-ns")
-		name, err = op.ContextName(ctx, "default@nerdctl")
-		require.NoError(t, err)
-		assert.Equal(t, "env-ns", name)
-	})
 
 	t.Run("incus remote var", func(t *testing.T) {
 		cwd := t.TempDir()

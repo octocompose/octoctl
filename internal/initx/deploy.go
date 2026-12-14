@@ -363,7 +363,7 @@ func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) error {
 				break
 			}
 		}
-		opChoice, err = eng.PromptLine("Operator (incus/nerdctl/podman/docker)", defaultOp)
+		opChoice, err = eng.PromptLine("Operator (incus/podman/docker)", defaultOp)
 		if err != nil {
 			return err
 		}
@@ -656,7 +656,7 @@ func resolveInitOperator(ctx context.Context, eng *octo.Engine, destEng *octo.En
 	opChoice := explicitOp
 	if opChoice == "" {
 		var err error
-		opChoice, err = eng.PromptLine("Operator (incus/nerdctl/podman/docker)", defaultOp)
+		opChoice, err = eng.PromptLine("Operator (incus/podman/docker)", defaultOp)
 		if err != nil {
 			return nil, "", err
 		}

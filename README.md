@@ -3,8 +3,8 @@
 `octoctl` is the CLI for [OctoCompose](https://octocompose.dev/): a drop-in
 wrapper for your existing `compose.yaml` that adds CUE charts, encrypted
 secrets, registry rewriting, and a safe upgrade lifecycle on top of the
-Compose runtimes you already run - `incus-compose`, `nerdctl compose`,
-`podman compose`, and `docker compose`.
+Compose runtimes you already run - `incus-compose`, `podman compose`, and
+`docker compose`.
 
 Start from a signed chart. `octo init` checks the chart out, verifies its SSH
 signatures, prompts for the chart's `values:`, writes the secrets, and lays out
@@ -53,7 +53,7 @@ Only two things are intercepted by `octoctl` itself:
 - **`octoctl octo ...`** - the `octo` subcommand is reserved for OctoCompose
   management commands (`init`, `push`, `pull`, `verify`, `upgrade`, `config`,
   `trust`, `chart`, `self-update`). It never reaches the Compose engine, so engine subcommands
-  named `octo` would collide - none of the four engines has one.
+  named `octo` would collide - none of the three engines has one.
 - **Leading global flags** - `-t/--target`, `-o/--operator` (and the
   `OCTOCOMPOSE_TARGET`/`OCTOCOMPOSE_OPERATOR` env vars) must appear before
   the Compose command. They are consumed by `octoctl` and are **not
@@ -137,7 +137,7 @@ just build          # build dist/octoctl
 just run -- up -d   # run from source
 just test           # tests with race detector + coverage report
 just test-e2e       # remote end-to-end tests, one subtest per available engine;
-                    # pick engines with OCTOCTL_TEST_E2E_OPERATORS=incus,nerdctl,podman,docker
+                    # pick engines with OCTOCTL_TEST_E2E_OPERATORS=incus,podman,docker
                     # (needs a reachable engine, e.g. INCUS_REMOTE for incus)
 just test-log       # plain text of the newest test run's log
 just lint           # golangci-lint run ./...

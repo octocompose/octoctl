@@ -6,7 +6,6 @@ import (
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/operator/docker"
 	"github.com/octocompose/octoctl/internal/operator/incus"
-	"github.com/octocompose/octoctl/internal/operator/nerdctl"
 	"github.com/octocompose/octoctl/internal/operator/podman"
 )
 
@@ -14,7 +13,6 @@ import (
 func All(eng *octo.Engine) []octo.Operator {
 	return []octo.Operator{
 		incus.New(eng),
-		nerdctl.New(eng),
 		podman.New(eng),
 		docker.New(eng),
 	}
@@ -25,8 +23,6 @@ func NewOperator(name string, eng *octo.Engine) (octo.Operator, error) {
 	switch name {
 	case "incus":
 		return incus.New(eng), nil
-	case "nerdctl":
-		return nerdctl.New(eng), nil
 	case "podman":
 		return podman.New(eng), nil
 	case "docker":

@@ -24,7 +24,7 @@ test folder="./..." *args:
     # Detect compose operators by binary presence; a caller-provided
     # OCTOCTL_TEST_E2E_OPERATORS wins. go test treats a set list as
     # authoritative and fails hard on a listed operator that does not work.
-    detected=""; for pair in incus:incus-compose nerdctl:nerdctl podman:podman docker:docker; do bin="${pair##*:}"; if command -v "${bin}" >/dev/null 2>&1; then detected="${detected:+${detected},}${pair%%:*}"; fi; done; \
+    detected=""; for pair in incus:incus-compose podman:podman docker:docker; do bin="${pair##*:}"; if command -v "${bin}" >/dev/null 2>&1; then detected="${detected:+${detected},}${pair%%:*}"; fi; done; \
     export OCTOCTL_TEST_E2E_OPERATORS="${OCTOCTL_TEST_E2E_OPERATORS:-${detected}}"
     version="{{ VERSION }}"; \
       export DATE=`date +%Y%m%d-%H%M%S`; \
@@ -46,7 +46,7 @@ test-race folder="./..." *args="":
 
 # Run remote end-to-end tests against every available Compose engine.
 # The Go test fans out per engine (one subtest each) over
-# OCTOCTL_TEST_E2E_OPERATORS (comma-separated: incus,nerdctl,podman,docker;
+# OCTOCTL_TEST_E2E_OPERATORS (comma-separated: incus,podman,docker;
 # unset means all). Needs a reachable engine, e.g. INCUS_REMOTE for incus.
 [env("OCTOCTL_TEST_E2E", "1")]
 [env("TEST_TIMEOUT", "60m")]

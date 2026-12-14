@@ -50,8 +50,8 @@ octoctl up --target x          # --target is after "up", so it reaches the engin
 `pwsh`. It completes the first positional (the Compose subcommands `octoctl`
 classifies, then `octo`), the `octo` management commands, the values of
 `-t`/`--target` (`octocompose/targets/` entries) and `-o`/`--operator` (incus,
-nerdctl, podman, docker), and the directories for `-P`/`--project-directory`
-(natively, so `~` and variables expand), and needs no Compose engine:
+podman, docker), and the directories for `-P`/`--project-directory` (natively,
+so `~` and variables expand), and needs no Compose engine:
 
 ```bash
 # .bashrc and .zshrc
@@ -68,11 +68,11 @@ only the space-separated form does.
 
 ## Leading global flags
 
-| Flag                              | Env var                         | Description                                               |
-| --------------------------------- | ------------------------------- | --------------------------------------------------------- |
-| `-t`, `--target <name>[@<op>]`    | `OCTOCOMPOSE_TARGET`            | Target name (default `default`) and optional operator     |
-| `-o`, `--operator <op>`           | `OCTOCOMPOSE_OPERATOR`          | Compose operator (`incus`, `nerdctl`, `podman`, `docker`) |
-| `-P`, `--project-directory <dir>` | `OCTOCOMPOSE_PROJECT_DIRECTORY` | Specify an alternate working directory                    |
+| Flag                              | Env var                         | Description                                           |
+| --------------------------------- | ------------------------------- | ----------------------------------------------------- |
+| `-t`, `--target <name>[@<op>]`    | `OCTOCOMPOSE_TARGET`            | Target name (default `default`) and optional operator |
+| `-o`, `--operator <op>`           | `OCTOCOMPOSE_OPERATOR`          | Compose operator (`incus`, `podman`, `docker`)        |
+| `-P`, `--project-directory <dir>` | `OCTOCOMPOSE_PROJECT_DIRECTORY` | Specify an alternate working directory                |
 
 For `octoctl octo ...` subcommands that accept `--target`/`--operator`, you may
 pass them either before `octo` or after the subcommand (passing both with

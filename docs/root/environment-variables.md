@@ -21,7 +21,7 @@ leafwiki_last_author_id: system
 | Variable                              | Equivalent flag             | Description                                                                                                                 |
 | ------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `OCTOCOMPOSE_TARGET`                  | `-t`, `--target`            | Target name (`<name>` or `<name>@<operator>`); defaults to `default`                                                        |
-| `OCTOCOMPOSE_OPERATOR`                | `-o`, `--operator`          | Compose operator (`incus`, `nerdctl`, `podman`, `docker`)                                                                   |
+| `OCTOCOMPOSE_OPERATOR`                | `-o`, `--operator`          | Compose operator (`incus`, `podman`, `docker`)                                                                              |
 | `OCTOCOMPOSE_PROJECT_DIRECTORY`       | `-P`, `--project-directory` | Specify an alternate working directory                                                                                      |
 | `OCTOCOMPOSE_CACHE_DIR`               | `--cache-dir`               | Override local Git chart cache directory (default: `<UserCacheDir>/octocompose/repos`)                                      |
 | `OCTOCOMPOSE_AGE_KEY`                 | -                           | Raw `AGE-SECRET-KEY-...` identity for decrypting `.age` secrets (highest precedence, useful in CI)                          |
@@ -38,9 +38,8 @@ Each built-in operator honors its engine's standard environment variables. When
 set, these **take precedence over** the target var files stored under
 `octocompose/targets/<name>@<operator>/<var>`.
 
-| Operator  | Environment variable(s)                     | Overrides target var file |
-| --------- | ------------------------------------------- | ------------------------- |
-| `incus`   | `INCUS_REMOTE`                              | `remote`                  |
-| `nerdctl` | `NERDCTL_NAMESPACE`, `CONTAINERD_NAMESPACE` | `namespace`               |
-| `podman`  | `CONTAINER_CONNECTION`, `CONTAINER_HOST`    | `connection`              |
-| `docker`  | `DOCKER_CONTEXT`, `DOCKER_HOST`             | `context`                 |
+| Operator | Environment variable(s)                  | Overrides target var file |
+| -------- | ---------------------------------------- | ------------------------- |
+| `incus`  | `INCUS_REMOTE`                           | `remote`                  |
+| `podman` | `CONTAINER_CONNECTION`, `CONTAINER_HOST` | `connection`              |
+| `docker` | `DOCKER_CONTEXT`, `DOCKER_HOST`          | `context`                 |

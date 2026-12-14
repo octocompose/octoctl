@@ -20,7 +20,6 @@ leafwiki_last_author_id: system
 
 - At least one supported Compose runtime installed and reachable:
   - `incus-compose` (preferred when available)
-  - `nerdctl` (`nerdctl compose`)
   - `podman` (`podman compose`)
   - `docker` (`docker compose`)
 

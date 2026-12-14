@@ -45,15 +45,15 @@ Read the design docs before making architectural changes:
 
 Core boundaries:
 
-- **Compose runtimes only**: OctoCompose targets Docker, Podman, `nerdctl`, and
+- **Compose runtimes only**: OctoCompose targets Docker, Podman, and
   `incus-compose`. Do not add Kubernetes or baremetal orchestration.
 - **Compose Spec compatibility**: Keep generated Compose output valid and place
   OctoCompose extensions under `x-octocompose`.
 - **CUE charts, YAML user configs**: Charts are authored in CUE (`cue.mod/`);
   end users write standard Compose files (`compose.yaml`, `docker-compose.yaml`,
   or `compose.cue`) with optional `<stem>.<operator>.<ext>` overlays.
-- **Batteries included**: All Compose operators (`incus`, `nerdctl`, `podman`,
-  `docker`) and common validation/health tools are compiled into `octoctl`;
+- **Batteries included**: All Compose operators (`incus`, `podman`, `docker`)
+  and common validation/health tools are compiled into `octoctl`;
   external tool plugins use `$PATH` or OCI images.
 - **Secrets and trust**: Use `age` for Git-friendly encrypted secrets (`.age`
   auto-detection) with optional Vault precedence, and Git + SSH signatures with
@@ -81,7 +81,7 @@ octoctl/
     trust/              # SSH signer store, commit verification, trust chain, GitHub import
     render/             # CUE unification, path normalization, secret materialization, chart validation
     octo/               # Engine, target/operator resolution, exec, target vars (render step injected by cmd)
-    operator/           # Operator interface + incus/nerdctl/podman/docker drivers
+    operator/           # Operator interface + incus/podman/docker drivers
     publish/            # Chart push/merge/version/revoke pipelines: validation, immutability, signed commits, PRs
     initx/              # Init flows: deployment init, targets, chart/repo scaffolding, value prompts
     upgrade/            # Stepped chart upgrades with preflight rendering and rollback
@@ -290,7 +290,7 @@ verifyTag helper".
 
 Generated Compose output should be valid against the Compose Specification and
 match target compose engines (`docker compose`, `podman compose`,
-`nerdctl compose`, `incus-compose`) where possible.
+`incus-compose`) where possible.
 
 - Keep OctoCompose-specific metadata under `x-octocompose`.
 - Preserve engine-specific extensions (such as `x-incus`) when rendering for

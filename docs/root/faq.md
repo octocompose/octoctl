@@ -16,30 +16,16 @@ leafwiki_last_author_id: system
 
 # FAQ
 
-## Does `depends_on: condition: service_healthy` work on every engine?
+## Does `depends_on: condition: service_healthy` work on every operator?
 
-No. Support depends on the Compose implementation behind each operator, not on
-the engine alone:
-
-| Operator  | Compose implementation | `service_healthy` honored? |
-| --------- | ---------------------- | -------------------------- |
-| `docker`  | `docker compose` v2    | Yes                        |
-| `podman`  | `podman-compose`       | Yes                        |
-| `incus`   | `incus-compose`        | Yes, via a sidecar         |
-| `nerdctl` | `nerdctl compose`      | **No**                     |
-
-`nerdctl compose` does not implement container healthchecks yet (tracked
-upstream in
-[containerd/nerdctl#4157](https://github.com/containerd/nerdctl/issues/4157)).
-It prints `Ignoring: service X: [HealthCheck]` and
-`Ignoring: depends_on: Y: condition service_healthy` and only preserves start
-ordering (equivalent to `service_started`). This applies to all current nerdctl
-releases, including 2.x.
+Yes. `docker compose` and `podman compose` implement it directly, and
+`incus-compose` honors it through a sidecar. Support depends on the Compose
+implementation behind each operator, not on the engine alone, so verify a new
+operator before chart authors rely on it.
 
 **Chart guidance:** always declare an explicit `healthcheck` on services that
-others depend on with `service_healthy`. Under nerdctl the healthcheck is
-ignored (harmless); under docker, podman, and incus it is what makes the
-dependency wait actually work.
+others depend on with `service_healthy`. It is what makes the dependency wait
+actually work, and it is harmless where the engine would ignore it.
 
 ## Why not rely on the image's built-in `HEALTHCHECK` (`disable: false`)?
 
@@ -50,12 +36,6 @@ Docker inherits a Dockerfile `HEALTHCHECK` when the compose service has none.
 `dependency failed to start: container X has no healthcheck configured`. Some
 images (e.g. the Immich postgres image) ship no `HEALTHCHECK` at all. Declare
 the `test` explicitly in the chart.
-
-## Why CMD-SHELL form for healthcheck tests?
-
-nerdctl does not support the exec form (`test: ["CMD", "..."]`); it warns
-`CMD exec form is not supported, converting to CMD-SHELL`. Use a plain string
-(`test: "immich-healthcheck"`), which every engine accepts as CMD-SHELL.
 
 ## Why does the machine-learning healthcheck need a long `start_period`?
 
