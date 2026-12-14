@@ -1,7 +1,7 @@
 ---
 date: "2026-12-14T17:34:00Z"
 dateCreated: "2026-12-14T17:34:00Z"
-description: Part III of the OctoCompose control-plane spec: multi-tier topology, settings delegation and discovery, event-driven Git scaling, the age key hierarchy, and disaster handling.
+description: "Part III of the OctoCompose control-plane spec: multi-tier topology, settings delegation and discovery, event-driven Git scaling, the age key hierarchy, and disaster handling."
 editor: markdown
 published: true
 tags: []

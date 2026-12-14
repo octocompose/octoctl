@@ -1,7 +1,7 @@
 ---
 date: "2026-12-14T17:34:00Z"
 dateCreated: "2026-12-14T17:34:00Z"
-description: Part II of the OctoCompose control-plane spec: one SSH key mechanism, the OpenSSH front door, tokens out, the edge cases that come with it, and post-quantum secrets.
+description: "Part II of the OctoCompose control-plane spec: one SSH key mechanism, the OpenSSH front door, tokens out, the edge cases that come with it, and post-quantum secrets."
 editor: markdown
 published: true
 tags: []

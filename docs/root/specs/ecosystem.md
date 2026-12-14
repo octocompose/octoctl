@@ -1,7 +1,7 @@
 ---
 date: "2026-12-14T17:34:00Z"
 dateCreated: "2026-12-14T17:34:00Z"
-description: Part I of the OctoCompose control-plane spec: the four constitution rules, the parts, the API shape, octohost as one daemon, scaling, and the build order.
+description: "Part I of the OctoCompose control-plane spec: the four constitution rules, the parts, the API shape, octohost as one daemon, scaling, and the build order."
 editor: markdown
 published: true
 tags: []

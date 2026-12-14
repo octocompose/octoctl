@@ -1,7 +1,7 @@
 ---
 date: "2026-12-08T17:00:00Z"
 dateCreated: "2026-12-08T17:00:00Z"
-description: Frequently asked questions about engine differences in octoctl: healthchecks, depends_on conditions, and prompt behavior.
+description: "Frequently asked questions about engine differences in octoctl: healthchecks, depends_on conditions, and prompt behavior."
 editor: markdown
 published: true
 tags: []
