@@ -372,13 +372,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	}
 
 	newStepEngine := func() *octo.Engine {
-		e := octo.NewEngine(eng.Cwd, []string{"up", "-d", "--remove-orphans"})
-		e.In = eng.In
-		e.Out = eng.Out
-		e.Err = eng.Err
-		e.GlobalConfigPath = eng.GlobalConfigPath
+		e := eng.Clone(eng.Cwd, []string{"up", "-d", "--remove-orphans"})
 		e.CacheDir = opts.CacheDir
-		e.RenderFunc = eng.RenderFunc
 
 		return e
 	}

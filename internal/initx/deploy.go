@@ -131,11 +131,7 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		return err
 	}
 
-	destEng := octo.NewEngine(workDir, nil)
-	destEng.In = eng.In
-	destEng.Out = eng.Out
-	destEng.Err = eng.Err
-	destEng.GlobalConfigPath = eng.GlobalConfigPath
+	destEng := eng.Clone(workDir, nil)
 
 	op, target, err := resolveInitOperator(ctx, eng, destEng, globalCfg, targetName, explicitOp)
 	if err != nil {
@@ -325,11 +321,7 @@ func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) error {
 		workDir = scratch
 	}
 
-	destEng := octo.NewEngine(workDir, nil)
-	destEng.In = eng.In
-	destEng.Out = eng.Out
-	destEng.Err = eng.Err
-	destEng.GlobalConfigPath = eng.GlobalConfigPath
+	destEng := eng.Clone(workDir, nil)
 
 	globalCfg, err := config.LoadGlobal(eng.GlobalConfigPath)
 	if err != nil {
@@ -697,11 +689,7 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 		workDir = scratch
 	}
 
-	destEng := octo.NewEngine(workDir, nil)
-	destEng.In = eng.In
-	destEng.Out = eng.Out
-	destEng.Err = eng.Err
-	destEng.GlobalConfigPath = eng.GlobalConfigPath
+	destEng := eng.Clone(workDir, nil)
 
 	_, target, err := resolveInitOperator(ctx, eng, destEng, globalCfg, targetName, explicitOp)
 	if err != nil {

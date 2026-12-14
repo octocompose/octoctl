@@ -109,6 +109,23 @@ func NewEngine(cwd string, args []string) *Engine {
 	}
 }
 
+// Clone returns an engine for another working directory and argv, carrying the
+// process-wide settings of e and dropping the state of the run it came from.
+func (e *Engine) Clone(cwd string, args []string) *Engine {
+	return &Engine{
+		Cwd:              cwd,
+		Args:             args,
+		In:               e.In,
+		Out:              e.Out,
+		Err:              e.Err,
+		GlobalConfigPath: e.GlobalConfigPath,
+		CacheDir:         e.CacheDir,
+		RenderFunc:       e.RenderFunc,
+		before:           make(map[Class]HookFunc),
+		after:            make(map[Class]HookFunc),
+	}
+}
+
 // AddBefore chains fn to run before class in FIFO order; a non-nil error aborts.
 func (e *Engine) AddBefore(class Class, fn HookFunc) {
 	prev := e.before[class]

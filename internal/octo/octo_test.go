@@ -503,6 +503,51 @@ func TestPromptLine(t *testing.T) {
 	require.Equal(t, `values.transcoding ("cpu"|"nvenc"|"vaapi") [cpu]: `, out.String())
 }
 
+func TestCloneLeavesTheParentUntouched(t *testing.T) {
+	cwd := t.TempDir()
+	eng := octo.NewEngine(cwd, []string{"up"})
+	eng.CacheDir = filepath.Join(cwd, "cache")
+	eng.SetEnvSecrets(map[string]string{"OCTO_TEST_CLONE_SECRET": "from-parent"})
+
+	parentHookRan := false
+	eng.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
+		parentHookRan = true
+		return nil
+	})
+
+	clone := eng.Clone(cwd, []string{"up", "-d"})
+	require.Equal(t, cwd, clone.Cwd)
+	require.Equal(t, []string{"up", "-d"}, clone.Args)
+	require.Equal(t, eng.CacheDir, clone.CacheDir)
+	require.Same(t, eng.In, clone.In)
+	require.Same(t, eng.Out, clone.Out)
+	require.Same(t, eng.Err, clone.Err)
+
+	var cloneHookRan bool
+	clone.BuildDir = filepath.Join(cwd, "staging")
+	clone.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
+		cloneHookRan = true
+		return nil
+	})
+	require.Empty(t, eng.BuildDir)
+	require.NoError(t, clone.Before(context.Background(), octo.ClassDeploy, "default@incus", "up"))
+	require.True(t, cloneHookRan)
+	require.False(t, parentHookRan)
+
+	// The parent's decrypted secrets reach a subprocess; the clone starts empty.
+	var parentOut bytes.Buffer
+	eng.Out = &parentOut
+	err := eng.Exec(context.Background(), cwd, nil, "sh", "-c", `printf %s "$OCTO_TEST_CLONE_SECRET"`)
+	require.NoError(t, err)
+	require.Equal(t, "from-parent", parentOut.String())
+
+	var cloneOut bytes.Buffer
+	clone.Out = &cloneOut
+	err = clone.Exec(context.Background(), cwd, nil, "sh", "-c", `printf %s "$OCTO_TEST_CLONE_SECRET"`)
+	require.NoError(t, err)
+	require.Empty(t, cloneOut.String())
+}
+
 // testRender wires render.Build as the engine's render step, mirroring cmd.
 func testRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult, error) {
 	res, err := render.Build(ctx, render.Options{
