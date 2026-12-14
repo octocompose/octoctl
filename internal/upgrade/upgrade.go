@@ -48,12 +48,13 @@ type chartPlan struct {
 // up succeeds. Any failure restores pins and signers and redeploys the restored build.
 func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	curRes, err := render.Build(ctx, render.Options{
-		Cwd:              eng.Cwd,
-		Target:           opts.Target,
-		GlobalConfigPath: eng.GlobalConfigPath,
-		ContextResolver:  opts.ContextResolver,
-		CacheDir:         opts.CacheDir,
-		DryRun:           true,
+		Cwd:               eng.Cwd,
+		Target:            opts.Target,
+		GlobalConfigPath:  eng.GlobalConfigPath,
+		ContextResolver:   opts.ContextResolver,
+		CacheDir:          opts.CacheDir,
+		RuntimeExtensions: eng.RuntimeExtensions,
+		DryRun:            true,
 	})
 	if err != nil {
 		return fmt.Errorf("evaluating current deployment: %w", err)
@@ -245,13 +246,14 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			}
 
 			_, preflightErr := render.Build(ctx, render.Options{
-				Cwd:              eng.Cwd,
-				Target:           opts.Target,
-				GlobalConfigPath: eng.GlobalConfigPath,
-				ContextResolver:  opts.ContextResolver,
-				CacheDir:         opts.CacheDir,
-				ChartDirs:        map[string]string{p.chart.Ref: chartDirAt(rp, p, step)},
-				DryRun:           true,
+				Cwd:               eng.Cwd,
+				Target:            opts.Target,
+				GlobalConfigPath:  eng.GlobalConfigPath,
+				ContextResolver:   opts.ContextResolver,
+				CacheDir:          opts.CacheDir,
+				ChartDirs:         map[string]string{p.chart.Ref: chartDirAt(rp, p, step)},
+				DryRun:            true,
+				RuntimeExtensions: eng.RuntimeExtensions,
 			})
 			if preflightErr != nil {
 				if len(plans) == 1 {
@@ -278,13 +280,14 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		finalDirs[p.chart.Ref] = chartDirAt(repos[p.ref.Repo], p, finalVersions[p])
 	}
 	finalRes, err := render.Build(ctx, render.Options{
-		Cwd:              eng.Cwd,
-		Target:           opts.Target,
-		GlobalConfigPath: eng.GlobalConfigPath,
-		ContextResolver:  opts.ContextResolver,
-		CacheDir:         opts.CacheDir,
-		ChartDirs:        finalDirs,
-		DryRun:           true,
+		Cwd:               eng.Cwd,
+		Target:            opts.Target,
+		GlobalConfigPath:  eng.GlobalConfigPath,
+		ContextResolver:   opts.ContextResolver,
+		CacheDir:          opts.CacheDir,
+		ChartDirs:         finalDirs,
+		DryRun:            true,
+		RuntimeExtensions: eng.RuntimeExtensions,
 	})
 	if err != nil {
 		return fmt.Errorf("preflight render failed for the fully upgraded combination: %w", err)

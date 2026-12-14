@@ -38,7 +38,7 @@ var packageAllowlist = []string{"README.md", "config.json"}
 // each <semver>/r<N> version dir declares package ver and validates as a chart
 // dir, and every entry under a package is a version dir, package.cue, or an
 // allowlisted non-CUE file. It returns the number of validated version dirs.
-func ValidatePackages(moduleRoot string) (int, error) {
+func ValidatePackages(moduleRoot string, runtimeExtensions []string) (int, error) {
 	packagesRoot := filepath.Join(moduleRoot, filepath.FromSlash(shared.PackagesDir))
 	rootEntries, err := os.ReadDir(packagesRoot)
 	if err != nil {
@@ -59,7 +59,7 @@ func ValidatePackages(moduleRoot string) (int, error) {
 		}
 		for _, e := range entries {
 			if !e.IsDir() && e.Name() == "package.cue" {
-				n, err := validatePackageDir(moduleRoot, dir)
+				n, err := validatePackageDir(moduleRoot, dir, runtimeExtensions)
 				if err != nil {
 					return err
 				}
@@ -92,7 +92,7 @@ func ValidatePackages(moduleRoot string) (int, error) {
 
 // validatePackageDir validates one package dir and returns its number
 // of version dirs.
-func validatePackageDir(moduleRoot string, pkgDir string) (int, error) {
+func validatePackageDir(moduleRoot string, pkgDir string, runtimeExtensions []string) (int, error) {
 	rel := func(dir string) string {
 		out, err := filepath.Rel(moduleRoot, dir)
 		if err != nil {
@@ -131,7 +131,7 @@ func validatePackageDir(moduleRoot string, pkgDir string) (int, error) {
 					continue
 				}
 				verDir := filepath.Join(full, fmt.Sprintf("r%d", v.Revision))
-				err = ValidatePackageVersionDir(verDir)
+				err = ValidatePackageVersionDir(verDir, runtimeExtensions)
 				if err != nil {
 					return 0, fmt.Errorf("package version %s: %w", rel(verDir), err)
 				}
@@ -212,12 +212,12 @@ func LoadPackageVersionDir(verDir string) (cue.Value, error) {
 
 // ValidatePackageVersionDir validates a package <semver>/r<N> dir: every .cue
 // file in it declares package ver, and the dir validates as a chart dir.
-func ValidatePackageVersionDir(verDir string) error {
+func ValidatePackageVersionDir(verDir string, runtimeExtensions []string) error {
 	_, err := LoadPackageVersionDir(verDir)
 	if err != nil {
 		return err
 	}
-	return ValidateChartDir(verDir)
+	return ValidateChartDir(verDir, runtimeExtensions)
 }
 
 // checkCuePackage reports whether file's package clause declares want.

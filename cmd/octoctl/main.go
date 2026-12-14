@@ -49,6 +49,7 @@ func main() {
 
 func run(ctx context.Context, eng *octo.Engine) error {
 	eng.RenderFunc = engineRender
+	eng.RuntimeExtensions = extensions
 
 	completion := completing(eng.Args)
 
@@ -259,12 +260,13 @@ OctoCompose commands:
 // engineRender adapts render.Build to the engine's injected render step.
 func engineRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult, error) {
 	res, err := render.Build(ctx, render.Options{
-		Cwd:              opts.Cwd,
-		Target:           opts.Target,
-		GlobalConfigPath: opts.GlobalConfigPath,
-		CacheDir:         opts.CacheDir,
-		ContextResolver:  opts.ContextResolver,
-		BuildDir:         opts.BuildDir,
+		Cwd:               opts.Cwd,
+		Target:            opts.Target,
+		GlobalConfigPath:  opts.GlobalConfigPath,
+		CacheDir:          opts.CacheDir,
+		ContextResolver:   opts.ContextResolver,
+		BuildDir:          opts.BuildDir,
+		RuntimeExtensions: opts.RuntimeExtensions,
 	})
 	if err != nil {
 		return octo.RenderResult{}, err

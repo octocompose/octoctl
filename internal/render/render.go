@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"cuelang.org/go/cue"
@@ -56,6 +57,9 @@ type Options struct {
 	// ChartDirs overrides the checkout directory per chart ref (preflight renders).
 	ChartDirs       map[string]string
 	IdentityOptions *secrets.IdentityOptions
+	// RuntimeExtensions names the extensions the running octoctl was built
+	// with; charts read them through octoctl.extensions and @hasExtension.
+	RuntimeExtensions []string
 	// BuildDir is an existing directory to write the build under; empty means
 	// the live builds/<target> dir, which is repaired before the write.
 	BuildDir string
@@ -158,7 +162,7 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 	var chartInfos []Chart
 	decls := make([]lifecycle, 0, len(specs)+1)
 	if len(specs) > 0 {
-		loaded, loadErr := loadCharts(ctx, cueCtx, cwd, opts.Target, specs, operator, opts.CacheDir, opts.ChartDirs, effectiveOctoctl.Repos.Rewrite)
+		loaded, loadErr := loadCharts(ctx, cueCtx, cwd, opts.Target, specs, operator, opts.CacheDir, opts.ChartDirs, effectiveOctoctl.Repos.Rewrite, opts.RuntimeExtensions)
 		if loadErr != nil {
 			return Result{}, loadErr
 		}
@@ -168,6 +172,7 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 			if lc.spec.HasValues {
 				inst = inst.FillPath(cue.ParsePath("values"), lc.spec.Values)
 			}
+			inst = inst.FillPath(cue.ParsePath("octoctl.extensions"), opts.RuntimeExtensions)
 			err = inst.Validate(cue.Concrete(true))
 			if err != nil {
 				return Result{}, fmt.Errorf("validating chart instance %s: %w", lc.spec.Ref, err)
@@ -563,6 +568,7 @@ func loadCharts(
 	cacheDir string,
 	chartDirs map[string]string,
 	repoRewrites map[string]string,
+	runtimeExtensions []string,
 ) ([]loadedChart, error) {
 	out := make([]loadedChart, len(specs))
 
@@ -578,7 +584,7 @@ func loadCharts(
 	for i, spec := range specs {
 		dir, ok := chartDirs[spec.Ref]
 		if ok {
-			val, err := LoadChartDir(cueCtx, dir, operator, spec.Extensions)
+			val, err := LoadChartDir(cueCtx, dir, operator, spec.Extensions, runtimeExtensions)
 			if err != nil {
 				return nil, err
 			}
@@ -592,7 +598,7 @@ func loadCharts(
 				chartDir = filepath.Join(cwd, spec.Ref)
 			}
 			chartDir = filepath.Clean(chartDir)
-			val, err := LoadChartDir(cueCtx, chartDir, operator, spec.Extensions)
+			val, err := LoadChartDir(cueCtx, chartDir, operator, spec.Extensions, runtimeExtensions)
 			if err != nil {
 				return nil, err
 			}
@@ -689,7 +695,7 @@ func loadCharts(
 
 			for _, rs := range group {
 				dir := filepath.Join(repoDir, filepath.FromSlash(rs.chartRel))
-				val, err := LoadChartDir(cueCtx, dir, operator, specs[rs.idx].Extensions)
+				val, err := LoadChartDir(cueCtx, dir, operator, specs[rs.idx].Extensions, runtimeExtensions)
 				if err != nil {
 					return nil, err
 				}
@@ -770,19 +776,50 @@ func DiscoverExtensions(chartDir string) ([]string, error) {
 	return discovered, nil
 }
 
-// LoadChartDir loads a chart directory and any enabled extensions in a single CUE instance.
-func LoadChartDir(cueCtx *cue.Context, chartDir string, operator string, extensions []string) (cue.Value, error) {
+// LoadChartDir loads a chart directory and any enabled extensions in a single
+// CUE instance, leaving out files gated on a runtime extension octoctl lacks.
+func LoadChartDir(cueCtx *cue.Context, chartDir string, operator string, extensions []string, runtimeExtensions []string) (cue.Value, error) {
 	var loadArgs []string
 	var tagFiles []string
 
-	if len(extensions) == 0 {
-		baseFiles, err := dirCUEFiles(chartDir)
-		if err != nil {
-			return cue.Value{}, fmt.Errorf("loading chart %s: %w", chartDir, err)
+	seenFiles := make(map[string]bool)
+	addDir := func(relDir string) error {
+		absDir := chartDir
+		if relDir != "" {
+			absDir = filepath.Join(chartDir, filepath.FromSlash(relDir))
 		}
-		loadArgs = []string{"."}
-		tagFiles = baseFiles
-	} else {
+		files, err := dirCUEFiles(absDir)
+		if err != nil {
+			return err
+		}
+		for _, abs := range files {
+			rel, err := filepath.Rel(chartDir, abs)
+			if err != nil {
+				return err
+			}
+			if seenFiles[rel] {
+				continue
+			}
+			seenFiles[rel] = true
+			gated, err := gatedFile(abs, runtimeExtensions)
+			if err != nil {
+				return err
+			}
+			if gated {
+				continue
+			}
+			loadArgs = append(loadArgs, rel)
+			tagFiles = append(tagFiles, abs)
+		}
+		return nil
+	}
+
+	err := addDir("")
+	if err != nil {
+		return cue.Value{}, fmt.Errorf("loading chart %s: %w", chartDir, err)
+	}
+
+	if len(extensions) > 0 {
 		discovered, err := DiscoverExtensions(chartDir)
 		if err != nil {
 			return cue.Value{}, err
@@ -807,35 +844,6 @@ func LoadChartDir(cueCtx *cue.Context, chartDir string, operator string, extensi
 			}
 		}
 
-		seenFiles := make(map[string]bool)
-		addDir := func(relDir string) error {
-			absDir := chartDir
-			if relDir != "" {
-				absDir = filepath.Join(chartDir, filepath.FromSlash(relDir))
-			}
-			files, err := dirCUEFiles(absDir)
-			if err != nil {
-				return err
-			}
-			for _, abs := range files {
-				rel, err := filepath.Rel(chartDir, abs)
-				if err != nil {
-					return err
-				}
-				if seenFiles[rel] {
-					continue
-				}
-				seenFiles[rel] = true
-				loadArgs = append(loadArgs, rel)
-				tagFiles = append(tagFiles, abs)
-			}
-			return nil
-		}
-
-		err = addDir("")
-		if err != nil {
-			return cue.Value{}, fmt.Errorf("loading chart %s: %w", chartDir, err)
-		}
 		err = addDir("extensions")
 		if err != nil {
 			return cue.Value{}, fmt.Errorf("loading chart %s: %w", chartDir, err)
@@ -853,6 +861,10 @@ func LoadChartDir(cueCtx *cue.Context, chartDir string, operator string, extensi
 		}
 	}
 
+	if len(loadArgs) == 0 {
+		return cue.Value{}, fmt.Errorf("loading chart %s: no CUE file to load", chartDir)
+	}
+
 	insts := load.Instances(loadArgs, &load.Config{
 		Dir:  chartDir,
 		Tags: activeTags(tagFiles, operator),
@@ -865,12 +877,70 @@ func LoadChartDir(cueCtx *cue.Context, chartDir string, operator string, extensi
 	}
 
 	val := cueCtx.BuildInstance(insts[0])
-	err := val.Err()
+	err = val.Err()
 	if err != nil {
 		return cue.Value{}, fmt.Errorf("building chart %s: %w", chartDir, err)
 	}
 
 	return val, nil
+}
+
+// hasExtensionAttr is the file attribute a chart gates a whole file on.
+const hasExtensionAttr = "hasExtension"
+
+// gatedFile reports whether path must stay out of the instance: its
+// @hasExtension attributes name extensions this binary was not built with.
+func gatedFile(path string, runtimeExtensions []string) (bool, error) {
+	file, err := parser.ParseFile(path, nil)
+	if err != nil {
+		return false, err
+	}
+
+	// A file attribute sits in file.Decls; CUE cannot drop a field, so the
+	// same attribute on one is a chart error rather than a silent no-op.
+	fileAttrs := make(map[*ast.Attribute]bool, len(file.Decls))
+	for _, decl := range file.Decls {
+		attr, ok := decl.(*ast.Attribute)
+		if ok {
+			fileAttrs[attr] = true
+		}
+	}
+
+	built := make(map[string]bool, len(runtimeExtensions))
+	for _, name := range runtimeExtensions {
+		built[name] = true
+	}
+
+	var gated bool
+	var attrsErr error
+	ast.Walk(file, func(n ast.Node) bool {
+		attr, ok := n.(*ast.Attribute)
+		if !ok {
+			return true
+		}
+		key, body := attr.Split()
+		if key != hasExtensionAttr {
+			return true
+		}
+		if !fileAttrs[attr] {
+			attrsErr = fmt.Errorf("%s: @%s gates a whole file, not a field", path, hasExtensionAttr)
+			return false
+		}
+		name, err := strconv.Unquote(strings.TrimSpace(body))
+		if err != nil {
+			attrsErr = fmt.Errorf("%s: @%s(%s): %w", path, hasExtensionAttr, body, err)
+			return false
+		}
+		if !built[name] {
+			gated = true
+		}
+		return true
+	}, nil)
+	if attrsErr != nil {
+		return false, attrsErr
+	}
+
+	return gated, nil
 }
 
 func dirCUEFiles(dir string) ([]string, error) {

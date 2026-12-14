@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"cuelang.org/go/cue"
+	"cuelang.org/go/cue/cuecontext"
 	"filippo.io/age"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
@@ -1794,4 +1796,217 @@ services:
 	require.NotContains(t, out, "include:")
 	require.Contains(t, out, "prometheus:")
 	require.Contains(t, out, filepath.Join(cwd, "prom.yml")+":/etc/prometheus/prometheus.yml:ro")
+}
+
+// runtimeChart writes a standalone chart whose forge service appears only when
+// the rendering octoctl carries the "forge" runtime extension.
+func runtimeChart(t *testing.T, dir string) string {
+	t.Helper()
+
+	writeFile(t, filepath.Join(dir, "chart.cue"), `
+package forge
+
+import "list"
+
+meta: name: "forge"
+
+octoctl: extensions: *[] | [...string]
+
+values: domain: string | *"forge.example.com"
+
+services: web: image: "example.com/web:1"
+
+if list.Contains(octoctl.extensions, "forge") {
+	services: forge: {
+		image:       "example.com/forge:1"
+		environment: FORGE_DOMAIN: values.domain
+	}
+}
+`)
+	return dir
+}
+
+func TestBuildRuntimeExtensions(t *testing.T) {
+	base := t.TempDir()
+	chartDir := runtimeChart(t, filepath.Join(base, "chart"))
+
+	deployDir := filepath.Join(base, "deploy")
+	writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
+name: runtime-app
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+`)
+
+	// An octoctl built with the name renders the gated service, and the
+	// handshake itself never reaches the Compose output.
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:               deployDir,
+		Target:            "default@docker",
+		DryRun:            true,
+		RuntimeExtensions: []string{"forge"},
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(res.YAML), "example.com/forge:1")
+	require.Contains(t, string(res.YAML), "FORGE_DOMAIN: forge.example.com")
+	require.NotContains(t, string(res.YAML), "octoctl")
+	require.NotContains(t, string(res.YAML), "extensions")
+
+	// An octoctl without it renders the chart without the gated service, and
+	// still without an error: the chart declares the *[] default.
+	plain, err := render.Build(context.Background(), render.Options{
+		Cwd:    deployDir,
+		Target: "default@docker",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(plain.YAML), "example.com/web:1")
+	require.NotContains(t, string(plain.YAML), "example.com/forge")
+
+	// A name octoctl does not carry is not the same as no name at all.
+	other, err := render.Build(context.Background(), render.Options{
+		Cwd:               deployDir,
+		Target:            "default@docker",
+		DryRun:            true,
+		RuntimeExtensions: []string{"another-name"},
+	})
+	require.NoError(t, err)
+	require.NotContains(t, string(other.YAML), "example.com/forge")
+}
+
+func TestBuildRuntimeExtensionDeadKey(t *testing.T) {
+	base := t.TempDir()
+	chartDir := filepath.Join(base, "chart")
+	writeFile(t, filepath.Join(chartDir, "chart.cue"), `
+package deadkey
+
+meta: name: "deadkey"
+
+octoctl: operator: "incus"
+
+services: web: image: "example.com/web:1"
+`)
+
+	deployDir := filepath.Join(base, "deploy")
+	writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
+name: dead-key
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+`)
+
+	// #Octoctl is shared with the user side, so a chart can write any of its
+	// fields; liftCompose copies only the Compose keys, so this one is dropped.
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:               deployDir,
+		Target:            "default@docker",
+		DryRun:            true,
+		RuntimeExtensions: []string{"forge"},
+	})
+	require.NoError(t, err)
+	require.NotContains(t, string(res.YAML), "operator")
+	require.NotContains(t, string(res.YAML), "octoctl")
+}
+
+func TestBuildRuntimeExtensionClaim(t *testing.T) {
+	base := t.TempDir()
+	chartDir := filepath.Join(base, "chart")
+	writeFile(t, filepath.Join(chartDir, "chart.cue"), `
+package claim
+
+meta: name: "claim"
+
+octoctl: extensions: ["forge"]
+
+services: web: image: "example.com/web:1"
+`)
+
+	deployDir := filepath.Join(base, "deploy")
+	writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
+name: claimed
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+`)
+
+	// Claiming a name the binary carries is a match, not an override.
+	_, err := render.Build(context.Background(), render.Options{
+		Cwd:               deployDir,
+		Target:            "default@docker",
+		DryRun:            true,
+		RuntimeExtensions: []string{"forge"},
+	})
+	require.NoError(t, err)
+
+	// Claiming a name the binary lacks fails instead of silently rendering.
+	_, err = render.Build(context.Background(), render.Options{
+		Cwd:    deployDir,
+		Target: "default@docker",
+		DryRun: true,
+	})
+	require.ErrorContains(t, err, "incompatible list lengths")
+}
+
+func TestLoadChartDirGatedFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "chart.cue"), `
+package gated
+
+meta: name: "gated"
+
+services: web: image: "example.com/web:1"
+`)
+	writeFile(t, filepath.Join(dir, "forge.cue"), `
+@hasExtension("forge")
+
+package gated
+
+services: forge: image: "example.com/forge:1"
+`)
+
+	withForge, err := render.LoadChartDir(cuecontext.New(), dir, "", nil, []string{"forge"})
+	require.NoError(t, err)
+	require.True(t, withForge.LookupPath(cue.ParsePath("services.forge")).Exists())
+
+	withoutForge, err := render.LoadChartDir(cuecontext.New(), dir, "", nil, nil)
+	require.NoError(t, err)
+	require.False(t, withoutForge.LookupPath(cue.ParsePath("services.forge")).Exists())
+	require.True(t, withoutForge.LookupPath(cue.ParsePath("services.web")).Exists())
+
+	// A file attribute gates the whole file; the same attribute on a field
+	// cannot be gated, so it is an error rather than silence.
+	writeFile(t, filepath.Join(dir, "misplaced.cue"), `
+package gated
+
+services: web: labels: region: "eu" @hasExtension("forge")
+`)
+	_, err = render.LoadChartDir(cuecontext.New(), dir, "", nil, []string{"forge"})
+	require.ErrorContains(t, err, "@hasExtension gates a whole file, not a field")
+}
+
+func TestValidateChartDirRuntimeExtensions(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "chart.cue"), `
+package optin
+
+meta: name: "optin"
+
+octoctl: extensions: *[] | [...string]
+
+services: web: image: "example.com/web:1"
+`)
+	// Without the gate this file would conflict with chart.cue's meta.name;
+	// the conflict is what shows whether the file was loaded.
+	writeFile(t, filepath.Join(dir, "forge.cue"), `
+@hasExtension("forge")
+
+package optin
+
+meta: name: "forge"
+`)
+
+	require.NoError(t, render.ValidateChartDir(dir, nil))
+
+	err := render.ValidateChartDir(dir, []string{"forge"})
+	require.ErrorContains(t, err, "conflicting values")
 }

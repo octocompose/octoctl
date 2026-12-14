@@ -33,10 +33,11 @@ func ReadCueModulePath(repoRoot string) string {
 	return mod
 }
 
-// ValidateChartDir validates a chart dir's base CUE package plus each extension against it.
-func ValidateChartDir(dir string) error {
+// ValidateChartDir validates a chart dir's base CUE package plus each extension
+// against it, over the files the given runtime extensions leave in.
+func ValidateChartDir(dir string, runtimeExtensions []string) error {
 	cueCtx := cuecontext.New()
-	baseVal, err := LoadChartDir(cueCtx, dir, "", nil)
+	baseVal, err := LoadChartDir(cueCtx, dir, "", nil, runtimeExtensions)
 	if err != nil {
 		return err
 	}
@@ -70,7 +71,7 @@ func ValidateChartDir(dir string) error {
 	}
 
 	for _, ext := range discovered {
-		extVal, loadErr := LoadChartDir(cueCtx, dir, "", []string{ext})
+		extVal, loadErr := LoadChartDir(cueCtx, dir, "", []string{ext}, runtimeExtensions)
 		if loadErr != nil {
 			return fmt.Errorf("validating extension %q: %w", ext, loadErr)
 		}

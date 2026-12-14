@@ -79,6 +79,9 @@ package v1
 		podman?:  [string]: #FeatureContext
 		docker?:  [string]: #FeatureContext
 	}
+	// extensions names the runtime extensions the rendering octoctl was built
+	// with. A chart fills it from octoctl and reads it; a user cannot set it.
+	extensions?: [...string]
 }
 
 // #XTopLevel defines the top-level x-octocompose block in compose.yaml / docker-compose.yaml / compose.cue.
@@ -158,6 +161,9 @@ _check: {
 
 	meta?:            #Meta
 	values?:          {...}
+	// octoctl is the runtime handshake: a chart declares octoctl.extensions
+	// with a *[] default and octoctl fills the list it was built with.
+	octoctl?: #Octoctl
 	// lifecycle declares the phases this chart's deployment runs.
 	lifecycle?: #Lifecycle
 	// candidates names rendered services octoctl init proposes per-service

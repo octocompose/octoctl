@@ -84,7 +84,7 @@ func LocalDir(eng *octo.Engine, dir string) error {
 		return err
 	}
 	for _, verDir := range versionDirs {
-		err = render.ValidateChartDir(verDir)
+		err = render.ValidateChartDir(verDir, eng.RuntimeExtensions)
 		if err != nil {
 			rel, relErr := filepath.Rel(moduleRoot, verDir)
 			if relErr != nil {
@@ -94,7 +94,7 @@ func LocalDir(eng *octo.Engine, dir string) error {
 		}
 	}
 
-	libVersions, err := render.ValidatePackages(moduleRoot)
+	libVersions, err := render.ValidatePackages(moduleRoot, eng.RuntimeExtensions)
 	if err != nil {
 		return err
 	}
@@ -154,7 +154,7 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 			return err
 		}
 		for _, dir := range versionDirs {
-			err = render.ValidateChartDir(filepath.Join(repoDir, filepath.FromSlash(dir)))
+			err = render.ValidateChartDir(filepath.Join(repoDir, filepath.FromSlash(dir)), eng.RuntimeExtensions)
 			if err != nil {
 				return fmt.Errorf("chart version %s at %s: %w", dir, git.ShortRev(headRev), err)
 			}
@@ -173,7 +173,7 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 		return err
 	}
 
-	libVersions, err := render.ValidatePackages(filepath.Join(repoDir, filepath.FromSlash(modPrefix)))
+	libVersions, err := render.ValidatePackages(filepath.Join(repoDir, filepath.FromSlash(modPrefix)), eng.RuntimeExtensions)
 	if err != nil {
 		return fmt.Errorf("validating packages at %s: %w", git.ShortRev(headRev), err)
 	}

@@ -64,11 +64,12 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 						}
 
 						res, err := render.Build(ctx, render.Options{
-							Cwd:              eng.Cwd,
-							Target:           target,
-							GlobalConfigPath: eng.GlobalConfigPath,
-							ContextResolver:  op.ContextName,
-							DryRun:           true,
+							Cwd:               eng.Cwd,
+							Target:            target,
+							GlobalConfigPath:  eng.GlobalConfigPath,
+							ContextResolver:   op.ContextName,
+							DryRun:            true,
+							RuntimeExtensions: eng.RuntimeExtensions,
 						})
 						if err != nil {
 							return err
@@ -104,11 +105,12 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 						}
 
 						res, err := render.Build(ctx, render.Options{
-							Cwd:              eng.Cwd,
-							Target:           target,
-							GlobalConfigPath: eng.GlobalConfigPath,
-							ContextResolver:  op.ContextName,
-							DryRun:           true,
+							Cwd:               eng.Cwd,
+							Target:            target,
+							GlobalConfigPath:  eng.GlobalConfigPath,
+							ContextResolver:   op.ContextName,
+							DryRun:            true,
+							RuntimeExtensions: eng.RuntimeExtensions,
 						})
 						if err != nil {
 							return err
@@ -129,11 +131,12 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 						}
 
 						res, err := render.Build(ctx, render.Options{
-							Cwd:              eng.Cwd,
-							Target:           target,
-							GlobalConfigPath: eng.GlobalConfigPath,
-							ContextResolver:  op.ContextName,
-							DryRun:           true,
+							Cwd:               eng.Cwd,
+							Target:            target,
+							GlobalConfigPath:  eng.GlobalConfigPath,
+							ContextResolver:   op.ContextName,
+							DryRun:            true,
+							RuntimeExtensions: eng.RuntimeExtensions,
 						})
 						if err != nil {
 							return err

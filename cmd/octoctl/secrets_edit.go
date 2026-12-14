@@ -129,11 +129,12 @@ func secretsEditCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 
 			create := cmd.Bool("create")
 			res, renderErr := render.Build(ctx, render.Options{
-				Cwd:              eng.Cwd,
-				Target:           fullTarget,
-				GlobalConfigPath: eng.GlobalConfigPath,
-				ContextResolver:  op.ContextName,
-				DryRun:           true,
+				Cwd:               eng.Cwd,
+				Target:            fullTarget,
+				GlobalConfigPath:  eng.GlobalConfigPath,
+				ContextResolver:   op.ContextName,
+				DryRun:            true,
+				RuntimeExtensions: eng.RuntimeExtensions,
 			})
 			var composeYAML []byte
 			if renderErr != nil {

@@ -301,7 +301,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 
 	for _, relDir := range newApps {
 		appDir := filepath.Join(workDir, filepath.FromSlash(relDir))
-		err = render.ValidateChartDir(appDir)
+		err = render.ValidateChartDir(appDir, eng.RuntimeExtensions)
 		if err != nil {
 			return fmt.Errorf("validating CUE in %s: %w", relDir, err)
 		}
@@ -320,12 +320,12 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		return err
 	}
 	if len(pkgChanges) > 0 {
-		err = validatePackageChanges(workDir, modPrefix, pkgChanges)
+		err = validatePackageChanges(workDir, modPrefix, pkgChanges, eng.RuntimeExtensions)
 		if err != nil {
 			return err
 		}
 
-		err = validateAllApps(workDir, modPrefix)
+		err = validateAllApps(workDir, modPrefix, eng.RuntimeExtensions)
 		if err != nil {
 			return fmt.Errorf("validating apps/ after package update: %w", err)
 		}
@@ -657,7 +657,7 @@ func parseReleaseEntry(path string, modPrefix string) (string, git.Version, bool
 // allowlisted non-CUE file. A deleted entry whose package no longer holds a
 // package.cue is allowed: a retiring package has no manifest left to check,
 // and broken importers are caught by validateAllApps.
-func validatePackageChanges(workDir string, modPrefix string, changes []diffEntry) error {
+func validatePackageChanges(workDir string, modPrefix string, changes []diffEntry, runtimeExtensions []string) error {
 	packagesRoot := filepath.Join(workDir, filepath.FromSlash(git.PrefixPath(modPrefix, shared.PackagesDir)))
 	rootRel := func(dir string) string {
 		out, err := filepath.Rel(workDir, dir)
@@ -711,7 +711,7 @@ func validatePackageChanges(workDir string, modPrefix string, changes []diffEntr
 			if _, done := validated[verDir]; done {
 				continue
 			}
-			err := render.ValidatePackageVersionDir(verDir)
+			err := render.ValidatePackageVersionDir(verDir, runtimeExtensions)
 			if err != nil {
 				return fmt.Errorf("validating package version %s: %w", rootRel(verDir), err)
 			}
@@ -726,7 +726,7 @@ func validatePackageChanges(workDir string, modPrefix string, changes []diffEntr
 	return nil
 }
 
-func validateAllApps(repoRoot string, modPrefix string) error {
+func validateAllApps(repoRoot string, modPrefix string, runtimeExtensions []string) error {
 	appsDir := filepath.Join(repoRoot, filepath.FromSlash(git.PrefixPath(modPrefix, shared.AppsDir)))
 	if modPrefix != "" {
 		// Vendor repos keep versions directly under the module root.
@@ -753,7 +753,7 @@ func validateAllApps(repoRoot string, modPrefix string) error {
 			if relErr != nil {
 				return relErr
 			}
-			err := render.ValidateChartDir(verDir)
+			err := render.ValidateChartDir(verDir, runtimeExtensions)
 			if err != nil {
 				return fmt.Errorf("%s: %w", filepath.ToSlash(relDir), err)
 			}

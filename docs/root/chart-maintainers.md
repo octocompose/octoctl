@@ -380,6 +380,57 @@ _opencloudVolumes: clamav: "clamav-socket:/var/run/clamav"
   base chart, every discovered extension against base, and every key in
   `meta.extensions`.
 
+### Runtime extensions (`octoctl.extensions`)
+
+A chart version is signed and pinned, but the `octoctl` rendering it is whatever
+the deployment runs. A chart that needs a field or a service only on binaries
+that support it declares the handshake and gates on a name:
+
+```cue
+// chart.cue
+octoctl: extensions: *[] | [...string]
+
+// services.cue
+import "list"
+
+services: opencloud: image: "opencloud:latest"
+
+if list.Contains(octoctl.extensions, "forge") {
+	services: forge: image: "forge:latest"
+}
+```
+
+- `octoctl.extensions` belongs to `octoctl`: the binary fills it with the
+  extension names it was built with, and no flag, environment variable or user
+  setting changes it.
+- The `*[]` default is required, not stylistic. It keeps the chart valid on its
+  own, so `octo chart push`, `octo verify` and `octo chart version` validate it,
+  and an `octoctl` without the name renders the chart without the gated parts.
+- Claiming a name the binary lacks fails with `incompatible list lengths`
+  instead of rendering short; claiming one it carries is a match, not an
+  override. That is a way to require a name, not to influence `octoctl`.
+- The list never reaches `compose.yaml`: only Compose keys are lifted out of a
+  chart.
+- Names are opaque and lowercase (`[a-z0-9][a-z0-9-]*`); the chart that gates on
+  a name is what gives it meaning.
+
+A whole file can be gated on a name instead, with a file attribute:
+
+```cue
+// forge.cue
+@hasExtension("forge")
+
+package opencloud
+
+services: forge: image: "forge:latest"
+```
+
+- One name per attribute; repeat the attribute for more, and all of them must be
+  present. There is no negation, so a chart can add a file but not substitute
+  one.
+- The attribute belongs at the top of the file. On a field it cannot gate
+  anything, and `octoctl` reports it instead of ignoring it.
+
 ### `examples/<name>/values.yaml`
 
 Every app version directory should include at least one example under

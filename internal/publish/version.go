@@ -44,7 +44,7 @@ func ChartVersion(ctx context.Context, eng *octo.Engine, opts VersionOptions) er
 		return createChartVersion(eng, opts.FromDir, newVer, destDir, opts.Force, opts.DryRun)
 	}
 
-	findings := gatherVersionFindings(ctx, opts.FromDir)
+	findings := gatherVersionFindings(ctx, opts.FromDir, eng.RuntimeExtensions)
 	printVersionFindings(eng, findings)
 
 	newVer := findings.defaultVersion(oldVer)
@@ -114,7 +114,7 @@ type versionFindings struct {
 }
 
 // gatherVersionFindings runs the three checks for the app containing fromDir.
-func gatherVersionFindings(ctx context.Context, fromDir string) versionFindings {
+func gatherVersionFindings(ctx context.Context, fromDir string, runtimeExtensions []string) versionFindings {
 	f := versionFindings{}
 
 	repoRoot := git.FindChartRepoRoot(fromDir)
@@ -172,7 +172,7 @@ func gatherVersionFindings(ctx context.Context, fromDir string) versionFindings 
 	f.changes = findLocalChanges(ctx, gitRoot, base, f.appPrefix)
 
 	// Check 3: upstream registry tag of the chart's main image.
-	if img, imgErr := chartMainImage(fromDir); imgErr == nil && img != "" {
+	if img, imgErr := chartMainImage(fromDir, runtimeExtensions); imgErr == nil && img != "" {
 		f.upstreamImg = img
 		if tag, tagErr := registry.LatestTag(ctx, img); tagErr == nil {
 			f.upstream = tag
@@ -228,8 +228,8 @@ func findLocalChanges(ctx context.Context, repoDir string, base string, prefix s
 }
 
 // chartMainImage returns the default image of the chart's first service.
-func chartMainImage(chartDir string) (string, error) {
-	val, err := render.LoadChartDir(cuecontext.New(), chartDir, "", nil)
+func chartMainImage(chartDir string, runtimeExtensions []string) (string, error) {
+	val, err := render.LoadChartDir(cuecontext.New(), chartDir, "", nil, runtimeExtensions)
 	if err != nil {
 		return "", err
 	}
@@ -304,7 +304,7 @@ func createChartVersion(eng *octo.Engine, fromDir string, newVer git.Version, de
 		}
 	}
 
-	err = render.ValidateChartDir(destDir)
+	err = render.ValidateChartDir(destDir, eng.RuntimeExtensions)
 	if err != nil {
 		return fmt.Errorf("validating new version %s: %w", destDir, err)
 	}

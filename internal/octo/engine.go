@@ -73,6 +73,10 @@ type Engine struct {
 	// the engine itself never imports the renderer. Nil means no render step.
 	RenderFunc RenderFunc
 
+	// RuntimeExtensions names the extensions this octoctl was built with;
+	// charts gate on them through octoctl.extensions and @hasExtension.
+	RuntimeExtensions []string
+
 	// BuildDir is the directory the render step writes under; empty means the
 	// live builds/<target> dir. Upgrade steps set it to a staging dir.
 	BuildDir string
@@ -113,16 +117,17 @@ func NewEngine(cwd string, args []string) *Engine {
 // process-wide settings of e and dropping the state of the run it came from.
 func (e *Engine) Clone(cwd string, args []string) *Engine {
 	return &Engine{
-		Cwd:              cwd,
-		Args:             args,
-		In:               e.In,
-		Out:              e.Out,
-		Err:              e.Err,
-		GlobalConfigPath: e.GlobalConfigPath,
-		CacheDir:         e.CacheDir,
-		RenderFunc:       e.RenderFunc,
-		before:           make(map[Class]HookFunc),
-		after:            make(map[Class]HookFunc),
+		Cwd:               cwd,
+		Args:              args,
+		In:                e.In,
+		Out:               e.Out,
+		Err:               e.Err,
+		GlobalConfigPath:  e.GlobalConfigPath,
+		CacheDir:          e.CacheDir,
+		RenderFunc:        e.RenderFunc,
+		RuntimeExtensions: slices.Clone(e.RuntimeExtensions),
+		before:            make(map[Class]HookFunc),
+		after:             make(map[Class]HookFunc),
 	}
 }
 
@@ -235,7 +240,8 @@ type RenderOptions struct {
 	// no features are active.
 	ContextResolver func(ctx context.Context, target string) (string, error)
 	// BuildDir is the directory to write the build under; empty means live.
-	BuildDir string
+	BuildDir          string
+	RuntimeExtensions []string
 }
 
 // RenderResult is what the render step hands back to the engine.
@@ -313,12 +319,13 @@ func (e *Engine) Render(ctx context.Context, target string) (RenderResult, error
 	}
 
 	res, err := e.RenderFunc(ctx, RenderOptions{
-		Cwd:              e.Cwd,
-		Target:           target,
-		GlobalConfigPath: e.GlobalConfigPath,
-		CacheDir:         e.CacheDir,
-		ContextResolver:  e.contextResolver,
-		BuildDir:         e.BuildDir,
+		Cwd:               e.Cwd,
+		Target:            target,
+		GlobalConfigPath:  e.GlobalConfigPath,
+		CacheDir:          e.CacheDir,
+		ContextResolver:   e.contextResolver,
+		BuildDir:          e.BuildDir,
+		RuntimeExtensions: e.RuntimeExtensions,
 	})
 	if err != nil {
 		return RenderResult{}, err

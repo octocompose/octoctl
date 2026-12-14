@@ -96,7 +96,7 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 	relDir = filepath.ToSlash(relDir)
 	gitPath := git.PrefixPath(modPrefix, relDir)
 
-	err = render.ValidateChartDir(versionDir)
+	err = render.ValidateChartDir(versionDir, eng.RuntimeExtensions)
 	if err != nil {
 		return fmt.Errorf("validating CUE in %s: %w", versionDir, err)
 	}
@@ -420,7 +420,7 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		return err
 	}
 	for _, verDir := range versionDirs {
-		err = render.ValidateChartDir(verDir)
+		err = render.ValidateChartDir(verDir, eng.RuntimeExtensions)
 		if err != nil {
 			return fmt.Errorf("validating %s: %w", verDir, err)
 		}

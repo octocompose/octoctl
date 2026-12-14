@@ -80,10 +80,11 @@ func secretsEncryptCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 			merged := config.MergeOctoctl(globalCfg, deployCfg)
 
 			res, renderErr := render.Build(ctx, render.Options{
-				Cwd:              eng.Cwd,
-				Target:           fullTarget,
-				GlobalConfigPath: eng.GlobalConfigPath,
-				DryRun:           true,
+				Cwd:               eng.Cwd,
+				Target:            fullTarget,
+				GlobalConfigPath:  eng.GlobalConfigPath,
+				DryRun:            true,
+				RuntimeExtensions: eng.RuntimeExtensions,
 			})
 			if renderErr != nil {
 				return renderErr

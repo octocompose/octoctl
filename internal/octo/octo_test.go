@@ -508,6 +508,8 @@ func TestCloneLeavesTheParentUntouched(t *testing.T) {
 	eng := octo.NewEngine(cwd, []string{"up"})
 	eng.CacheDir = filepath.Join(cwd, "cache")
 	eng.SetEnvSecrets(map[string]string{"OCTO_TEST_CLONE_SECRET": "from-parent"})
+	eng.RuntimeExtensions = []string{"forge"}
+	eng.BuildDir = filepath.Join(cwd, "live")
 
 	parentHookRan := false
 	eng.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
@@ -524,12 +526,14 @@ func TestCloneLeavesTheParentUntouched(t *testing.T) {
 	require.Same(t, eng.Err, clone.Err)
 
 	var cloneHookRan bool
+	clone.RuntimeExtensions[0] = "beta"
 	clone.BuildDir = filepath.Join(cwd, "staging")
 	clone.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
 		cloneHookRan = true
 		return nil
 	})
-	require.Empty(t, eng.BuildDir)
+	require.Equal(t, []string{"forge"}, eng.RuntimeExtensions)
+	require.Equal(t, filepath.Join(cwd, "live"), eng.BuildDir)
 	require.NoError(t, clone.Before(context.Background(), octo.ClassDeploy, "default@incus", "up"))
 	require.True(t, cloneHookRan)
 	require.False(t, parentHookRan)

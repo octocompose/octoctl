@@ -186,12 +186,12 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 			if err != nil {
 				return err
 			}
-			chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), selectedExts)
+			chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), selectedExts, destEng.RuntimeExtensions)
 			if err != nil {
 				return err
 			}
 		} else {
-			baseVal, loadErr := render.LoadChartDir(cueCtx, chartDir, op.Name(), nil)
+			baseVal, loadErr := render.LoadChartDir(cueCtx, chartDir, op.Name(), nil, destEng.RuntimeExtensions)
 			if loadErr != nil {
 				return loadErr
 			}
@@ -202,7 +202,7 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 			}
 
 			if len(selectedExts) > 0 {
-				chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), selectedExts)
+				chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), selectedExts, destEng.RuntimeExtensions)
 				if err != nil {
 					return err
 				}
@@ -211,7 +211,7 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 			}
 		}
 	} else {
-		chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), nil)
+		chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), nil, destEng.RuntimeExtensions)
 		if err != nil {
 			return err
 		}
