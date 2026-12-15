@@ -189,10 +189,10 @@ registries:
   in `values.image` / chart image refs is the only guarantee the mirror serves
   identical content.
 - **Charts need no change.** Rewriting applies to `services.*.image` of the
-  merged deployment, so chart- and `packages/`-pinned references are
-  covered. Baking a mirror into charts instead means a new `<semver>/r<N>`
-  version dir for `apps/` charts and packages alike (version dirs are
-  immutable; only a package's `package.cue` is edited in place).
+  merged deployment, so chart- and `packages/`-pinned references are covered.
+  Baking a mirror into charts instead means a new `<semver>/r<N>` version dir
+  for `apps/` charts and packages alike (version dirs are immutable; only a
+  package's `package.cue` is edited in place).
 - **Local caches are not exempt from being a target.** Only loopback _sources_
   are skipped, so rewriting `docker.io` to a local pull-through registry caches
   every pull while upstream tags stay unrewritten.

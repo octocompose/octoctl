@@ -122,11 +122,11 @@ directory (or `-P`). It never touches `compose.yaml`/`compose.cue`, `secrets/`,
 
 | Command                                           | Purpose                                                                                                                                                                             |
 | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `packages/`, `apps/`)                                                                                             |
+| `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `packages/`, `apps/`)                                                                                            |
 | `octoctl octo chart init --vendor <dir>`          | Scaffold a vendor `octo/` module root inside an existing repo (`octo/cue.mod`, `octo/signers/`, `octo/v1.0.0/r1/`)                                                                  |
 | `octoctl octo chart init <dir>`                   | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default/values.yaml`)                                                          |
 | `octoctl octo chart version <from-dir> [new-ver]` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE; without `new-ver`, report findings and prompt |
-| `octoctl octo chart package <dir> [--json]`       | Print a package's tag bindings, versions (with variants), and channels; `--json` for scripts                                                                                |
+| `octoctl octo chart package <dir> [--json]`       | Print a package's tag bindings, versions (with variants), and channels; `--json` for scripts                                                                                        |
 
 Use `--module <path>` with `octo chart init` to set the CUE module path
 (default: `github.com/octocompose/charts`; with `--vendor`, defaults to
@@ -206,8 +206,8 @@ octoctl octo chart push --draft apps/penpot  # only pending changes under one ap
 A partitioned push collects every pending change under `<dir>` - `git diff`
 against the remote base branch, uncommitted edits, and untracked files - and
 splits it by ownership: a path under `apps/<name>/` belongs to that app, every
-other path (`signers/`, `packages/`, `apps/` itself) to one
-repo-wide bucket. It is monorepo-only: a vendor `octo/` module root is refused.
+other path (`signers/`, `packages/`, `apps/` itself) to one repo-wide bucket. It
+is monorepo-only: a vendor `octo/` module root is refused.
 
 Validation runs once, before anything is committed: the whole module is vetted,
 every `<semver>/r<N>` chart version on disk is validated, the local signing key
@@ -255,12 +255,11 @@ to the target base branch.
 | `-y`, `--yes`                    | `false`                    | Skip interactive summary confirmation prompt                                                                                                  |
 
 When a PR modifies files under `packages/`, `octo chart merge` groups the
-changes by meaning: a path inside a `<name>/<semver>/r<N>` version dir
-validates that dir, the package's own `package.cue` is validated by loading its
-`pkg` instance so every tag binding resolves, and any other entry must be a
-version dir, `package.cue`, or an allowlisted non-CUE file. Version dirs are
-immutable like app releases; only `package.cue` (and friends) may be edited. All
-`apps/` charts are re-validated, so a binding that breaks an importer is
-rejected before signing and pushing. If the PR touches `signers/`, affected
-paths and SSH key SHA-256 fingerprints are highlighted in the confirmation
-summary.
+changes by meaning: a path inside a `<name>/<semver>/r<N>` version dir validates
+that dir, the package's own `package.cue` is validated by loading its `pkg`
+instance so every tag binding resolves, and any other entry must be a version
+dir, `package.cue`, or an allowlisted non-CUE file. Version dirs are immutable
+like app releases; only `package.cue` (and friends) may be edited. All `apps/`
+charts are re-validated, so a binding that breaks an importer is rejected before
+signing and pushing. If the PR touches `signers/`, affected paths and SSH key
+SHA-256 fingerprints are highlighted in the confirmation summary.

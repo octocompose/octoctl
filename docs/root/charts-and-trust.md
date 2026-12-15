@@ -110,8 +110,8 @@ charts/
 - **Fixed kind segments, free depth below:** `apps/` and `packages/<kind>/` are
   the only fixed path segments; below them any depth is allowed, and a release
   is the directory ending in `<semver>/r<N>` (e.g.
-  `apps/vendor/immich/v3.4.2/r1`). Any directory under `packages/` is a kind,
-  so `packages/media/db/jellyfin/package.cue` is a package like
+  `apps/vendor/immich/v3.4.2/r1`). Any directory under `packages/` is a kind, so
+  `packages/media/db/jellyfin/package.cue` is a package like
   `packages/library/postgres/package.cue`.
 - **Two-level `<semver>/r<N>` versioning:** Parent directories are pure SemVer
   2.0 (`v2.19.5`, `v2.19.5-beta.1`), ordered with standard `semver.Compare`;

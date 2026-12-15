@@ -2,9 +2,8 @@
 
 AI-specific and meta rules for working in this repository.
 
-To get an idea about the project read [README.md](README.md), the redesign
-notes at `../work/20261204-redesign/plan.md`, and the user docs in `../docs/`
-(separate repository).
+To get an idea about the project read [README.md](README.md)
+and the user docs and specs in `docs/`.
 
 ## Rule hierarchy
 
@@ -137,11 +136,12 @@ signatures) rather than inventing mocks.
 ## Working in this repo
 
 - Check existing patterns in the codebase before creating new ones.
-- This repository is `octoctl/`. The parent workspace (`..`) holds the sibling
-  repositories (`charts/`, `docs/`, legacy `operator-*`) and `work/`; the
-  redesign notes in `../work/20261204-redesign/` describe the target
-  architecture. Shared conventions live in `../../incus-compose/`. Check
-  `git status` here before assuming branch or working-tree state.
+- This repository is `octoctl/` and carries the user docs in `docs/`. The parent
+  workspace (`..`) holds the sibling repositories (`charts/`, legacy
+  `operator-*`) and `work/`; the redesign notes in
+  `../work/20261204-redesign/` describe the target architecture. Shared
+  conventions live in `../../incus-compose/`. Check `git status` here before
+  assuming branch or working-tree state.
 - Think through framework/library behavior (CUE unification, Compose Spec,
   `age`, `golang.org/x/crypto/ssh`) before coding.
 - Keep code direct - no unnecessary intermediate variables.

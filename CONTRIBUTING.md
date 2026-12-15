@@ -39,9 +39,9 @@ Follow the [Go proverbs](https://go-proverbs.github.io/).
 
 Read the design docs before making architectural changes:
 
-- `../docs/` - user-facing documentation site (separate repository)
+- `docs/` - user-facing documentation site (leafwiki sources in this repository)
 - `../work/20261204-redesign/plan.md` - current redesign decisions superseding
-  the original pre-redesign concept in `../docs/`
+  the original pre-redesign concept in `docs/`
 
 Core boundaries:
 
@@ -64,9 +64,9 @@ feature completeness or test coverage.
 
 ## Project Structure
 
-This repository is the `octoctl` Go module. The parent workspace (`..`) groups
-the OctoCompose repositories under one `go.work` and `flake.nix` (`charts/`,
-`docs/`, legacy `operator-*`, `work/`).
+This repository is the `octoctl` Go module and holds the user documentation in
+`docs/`. The parent workspace (`..`) groups the OctoCompose repositories under
+one `go.work` and `flake.nix` (`charts/`, legacy `operator-*`, `work/`).
 
 ```
 octoctl/
@@ -157,7 +157,7 @@ one caller almost never passes that test.
 - Every exported function and type gets a doc comment: **one line**, ending with
   a period.
 - A second line needs a damn good reason - a trap the caller cannot infer from
-  the signature. Anything longer belongs in `../docs/`, the issue, or the commit
+  the signature. Anything longer belongs in `docs/`, the issue, or the commit
   message.
 - Delete comments that restate the code. A self-explanatory line gets no comment
   at all; that is the common case, not the exception.
@@ -268,10 +268,10 @@ An entry is needed when a user can observe the difference:
 - behaviour, CLI flags, or command output
 - a bug they could have hit, even when the cause was internal
 
-No entry for contributor docs (`AGENTS.md`, `CONTRIBUTING.md`, `../docs/`), dev
-tooling (`Makefile`, `justfile`, `scripts/`), tests, refactors with no
-observable difference, or a change to an exported symbol that no CLI user can
-see.
+No entry for contributor docs (`AGENTS.md`, `CONTRIBUTING.md`), the `docs/`
+site, dev tooling (`Makefile`, `justfile`, `scripts/`), tests, refactors with
+no observable difference, or a change to an exported symbol that no CLI user
+can see.
 
 Write what changed for the reader, not what you did to the code - "`octoctl
 init` now verifies SSH-signed chart tags before prompting", not "added
@@ -299,4 +299,4 @@ match target compose engines (`docker compose`, `podman compose`,
 ## Questions?
 
 - Open an issue for bugs or feature requests
-- Check existing documentation in `../docs/`
+- Check existing documentation in `docs/`

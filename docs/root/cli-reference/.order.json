@@ -1,7 +1,3 @@
 {
-  "ordered_ids": [
-    "octoCli01",
-    "octoCli02",
-    "octoCli03"
-  ]
+  "ordered_ids": ["octoCli01", "octoCli02", "octoCli03"]
 }

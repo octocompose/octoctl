@@ -84,18 +84,24 @@ Verifies SSH signatures and pinned chart paths.
 
 ## `octoctl octo backup`
 
-Volume backups are currently backed by `incus-compose`'s backup extension; running `octo backup` against `docker` or `podman` fails with `operator has no backup extension`.
+Volume backups are currently backed by `incus-compose`'s backup extension;
+running `octo backup` against `docker` or `podman` fails with
+`operator has no backup extension`.
 
 ```bash
 octoctl [--target <name>[@<op>]] octo backup <create|list|verify|restore|delete> [engine flags...]
 ```
 
-Proxies to `incus-compose backup <subcommand>` with the target's rendered Compose file (`-f`) and remote (`INCUS_REMOTE`), passing output and exit code straight through. All engine flags (`--name`, `--live`, `--pool`, `--yes`, `--volume`, `--format`, `--keep-last`, `--dry-run`, `TIMESTAMP`) are forwarded verbatim.
+Proxies to `incus-compose backup <subcommand>` with the target's rendered
+Compose file (`-f`) and remote (`INCUS_REMOTE`), passing output and exit code
+straight through. All engine flags (`--name`, `--live`, `--pool`, `--yes`,
+`--volume`, `--format`, `--keep-last`, `--dry-run`, `TIMESTAMP`) are forwarded
+verbatim.
 
-| Flag                           | Description      |
-| ------------------------------ | ---------------- |
+| Flag                           | Description       |
+| ------------------------------ | ----------------- |
 | `-t`, `--target <name>[@<op>]` | Target to back up |
-| `-o`, `--operator <op>`        | Compose operator |
+| `-o`, `--operator <op>`        | Compose operator  |
 
 ```bash
 octoctl octo backup create --name pre-maint
@@ -105,7 +111,11 @@ octoctl octo backup restore --name pre-maint --yes
 octoctl octo backup delete --keep-last 5
 ```
 
-Deployments opt in or out of automatic pre-upgrade backups with `x-octocompose.octoctl.backup: auto | off` (default `auto`; also supported in `~/.config/octocompose/config.yaml`, with deployment overriding global). Running `octo backup` manually when `backup: off` is set prints a warning and still executes the command.
+Deployments opt in or out of automatic pre-upgrade backups with
+`x-octocompose.octoctl.backup: auto | off` (default `auto`; also supported in
+`~/.config/octocompose/config.yaml`, with deployment overriding global). Running
+`octo backup` manually when `backup: off` is set prints a warning and still
+executes the command.
 
 ---
 
@@ -157,18 +167,19 @@ restored, so the deployment is exactly where it was.
    - Renders the step into `builds/<target>.new/`, runs the chart's
      `pre-upgrade` steps from that build, takes one pre-upgrade data backup
      (`backup create --name <target>-<timestamp>`) before the first deploy
-     unless `--no-backup` or `backup: off` is set (engines without the
-     extension print a warning and continue), then runs `up -d --remove-orphans`
-     from it via the selected operator, swapping it into `builds/<target>/` only
-     once that succeeds.
+     unless `--no-backup` or `backup: off` is set (engines without the extension
+     print a warning and continue), then runs `up -d --remove-orphans` from it
+     via the selected operator, swapping it into `builds/<target>/` only once
+     that succeeds.
    - If a step fails, rolls back everything written so far: every touched
      chart's version pin to its pre-upgrade version, every written repo's source
      pin and signers to the old revision and hash, stops services and restores
-     the pre-upgrade data backup if one was taken (`backup restore --name <name> --yes`),
-     and then re-renders and redeploys the build those restored pins produce, so
-     `builds/<target>/` and the running instances match the restored pins
-     (all-or-nothing). A rollback deploy that fails as well is reported, not
-     retried, and its instances may stay mixed until the next `octo up`.
+     the pre-upgrade data backup if one was taken
+     (`backup restore --name <name> --yes`), and then re-renders and redeploys
+     the build those restored pins produce, so `builds/<target>/` and the
+     running instances match the restored pins (all-or-nothing). A rollback
+     deploy that fails as well is reported, not retried, and its instances may
+     stay mixed until the next `octo up`.
 6. After the last chart's last step is swapped in, runs the deployment's
    `post-upgrade` steps once, from the build that swap left live. A failing
    `post-upgrade` step stops the command and reports the step and its phase
