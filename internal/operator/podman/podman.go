@@ -77,7 +77,7 @@ func (o *Operator) Init(_ context.Context, target string) error {
 
 // Run classifies eng.Args, renders if needed, enforces remote guards, and invokes podman compose.
 func (o *Operator) Run(ctx context.Context, target string) error {
-	command, class := octo.ClassifyArgs(o.eng.Args, nil)
+	_, class := octo.ClassifyArgs(o.eng.Args, nil)
 
 	composeFiles := o.eng.Files
 	var err error
@@ -103,11 +103,6 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 		return err
 	}
 
-	err = o.eng.Before(ctx, class, target, command)
-	if err != nil {
-		return err
-	}
-
 	for _, f := range composeFiles {
 		if !remote {
 			break
@@ -128,8 +123,7 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 	}
 	argv = append(argv, o.eng.Args...)
 
-	runErr := o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)
-	return o.eng.After(ctx, class, target, command, runErr)
+	return o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)
 }
 
 func (o *Operator) targetEnv(target string) ([]string, bool, error) {

@@ -76,9 +76,9 @@ func (o *Operator) Init(_ context.Context, target string) error {
 	return octo.WriteVar(o.eng.TargetDir(target), "remote", remote)
 }
 
-// Run classifies eng.Args, renders if needed, fires lifecycle hooks, and invokes incus-compose.
+// Run classifies eng.Args, renders if needed, and invokes incus-compose.
 func (o *Operator) Run(ctx context.Context, target string) error {
-	command, class := octo.ClassifyArgs(o.eng.Args, classOverrides)
+	_, class := octo.ClassifyArgs(o.eng.Args, classOverrides)
 
 	composeFiles := o.eng.Files
 	var err error
@@ -104,11 +104,6 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 		return err
 	}
 
-	err = o.eng.Before(ctx, class, target, command)
-	if err != nil {
-		return err
-	}
-
 	argv := make([]string, 0, len(o.eng.Args)+2*len(composeFiles)+3)
 	for _, f := range composeFiles {
 		argv = append(argv, "-f", f)
@@ -126,8 +121,7 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 		argv = append(argv, o.eng.Args...)
 	}
 
-	runErr := o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)
-	return o.eng.After(ctx, class, target, command, runErr)
+	return o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)
 }
 
 // osEnvFlag reports whether args already carry incus-compose's --os-env/-E

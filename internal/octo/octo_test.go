@@ -3,7 +3,6 @@ package octo_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,59 +16,6 @@ import (
 	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/secrets"
 )
-
-func TestEngineHooksOrderAndAbort(t *testing.T) {
-	eng := octo.NewEngine(t.TempDir(), nil)
-
-	var trace []string
-	eng.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, target string, cmd string, _ error) error {
-		trace = append(trace, "before1:"+target+":"+cmd)
-		return nil
-	})
-	eng.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
-		trace = append(trace, "before2")
-		return nil
-	})
-
-	errAfter := errors.New("after-err")
-	eng.AddAfter(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, err error) error {
-		trace = append(trace, "after1:"+err.Error())
-		return err
-	})
-	eng.AddAfter(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, err error) error {
-		trace = append(trace, "after2:"+err.Error())
-		return errAfter
-	})
-
-	require.NoError(t, eng.Before(context.Background(), octo.ClassDeploy, "default@incus", "up"))
-	gotErr := eng.After(context.Background(), octo.ClassDeploy, "default@incus", "up", errors.New("run-err"))
-	require.ErrorIs(t, gotErr, errAfter)
-	require.Equal(t, []string{
-		"before1:default@incus:up",
-		"before2",
-		"after2:run-err",
-		"after1:after-err",
-	}, trace)
-
-	// Failing first Before hook aborts chain before second hook runs.
-	engAbort := octo.NewEngine(t.TempDir(), nil)
-	sentinel := errors.New("preflight-failed")
-	secondRan := false
-	engAbort.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
-		return sentinel
-	})
-	engAbort.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
-		secondRan = true
-		return nil
-	})
-	require.ErrorIs(t, engAbort.Before(context.Background(), octo.ClassDeploy, "default@incus", "up"), sentinel)
-	require.False(t, secondRan)
-
-	// Nil engine hooks are no-ops.
-	var nilEng *octo.Engine
-	require.NoError(t, nilEng.Before(context.Background(), octo.ClassDeploy, "", "up"))
-	require.ErrorIs(t, nilEng.After(context.Background(), octo.ClassDeploy, "", "up", sentinel), sentinel)
-}
 
 func TestTargetDirAndVars(t *testing.T) {
 	cwd := t.TempDir()
@@ -511,12 +457,6 @@ func TestCloneLeavesTheParentUntouched(t *testing.T) {
 	eng.RuntimeExtensions = []string{"forge"}
 	eng.BuildDir = filepath.Join(cwd, "live")
 
-	parentHookRan := false
-	eng.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
-		parentHookRan = true
-		return nil
-	})
-
 	clone := eng.Clone(cwd, []string{"up", "-d"})
 	require.Equal(t, cwd, clone.Cwd)
 	require.Equal(t, []string{"up", "-d"}, clone.Args)
@@ -525,18 +465,10 @@ func TestCloneLeavesTheParentUntouched(t *testing.T) {
 	require.Same(t, eng.Out, clone.Out)
 	require.Same(t, eng.Err, clone.Err)
 
-	var cloneHookRan bool
 	clone.RuntimeExtensions[0] = "beta"
 	clone.BuildDir = filepath.Join(cwd, "staging")
-	clone.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
-		cloneHookRan = true
-		return nil
-	})
 	require.Equal(t, []string{"forge"}, eng.RuntimeExtensions)
 	require.Equal(t, filepath.Join(cwd, "live"), eng.BuildDir)
-	require.NoError(t, clone.Before(context.Background(), octo.ClassDeploy, "default@incus", "up"))
-	require.True(t, cloneHookRan)
-	require.False(t, parentHookRan)
 
 	// The parent's decrypted secrets reach a subprocess; the clone starts empty.
 	var parentOut bytes.Buffer

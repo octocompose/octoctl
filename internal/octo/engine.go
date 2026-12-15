@@ -15,11 +15,11 @@ import (
 	"github.com/octocompose/octoctl/internal/shared"
 )
 
-// Class groups Compose commands by the octoctl lifecycle hooks they need.
+// Class groups Compose commands by the render mode they need.
 type Class string
 
 const (
-	// ClassDeploy renders and runs deploy lifecycle hooks (up).
+	// ClassDeploy always re-renders compose.yaml before invoking the engine (up).
 	ClassDeploy Class = "deploy"
 	// ClassRender always re-renders compose.yaml before invoking the engine.
 	ClassRender Class = "render"
@@ -27,14 +27,11 @@ const (
 	ClassRuntime Class = "runtime"
 	// ClassDirect invokes the engine without a project or compose file.
 	ClassDirect Class = "direct"
-	// ClassHelp runs top-level help hooks before forwarding to the engine.
+	// ClassHelp prints octoctl help before forwarding to the engine.
 	ClassHelp Class = "help"
-	// ClassVersion runs version hooks before forwarding to the engine.
+	// ClassVersion prints octoctl version before forwarding to the engine.
 	ClassVersion Class = "version"
 )
-
-// HookFunc runs before (FIFO) or after (LIFO) a command class.
-type HookFunc func(ctx context.Context, class Class, target string, command string, err error) error
 
 // Operator drives a single Compose engine; constructed with *Engine via operator.NewOperator.
 type Operator interface {
@@ -50,7 +47,7 @@ type Operator interface {
 	// Init prompts via Engine I/O for engine-specific target vars and writes them under TargetDir(target).
 	Init(ctx context.Context, target string) error
 
-	// Run parses Engine.Args, renders via Engine, fires Before/After hooks, and invokes the engine CLI.
+	// Run parses Engine.Args, renders via Engine, and invokes the engine CLI.
 	Run(ctx context.Context, target string) error
 
 	// ContextName returns the operator's connection context for the target
@@ -77,7 +74,7 @@ type Backup interface {
 	Delete(ctx context.Context, target string, args ...string) error
 }
 
-// Engine is the OctoEngine hook runner, working directory, argv, and I/O handle.
+// Engine holds working directory, argv, I/O streams, and render state for an octoctl run.
 type Engine struct {
 	Cwd              string
 	Args             []string
@@ -110,9 +107,6 @@ type Engine struct {
 	// envSecrets holds decrypted environment: secrets as KEY=VAL entries,
 	// filtered against the process environment by SetEnvSecrets.
 	envSecrets []string
-
-	before map[Class]HookFunc
-	after  map[Class]HookFunc
 }
 
 // NewEngine constructs an Engine with default standard I/O streams.
@@ -126,8 +120,6 @@ func NewEngine(cwd string, args []string) *Engine {
 		Out:              os.Stdout,
 		Err:              os.Stderr,
 		GlobalConfigPath: globalPath,
-		before:           make(map[Class]HookFunc),
-		after:            make(map[Class]HookFunc),
 	}
 }
 
@@ -144,69 +136,7 @@ func (e *Engine) Clone(cwd string, args []string) *Engine {
 		CacheDir:          e.CacheDir,
 		RenderFunc:        e.RenderFunc,
 		RuntimeExtensions: slices.Clone(e.RuntimeExtensions),
-		before:            make(map[Class]HookFunc),
-		after:             make(map[Class]HookFunc),
 	}
-}
-
-// AddBefore chains fn to run before class in FIFO order; a non-nil error aborts.
-func (e *Engine) AddBefore(class Class, fn HookFunc) {
-	prev := e.before[class]
-	if prev == nil {
-		e.before[class] = fn
-		return
-	}
-
-	e.before[class] = func(ctx context.Context, c Class, target string, command string, err error) error {
-		err = prev(ctx, c, target, command, err)
-		if err != nil {
-			return err
-		}
-
-		return fn(ctx, c, target, command, nil)
-	}
-}
-
-// AddAfter chains fn to run after class in LIFO order, passing the error down.
-func (e *Engine) AddAfter(class Class, fn HookFunc) {
-	prev := e.after[class]
-	if prev == nil {
-		e.after[class] = fn
-		return
-	}
-
-	e.after[class] = func(ctx context.Context, c Class, target string, command string, err error) error {
-		err = fn(ctx, c, target, command, err)
-		return prev(ctx, c, target, command, err)
-	}
-}
-
-// Before fires before hooks for class in FIFO order.
-func (e *Engine) Before(ctx context.Context, class Class, target string, command string) error {
-	if e == nil {
-		return nil
-	}
-
-	fn := e.before[class]
-	if fn != nil {
-		return fn(ctx, class, target, command, nil)
-	}
-
-	return nil
-}
-
-// After fires after hooks for class in LIFO order.
-func (e *Engine) After(ctx context.Context, class Class, target string, command string, err error) error {
-	if e == nil {
-		return err
-	}
-
-	fn := e.after[class]
-	if fn != nil {
-		err = fn(ctx, class, target, command, err)
-	}
-
-	return err
 }
 
 // TargetDir returns octocompose/targets/<target> under e.Cwd (or "" if target is empty).

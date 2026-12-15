@@ -84,25 +84,27 @@ func run(ctx context.Context, eng *octo.Engine) error {
 		return runOctoCLI(ctx, eng, flags, rest)
 	}
 
-	eng.AddBefore(octo.ClassHelp, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
-		return printOctoHelp(eng.Out)
-	})
-	eng.AddBefore(octo.ClassVersion, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
-		return printOctoVersion(eng.Out)
-	})
-
 	_, class := octo.ClassifyArgs(eng.Args, nil)
+	switch class {
+	case octo.ClassHelp:
+		err := printOctoHelp(eng.Out)
+		if err != nil {
+			return err
+		}
+	case octo.ClassVersion:
+		err := printOctoVersion(eng.Out)
+		if err != nil {
+			return err
+		}
+	case octo.ClassDeploy, octo.ClassRender, octo.ClassRuntime, octo.ClassDirect:
+	}
+
 	projectless := class == octo.ClassHelp || class == octo.ClassVersion || class == octo.ClassDirect
 
 	target, op, err := resolveForEngine(ctx, eng, flags.target, flags.operator, projectless)
 	if err != nil {
-		if errors.Is(err, octo.ErrNoOperator) {
-			if class == octo.ClassHelp {
-				return printOctoHelp(eng.Out)
-			}
-			if class == octo.ClassVersion {
-				return printOctoVersion(eng.Out)
-			}
+		if errors.Is(err, octo.ErrNoOperator) && (class == octo.ClassHelp || class == octo.ClassVersion) {
+			return nil
 		}
 		return err
 	}

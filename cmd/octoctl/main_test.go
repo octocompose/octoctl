@@ -148,6 +148,11 @@ echo "engine-out:$*"
 	require.NoError(t, err)
 	require.Equal(t, "octoctl "+version+"\n", out)
 
+	// --help with an unresolvable operator prints the octoctl header and returns the resolution error.
+	out, err = runCmd("--operator", "bogus", "--help")
+	require.ErrorIs(t, err, octo.ErrUnknownOperator)
+	require.Contains(t, out, "OctoCompose commands:")
+
 	// Non-help command with no operator returns ErrNoOperator.
 	_, err = runCmd("up")
 	require.ErrorIs(t, err, octo.ErrNoOperator)

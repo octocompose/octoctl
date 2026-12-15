@@ -264,20 +264,8 @@ fi
 	require.NoError(t, err)
 	require.True(t, exists)
 
-	// Run up renders compose.yaml, fires hooks, passes -f <compose> and INCUS_REMOTE=prod-remote.
-	var hookEvents []string
-	eng.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, cmd string, _ error) error {
-		hookEvents = append(hookEvents, "before:"+cmd)
-		return nil
-	})
-	eng.AddAfter(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, cmd string, err error) error {
-		require.NoError(t, err)
-		hookEvents = append(hookEvents, "after:"+cmd)
-		return nil
-	})
-
+	// Run up renders compose.yaml, passes -f <compose> and INCUS_REMOTE=prod-remote.
 	require.NoError(t, op.Run(context.Background(), "prod@incus"))
-	require.Equal(t, []string{"before:up", "after:up"}, hookEvents)
 
 	// Env var INCUS_REMOTE overrides saved target var file; healthd is ClassDirect (no -f).
 	t.Setenv("INCUS_REMOTE", "env-remote")
@@ -457,21 +445,15 @@ if [ "$1" = "compose" ] && [ "$2" = "ls" ]; then echo '[{"Name":"doc-app"}]'; fi
 	// Local docker run succeeds even with local secret files.
 	require.NoError(t, op.Run(context.Background(), "default@docker"))
 
-	// Remote DOCKER_CONTEXT fires Before hooks before returning ErrRemoteLocalFiles.
+	// Remote DOCKER_CONTEXT returns ErrRemoteLocalFiles.
 	eng.In = strings.NewReader("prod-ctx\n")
 	require.NoError(t, op.Init(context.Background(), "prod@docker"))
 	savedCtx, err := octo.ReadVar(eng.TargetDir("prod@docker"), "context")
 	require.NoError(t, err)
 	require.Equal(t, "prod-ctx", savedCtx)
 
-	beforeRan := false
-	eng.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
-		beforeRan = true
-		return nil
-	})
 	err = op.Run(context.Background(), "prod@docker")
 	require.ErrorIs(t, err, octo.ErrRemoteLocalFiles)
-	require.True(t, beforeRan)
 
 	// Remote DOCKER_HOST (ssh://) also fails with ErrRemoteLocalFiles.
 	t.Setenv("DOCKER_HOST", "ssh://ops@prod.example.com")
@@ -483,35 +465,7 @@ if [ "$1" = "compose" ] && [ "$2" = "ls" ]; then echo '[{"Name":"doc-app"}]'; fi
 	require.NoError(t, op.Run(context.Background(), "default@docker"))
 }
 
-func TestOperatorBeforeAbortRuntimeCacheAndPodmanComposePreference(t *testing.T) {
-	t.Run("Before error aborts before invoking engine and skips After", func(t *testing.T) {
-		cwd := t.TempDir()
-		binDir := t.TempDir()
-		marker := filepath.Join(cwd, "ran")
-		writeCompose(t, cwd, "name: app\nservices:\n  web:\n    image: nginx\n")
-		writeFakeBin(t, binDir, "incus-compose", `touch "`+marker+`"`)
-		t.Setenv("PATH", binDir)
-
-		eng := octo.NewEngine(cwd, []string{"up", "-d"})
-		eng.RenderFunc = testRender
-		eng.GlobalConfigPath = ""
-		afterRan := false
-		eng.AddBefore(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, _ error) error {
-			return octo.ErrAmbiguousEngine
-		})
-		eng.AddAfter(octo.ClassDeploy, func(_ context.Context, _ octo.Class, _ string, _ string, err error) error {
-			afterRan = true
-			return err
-		})
-
-		op, err := operator.NewOperator("incus", eng)
-		require.NoError(t, err)
-		err = op.Run(context.Background(), "default@incus")
-		require.ErrorIs(t, err, octo.ErrAmbiguousEngine)
-		require.NoFileExists(t, marker)
-		require.False(t, afterRan)
-	})
-
+func TestOperatorRuntimeCacheAndPodmanComposePreference(t *testing.T) {
 	t.Run("restart uses EnsureRendered without re-rendering existing build", func(t *testing.T) {
 		cwd := t.TempDir()
 		binDir := t.TempDir()
