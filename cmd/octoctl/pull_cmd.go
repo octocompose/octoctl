@@ -26,6 +26,7 @@ func pullCommand(eng *octo.Engine) *cli.Command {
 				Name:  "repo",
 				Usage: "Chart repository (<host>/<owner>/<repo>): only this pinned source, or the repo to pull standalone",
 			},
+			progressFlag(),
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			repoFilter := strings.TrimSpace(cmd.String("repo"))

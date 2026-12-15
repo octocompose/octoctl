@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/octocompose/octo/progress"
+
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/shared"
 )
@@ -81,6 +83,9 @@ type Engine struct {
 	In               io.Reader
 	Out              io.Writer
 	Err              io.Writer
+	Progress         progress.Processor
+	StreamProgress   bool
+	ProgressParent   string
 	GlobalConfigPath string
 	CacheDir         string
 
@@ -136,6 +141,9 @@ func (e *Engine) Clone(cwd string, args []string) *Engine {
 		In:                e.In,
 		Out:               e.Out,
 		Err:               e.Err,
+		Progress:          e.Progress,
+		StreamProgress:    e.StreamProgress,
+		ProgressParent:    e.ProgressParent,
 		GlobalConfigPath:  e.GlobalConfigPath,
 		CacheDir:          e.CacheDir,
 		RenderFunc:        e.RenderFunc,

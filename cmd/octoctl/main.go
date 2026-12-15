@@ -26,6 +26,8 @@ type globalFlags struct {
 	operator         string
 	operatorExplicit bool
 	projectDir       string
+	progress         string
+	progressExplicit bool
 }
 
 func main() {
@@ -123,7 +125,23 @@ func run(ctx context.Context, eng *octo.Engine) error {
 
 	eng.SetContextResolver(op.ContextName)
 
+	subcmd, _ := octo.ClassifyArgs(eng.Args, nil)
+	if (op.Name() == "docker" || op.Name() == "incus") && octo.SupportsJSONProgress(eng.Args) {
+		p, progErr := resolveProgress(flags.progress, eng.Err)
+		if progErr != nil {
+			return progErr
+		}
+		eng.Progress = p
+		eng.StreamProgress = true
+		eng.Progress.Start(ctx, subcmd)
+	} else if flags.progressExplicit {
+		eng.Args = append([]string{"--progress", flags.progress}, eng.Args...)
+	}
+
 	err = op.Run(ctx, target)
+	if eng.Progress != nil {
+		eng.Progress.Done(err == nil)
+	}
 	if err != nil {
 		return err
 	}
@@ -138,10 +156,12 @@ func peelGlobalFlags(args []string) (globalFlags, []string, error) {
 	envTarget, _ := os.LookupEnv("OCTOCOMPOSE_TARGET")
 	envOperator, _ := os.LookupEnv("OCTOCOMPOSE_OPERATOR")
 	envProjectDir, _ := os.LookupEnv("OCTOCOMPOSE_PROJECT_DIRECTORY")
+	envProgress := firstEnv("OCTOCOMPOSE_PROGRESS", "INCUS_COMPOSE_PROGRESS", "COMPOSE_PROGRESS")
 	flags := globalFlags{
 		target:     strings.TrimSpace(envTarget),
 		operator:   strings.TrimSpace(envOperator),
 		projectDir: strings.TrimSpace(envProjectDir),
+		progress:   envProgress,
 	}
 
 	i := 0
@@ -175,12 +195,31 @@ func peelGlobalFlags(args []string) (globalFlags, []string, error) {
 			}
 			flags.projectDir = v
 			i = next
+		case "--progress":
+			v, next, err := takeFlagValue(args, i, val, hasEq)
+			if err != nil {
+				return flags, nil, err
+			}
+			flags.progress = v
+			flags.progressExplicit = true
+			i = next
 		default:
 			return flags, args[i:], nil
 		}
 	}
 
 	return flags, nil, nil
+}
+
+func firstEnv(names ...string) string {
+	for _, name := range names {
+		val, ok := os.LookupEnv(name)
+		if ok && strings.TrimSpace(val) != "" {
+			return strings.TrimSpace(val)
+		}
+	}
+
+	return ""
 }
 
 // takeFlagValue refuses the completion marker as a value; that error is the

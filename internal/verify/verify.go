@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/octocompose/octo/progress"
+
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
@@ -54,13 +56,27 @@ func Pinned(ctx context.Context, eng *octo.Engine, opts Options) error {
 		return fmt.Errorf("%w: no source pinned for %s", git.ErrNotFound, opts.RepoFilter)
 	}
 
+	prog := eng.Progress
+	if prog == nil {
+		prog = progress.Quiet(eng.Err)
+	}
+	prog.Start(ctx, "verify")
+	verifyOK := false
+	defer func() {
+		prog.Done(verifyOK)
+	}()
+
 	for _, repo := range repos {
+		prog.On(progress.Event{ID: repo, Text: "Verifying", Status: progress.Working})
 		err = source(ctx, eng, opts.CacheDir, repo, pins[repo])
 		if err != nil {
+			prog.On(progress.Event{ID: repo, Text: "Failed", Status: progress.Error})
 			return err
 		}
+		prog.On(progress.Event{ID: repo, Text: "Verified", Status: progress.Done})
 	}
 
+	verifyOK = true
 	return nil
 }
 
@@ -69,36 +85,60 @@ func Pinned(ctx context.Context, eng *octo.Engine, opts Options) error {
 // of every package under packages/. No git or trust checks -
 // local uncommitted work has no signatures yet.
 func LocalDir(eng *octo.Engine, dir string) error {
+	prog := eng.Progress
+	if prog == nil {
+		prog = progress.Quiet(eng.Err)
+	}
+	prog.Start(context.Background(), "verify")
+	verifyOK := false
+	defer func() {
+		prog.Done(verifyOK)
+	}()
+
 	moduleRoot := git.FindChartRepoRoot(dir)
 	if moduleRoot == "" {
 		return fmt.Errorf("no cue.mod/module.cue found above %s", dir)
 	}
 
+	prog.On(progress.Event{ID: "module", Text: "Vetting CUE module", Status: progress.Working})
 	err := render.VetModule(moduleRoot)
 	if err != nil {
+		prog.On(progress.Event{ID: "module", Text: "Failed", Status: progress.Error})
 		return fmt.Errorf("vetting module %s: %w", moduleRoot, err)
 	}
+	prog.On(progress.Event{ID: "module", Text: "Clean", Status: progress.Done})
 
 	versionDirs, err := git.ChartVersionDirs(moduleRoot)
 	if err != nil {
 		return err
 	}
-	for _, verDir := range versionDirs {
+	for i, verDir := range versionDirs {
+		rel, relErr := filepath.Rel(moduleRoot, verDir)
+		if relErr != nil {
+			rel = verDir
+		}
+		relSlash := filepath.ToSlash(rel)
+		prog.On(progress.Event{ID: "charts", Text: relSlash, Status: progress.Working, Current: int64(i), Total: int64(len(versionDirs))})
 		err = render.ValidateChartDir(verDir, eng.RuntimeExtensions)
 		if err != nil {
-			rel, relErr := filepath.Rel(moduleRoot, verDir)
-			if relErr != nil {
-				rel = verDir
-			}
-			return fmt.Errorf("chart version %s: %w", filepath.ToSlash(rel), err)
+			prog.On(progress.Event{ID: "charts", Text: relSlash + " failed", Status: progress.Error})
+			return fmt.Errorf("chart version %s: %w", relSlash, err)
 		}
 	}
-
-	libVersions, err := render.ValidatePackages(moduleRoot, eng.RuntimeExtensions)
-	if err != nil {
-		return err
+	if len(versionDirs) > 0 {
+		prog.On(progress.Event{ID: "charts", Text: fmt.Sprintf("%d valid", len(versionDirs)), Status: progress.Done, Current: int64(len(versionDirs)), Total: int64(len(versionDirs))})
 	}
 
+	prog.On(progress.Event{ID: "packages", Text: "Validating packages", Status: progress.Working})
+	libVersions, err := render.ValidatePackages(moduleRoot, eng.RuntimeExtensions)
+	if err != nil {
+		prog.On(progress.Event{ID: "packages", Text: "Failed", Status: progress.Error})
+		return err
+	}
+	prog.On(progress.Event{ID: "packages", Text: fmt.Sprintf("%d valid", libVersions), Status: progress.Done})
+
+	verifyOK = true
+	prog.Done(true)
 	_, err = fmt.Fprintf(eng.Out, "%s: module vets clean, %d chart versions valid, %d package versions valid\n", dir, len(versionDirs), libVersions)
 	return err
 }

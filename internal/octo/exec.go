@@ -20,11 +20,16 @@ import (
 
 // Exec runs a foreground subprocess attached to e.In/e.Out/e.Err with extraEnv merged onto os.Environ().
 func (e *Engine) Exec(ctx context.Context, dir string, extraEnv []string, name string, args ...string) error {
+	return e.ExecWithStderr(ctx, dir, extraEnv, e.Err, name, args...)
+}
+
+// ExecWithStderr runs a foreground subprocess with stderr routed to a custom writer.
+func (e *Engine) ExecWithStderr(ctx context.Context, dir string, extraEnv []string, stderr io.Writer, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // executes operator engine CLI
 	cmd.Dir = dir
 	cmd.Stdin = e.In
 	cmd.Stdout = e.Out
-	cmd.Stderr = e.Err
+	cmd.Stderr = stderr
 	// envSecrets were filtered against os.Environ by SetEnvSecrets, so they
 	// only fill variables the user has not set themselves.
 	extra := extraEnv

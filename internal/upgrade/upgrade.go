@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/octocompose/octo/progress"
+
 	"github.com/octocompose/octoctl/internal/builds"
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/git"
@@ -56,6 +58,16 @@ type chartPlan struct {
 // step per chart, each rendered into a staging dir and swapped in only once its
 // up succeeds. Any failure restores pins and signers and redeploys the restored build.
 func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
+	prog := eng.Progress
+	if prog == nil {
+		prog = progress.Quiet(eng.Err)
+	}
+	prog.Start(ctx, "upgrade")
+	upgradeOK := false
+	defer func() {
+		prog.Done(upgradeOK)
+	}()
+
 	curRes, err := render.Build(ctx, render.Options{
 		Cwd:               eng.Cwd,
 		Target:            opts.Target,
@@ -143,22 +155,29 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			if rewritten != p.ref.Repo {
 				cloneURL = git.ResolveCloneURL(p.ref.Repo, curRes.Octoctl.Repos.Rewrite)
 			}
+			prog.On(progress.Event{ID: p.ref.Repo, Text: "Syncing", Status: progress.Working})
 			repoDir, branch, newRev, err := git.Sync(ctx, opts.CacheDir, p.ref.Repo, cloneURL, oldPin.Branch)
 			if err != nil {
+				prog.On(progress.Event{ID: p.ref.Repo, Text: "Sync failed", Status: progress.Error})
 				return err
 			}
 			modPrefix, err := git.DetectModuleRoot(ctx, repoDir, newRev)
 			if err != nil {
+				prog.On(progress.Event{ID: p.ref.Repo, Text: "Module root failed", Status: progress.Error})
 				return fmt.Errorf("detecting module root in %s: %w", p.ref.Repo, err)
 			}
 			trustedSigners, err := trust.LoadSigners(trust.SignersDir(eng.Cwd, p.ref.Repo))
 			if err != nil {
+				prog.On(progress.Event{ID: p.ref.Repo, Text: "Load signers failed", Status: progress.Error})
 				return err
 			}
+			prog.On(progress.Event{ID: p.ref.Repo, Text: "Verifying trust chain", Status: progress.Working})
 			_, _, err = trust.VerifyChain(ctx, repoDir, oldPin.Revision, newRev, trustedSigners, modPrefix)
 			if err != nil {
+				prog.On(progress.Event{ID: p.ref.Repo, Text: "Trust chain failed", Status: progress.Error})
 				return fmt.Errorf("verifying upgrade trust chain for %s: %w", p.ref.Repo, err)
 			}
+			prog.On(progress.Event{ID: p.ref.Repo, Text: "Verified", Status: progress.Done})
 			rp = &repoPlan{
 				repo:           p.ref.Repo,
 				pin:            oldPin,
@@ -208,6 +227,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		}
 	}
 	if allUpToDate {
+		upgradeOK = true
+		prog.Done(true)
 		if len(plans) == 1 {
 			_, err = fmt.Fprintf(eng.Out, "already up to date (%s: %s)\n", opts.Target, plans[0].curVer.String())
 			return err
@@ -246,8 +267,12 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	// one final render of the fully upgraded combination.
 	for _, p := range plans {
 		rp := repos[p.ref.Repo]
+		preflightID := "preflight/" + p.chart.Ref
+		prog.On(progress.Event{ID: preflightID, Text: "Preflight rendering", Status: progress.Working})
 		for i := range p.steps {
 			step := &p.steps[i]
+			stepID := preflightID + "@" + step.ver.String()
+			prog.On(progress.Event{ID: stepID, ParentID: preflightID, Text: "Rendering", Status: progress.Working})
 			versions := make(map[*chartPlan]git.Version, len(plans))
 			for _, q := range plans {
 				versions[q] = q.curVer
@@ -255,6 +280,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			versions[p] = step.ver
 			err := checkoutFor(versions)
 			if err != nil {
+				prog.On(progress.Event{ID: stepID, ParentID: preflightID, Text: "Checkout failed", Status: progress.Error})
+				prog.On(progress.Event{ID: preflightID, Text: "Failed", Status: progress.Error})
 				return fmt.Errorf("preflight checkout %s: %w", step.ver.String(), err)
 			}
 
@@ -269,6 +296,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				RuntimeExtensions: eng.RuntimeExtensions,
 			})
 			if preflightErr != nil {
+				prog.On(progress.Event{ID: stepID, ParentID: preflightID, Text: "Render failed", Status: progress.Error})
+				prog.On(progress.Event{ID: preflightID, Text: "Failed", Status: progress.Error})
 				if len(plans) == 1 {
 					return fmt.Errorf("preflight render failed at step %s: %w", step.ver.String(), preflightErr)
 				}
@@ -277,7 +306,9 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			step.warnings = preflightRes.Warnings
 			step.deprecations = preflightRes.Deprecations
 			step.info = preflightRes.Info
+			prog.On(progress.Event{ID: stepID, ParentID: preflightID, Text: "Valid", Status: progress.Done})
 		}
+		prog.On(progress.Event{ID: preflightID, Text: "Valid", Status: progress.Done})
 	}
 	finalVersions := make(map[*chartPlan]git.Version, len(plans))
 	for _, p := range plans {
@@ -310,6 +341,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	}
 
 	if opts.DryRun {
+		upgradeOK = true
+		prog.Done(true)
 		if len(plans) == 1 {
 			stepNames := make([]string, 0, len(plans[0].steps)+1)
 			stepNames = append(stepNames, plans[0].curVer.String())
@@ -388,6 +421,11 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			return err
 		}
 
+		if !e.StreamProgress || (opts.OpName != "docker" && opts.OpName != "incus") {
+			prog.Suspend()
+			defer prog.Unsuspend()
+		}
+
 		return op.Run(ctx, opts.Target)
 	}
 
@@ -407,6 +445,9 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		if err != nil {
 			return err
 		}
+
+		prog.Suspend()
+		defer prog.Unsuspend()
 
 		return e.RunPhase(ctx, opts.Target, op, res, phase)
 	}
@@ -547,6 +588,9 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		}
 
 		for _, step := range p.steps {
+			stepID := p.chart.Ref + "@" + step.ver.String()
+			prog.On(progress.Event{ID: p.chart.Ref, Text: "Upgrading", Status: progress.Working})
+			prog.On(progress.Event{ID: stepID, ParentID: p.chart.Ref, Text: "Preparing", Status: progress.Working})
 			err = builds.Recover(eng.Cwd, opts.Target)
 			if err != nil {
 				_, rollbackErr := rollback()
@@ -568,6 +612,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 
 			stepEng := newStepEngine()
 			stepEng.BuildDir = staging
+			stepEng.ProgressParent = stepID
 
 			preErr := runPhase(ctx, stepEng, "pre-upgrade")
 			if preErr != nil {
@@ -645,6 +690,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			}
 
 			p.lastCompleted = step.ver
+			prog.On(progress.Event{ID: stepID, ParentID: p.chart.Ref, Text: "Upgraded", Status: progress.Done})
 			if len(plans) == 1 {
 				_, _ = fmt.Fprintf(eng.Out, "upgraded %s to %s\n", opts.Target, step.ver.String())
 			} else {
@@ -652,6 +698,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			}
 			_ = render.PrintMessages(eng.Out, step.warnings, step.deprecations, step.info)
 		}
+		prog.On(progress.Event{ID: p.chart.Ref, Text: "Upgraded", Status: progress.Done})
 	}
 
 	// post-upgrade runs once, against the build the swap left live: the
@@ -663,6 +710,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		return fmt.Errorf("%w; the upgrade itself completed, live build is %s", postErr, builds.Path(eng.Cwd, opts.Target))
 	}
 
+	upgradeOK = true
 	return nil
 }
 

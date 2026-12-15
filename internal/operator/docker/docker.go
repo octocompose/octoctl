@@ -112,12 +112,20 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 		}
 	}
 
-	argv := make([]string, 0, len(o.eng.Args)+2*len(composeFiles)+3)
+	argv := make([]string, 0, len(o.eng.Args)+2*len(composeFiles)+4)
 	argv = append(argv, "compose")
 	for _, f := range composeFiles {
 		argv = append(argv, "-f", f)
 	}
+	stream := o.eng.StreamProgress && o.eng.Progress != nil && octo.SupportsJSONProgress(o.eng.Args)
+	if stream {
+		argv = append(argv, "--progress=json")
+	}
 	argv = append(argv, o.eng.Args...)
+
+	if stream {
+		return o.eng.ExecWithStderr(ctx, o.eng.Cwd, extraEnv, octo.StreamJSONProgress(o.eng.Progress, o.eng.ProgressParent), binName, argv...)
+	}
 
 	return o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)
 }

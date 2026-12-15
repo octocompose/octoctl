@@ -30,6 +30,7 @@ func verifyCommand(eng *octo.Engine) *cli.Command {
 				Name:  "dir",
 				Usage: "Local directory to vet (module-wide CUE vet + chart validation, no git/trust checks)",
 			},
+			progressFlag(),
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			repoFilter := strings.TrimSpace(cmd.String("repo"))

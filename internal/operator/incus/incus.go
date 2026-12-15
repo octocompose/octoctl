@@ -104,7 +104,7 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 		return err
 	}
 
-	argv := make([]string, 0, len(o.eng.Args)+2*len(composeFiles)+3)
+	argv := make([]string, 0, len(o.eng.Args)+2*len(composeFiles)+4)
 	for _, f := range composeFiles {
 		argv = append(argv, "-f", f)
 	}
@@ -114,11 +114,19 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 	if len(composeFiles) > 0 && !osEnvFlag(o.eng.Args) {
 		argv = append(argv, "--os-env")
 	}
+	stream := o.eng.StreamProgress && o.eng.Progress != nil && octo.SupportsJSONProgress(o.eng.Args)
+	if stream {
+		argv = append(argv, "--progress=json")
+	}
 	// incus-compose only exposes version as a subcommand and rejects --version/-v.
 	if class == octo.ClassVersion && len(o.eng.Args) == 1 && (o.eng.Args[0] == "--version" || o.eng.Args[0] == "-v") {
 		argv = append(argv, "version")
 	} else {
 		argv = append(argv, o.eng.Args...)
+	}
+
+	if stream {
+		return o.eng.ExecWithStderr(ctx, o.eng.Cwd, extraEnv, octo.StreamJSONProgress(o.eng.Progress, o.eng.ProgressParent), binName, argv...)
 	}
 
 	return o.eng.Exec(ctx, o.eng.Cwd, extraEnv, binName, argv...)

@@ -112,7 +112,7 @@ echo "engine-out:$*"
 	out, err := runCmd("--target", "prod@incus", "--foo=bar", "up", "-d")
 	require.NoError(t, err)
 	wantCompose := filepath.Join(cwd, "builds", "prod@incus", "demo", "compose.yaml")
-	require.Contains(t, out, "engine-out:-f "+wantCompose+" --os-env --foo=bar up -d")
+	require.Contains(t, out, "engine-out:-f "+wantCompose+" --os-env --progress=json --foo=bar up -d")
 
 	// Top-level Compose commands (push, config, run --, ps, down) go straight to operator.
 	out, err = runCmd("--target", "prod@incus", "run", "--rm", "--", "bash", "--help")

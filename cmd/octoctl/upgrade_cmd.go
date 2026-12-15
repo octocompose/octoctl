@@ -52,6 +52,7 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				Name:  "cache-dir",
 				Usage: "Override local Git chart cache directory",
 			},
+			progressFlag(),
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			targetArg, operatorArg, err := mergeOctoFlags(leading, cmd)

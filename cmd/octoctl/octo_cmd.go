@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/octocompose/octo/progress"
 	"github.com/urfave/cli/v3"
+	"golang.org/x/term"
 
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/render"
@@ -200,6 +204,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 
 	app := &cli.Command{
 		Name:                            "octoctl",
+		ExitErrHandler:                  func(context.Context, *cli.Command, error) {},
 		EnableShellCompletion:           true,
 		ConfigureShellCompletionCommand: configureCompletionCommand,
 		ShellComplete: func(_ context.Context, cmd *cli.Command) {
@@ -217,7 +222,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 			{
 				Name:     "octo",
 				Usage:    "OctoCompose management commands",
-				Flags:    targetFlags(),
+				Flags:    append(targetFlags(), progressFlag()),
 				Commands: commands,
 			},
 		},
@@ -231,6 +236,26 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 			return nil // the root lists engine commands instead
 		}
 		c.ShellComplete = completeCommand(eng)
+		if c.Action != nil {
+			prevBefore := c.Before
+			c.Before = func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+				mode := leading.progress
+				sub := collectFlagValue(cmd, "progress")
+				if sub != "" {
+					mode = sub
+				}
+				p, progErr := resolveProgress(mode, eng.Err)
+				if progErr != nil {
+					return ctx, progErr
+				}
+				eng.Progress = p
+				eng.StreamProgress = true
+				if prevBefore != nil {
+					return prevBefore(ctx, cmd)
+				}
+				return ctx, nil
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -321,4 +346,31 @@ func readPreviousBuild(cwd string, target string, project string) ([]byte, error
 	}
 
 	return data, nil
+}
+
+func progressFlag() cli.Flag {
+	return &cli.StringFlag{
+		Name:    "progress",
+		Usage:   "Progress output mode (auto, plain, json, quiet)",
+		Sources: cli.EnvVars("OCTOCOMPOSE_PROGRESS", "INCUS_COMPOSE_PROGRESS", "COMPOSE_PROGRESS"),
+	}
+}
+
+func resolveProgress(mode string, out io.Writer) (progress.Processor, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "auto":
+		f, ok := out.(*os.File)
+		if ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" && os.Getenv("CI") == "" {
+			return progress.Auto(out), nil
+		}
+		return progress.Quiet(out), nil
+	case "plain":
+		return progress.Plain(out), nil
+	case "json":
+		return progress.JSON(out), nil
+	case "quiet":
+		return progress.Quiet(out), nil
+	default:
+		return nil, fmt.Errorf("unknown --progress mode %q (expected auto, plain, json, quiet)", mode)
+	}
 }
