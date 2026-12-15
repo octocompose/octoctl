@@ -64,6 +64,7 @@ package v1
 // #Octoctl holds octoctl runtime configuration (global ~/.config/octocompose/config.yaml and per-deployment x-octocompose.octoctl).
 #Octoctl: {
 	operator?: "incus" | "podman" | "docker"
+	backup?:   *"auto" | "off"
 	registries?: {
 		rewrite?: [string]: string
 	}

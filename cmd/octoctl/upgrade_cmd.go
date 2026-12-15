@@ -44,6 +44,10 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				Name:  "keep-failed",
 				Usage: "Keep the failed step's rendered build and its decrypted secrets on disk for inspection",
 			},
+			&cli.BoolFlag{
+				Name:  "no-backup",
+				Usage: "Skip taking a data backup before upgrading",
+			},
 			&cli.StringFlag{
 				Name:  "cache-dir",
 				Usage: "Override local Git chart cache directory",
@@ -89,6 +93,7 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				ChartSel:        strings.TrimSpace(cmd.String("chart")),
 				DryRun:          cmd.Bool("dry-run"),
 				KeepFailed:      cmd.Bool("keep-failed"),
+				NoBackup:        cmd.Bool("no-backup"),
 				ContextResolver: op.ContextName,
 			})
 		},

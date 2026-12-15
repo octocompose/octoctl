@@ -59,6 +59,24 @@ type Operator interface {
 	ContextName(ctx context.Context, target string) (string, error)
 }
 
+// Backup is an optional Operator capability for engines that support volume backups.
+type Backup interface {
+	// Create snapshots the target's data volumes.
+	Create(ctx context.Context, target string, args ...string) error
+
+	// Restore replaces the target's data volumes from a backup.
+	Restore(ctx context.Context, target string, args ...string) error
+
+	// List prints the target's available backups.
+	List(ctx context.Context, target string, args ...string) error
+
+	// Verify checks that a backup's restore points are intact.
+	Verify(ctx context.Context, target string, args ...string) error
+
+	// Delete removes a backup or prunes old backups.
+	Delete(ctx context.Context, target string, args ...string) error
+}
+
 // Engine is the OctoEngine hook runner, working directory, argv, and I/O handle.
 type Engine struct {
 	Cwd              string

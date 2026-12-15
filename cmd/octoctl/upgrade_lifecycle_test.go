@@ -165,16 +165,17 @@ func TestOctoUpgradeRunsLifecyclePhasesAroundTheSwap(t *testing.T) {
 	logBytes, err := os.ReadFile(f.callLog)
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
-	require.Len(t, lines, 3, "one step before the up, the up, one step after it: %v", lines)
+	require.Len(t, lines, 4, "pre-upgrade, backup create, up, post-upgrade: %v", lines)
 
-	// pre-upgrade runs from the staged build - the version being deployed - and
-	// post-upgrade from the build the swap left live.
+	// pre-upgrade runs from the staged build - the version being deployed -
+	// backup create runs before up, and post-upgrade from the build the swap left live.
 	stagedDir := filepath.Join(f.deployDir, "builds", "default@incus.new")
 	liveDir := filepath.Join(f.deployDir, "builds", "default@incus")
 	require.Contains(t, lines[0], "-f "+filepath.Join(stagedDir, "demo-stack", "compose.yaml"))
 	require.Contains(t, lines[0], "-f "+filepath.Join(stagedDir, "octo_phases", "pre-upgrade.yaml")+" --os-env run --rm pre-upgrade-1")
-	require.Contains(t, lines[1], "up -d --remove-orphans")
-	require.Contains(t, lines[2], "-f "+filepath.Join(liveDir, "octo_phases", "post-upgrade.yaml")+" --os-env run --rm post-upgrade-1")
+	require.Contains(t, lines[1], "backup create --name default@incus-")
+	require.Contains(t, lines[2], "up -d --remove-orphans")
+	require.Contains(t, lines[3], "-f "+filepath.Join(liveDir, "octo_phases", "post-upgrade.yaml")+" --os-env run --rm post-upgrade-1")
 
 	// The swapped build keeps both phase files, and neither reaches compose.yaml.
 	require.FileExists(t, filepath.Join(liveDir, "octo_phases", "pre-upgrade.yaml"))

@@ -145,6 +145,23 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		}
 	}
 
+	var backupMode string
+	_, hasBackup := op.(octo.Backup)
+	if hasBackup {
+		backupMode = "auto"
+		if !opts.Yes {
+			backupChoice, promptErr := eng.PromptLine("Automatic backups before upgrades (auto/off)", "auto")
+			if promptErr != nil {
+				return promptErr
+			}
+			backupChoice = strings.ToLower(strings.TrimSpace(backupChoice))
+			if backupChoice != "auto" && backupChoice != "off" {
+				return fmt.Errorf("unsupported backup mode %q (expected auto or off)", backupChoice)
+			}
+			backupMode = backupChoice
+		}
+	}
+
 	err = os.MkdirAll(destEng.TargetDir(target), 0o750) //nolint:gosec // user-supplied target name
 	if err != nil {
 		return fmt.Errorf("creating target dir %s: %w", destEng.TargetDir(target), err)
@@ -268,9 +285,9 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	defer func() { _ = destRoot.Close() }()
 
 	if formatChoice == "yaml" {
-		err = writeInitComposeYAML(destRoot, chartArg, projectName, chartRefForConfig, selectedExts, valueLines, features)
+		err = writeInitComposeYAML(destRoot, chartArg, projectName, chartRefForConfig, selectedExts, valueLines, backupMode, features)
 	} else {
-		err = writeInitComposeCUE(destRoot, chartArg, projectName, chartRefForConfig, selectedExts, valueLines, features)
+		err = writeInitComposeCUE(destRoot, chartArg, projectName, chartRefForConfig, selectedExts, valueLines, backupMode, features)
 	}
 	if err != nil {
 		return err

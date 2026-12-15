@@ -53,11 +53,12 @@ type FeatureConfig = map[string]any
 
 // Octoctl holds runtime CLI settings from global config and x-octocompose.octoctl.
 type Octoctl struct {
-	Operator   string        `yaml:"operator"`
-	Registries RewriteConfig `yaml:"registries"`
-	Repos      RewriteConfig `yaml:"repos"`
-	Age        AgeConfig     `yaml:"age"`
-	Features   FeatureConfig `yaml:"features"`
+	Operator   string        `yaml:"operator" json:"operator"`
+	Backup     string        `yaml:"backup" json:"backup"`
+	Registries RewriteConfig `yaml:"registries" json:"registries"`
+	Repos      RewriteConfig `yaml:"repos" json:"repos"`
+	Age        AgeConfig     `yaml:"age" json:"age"`
+	Features   FeatureConfig `yaml:"features" json:"features"`
 }
 
 var yamlCandidates = []string{
@@ -153,6 +154,7 @@ func LoadGlobal(path string) (Octoctl, error) {
 func MergeOctoctl(base Octoctl, override Octoctl) Octoctl {
 	out := Octoctl{
 		Operator: base.Operator,
+		Backup:   base.Backup,
 		Age: AgeConfig{
 			Recipients: slices.Clone(base.Age.Recipients),
 			Identities: slices.Clone(base.Age.Identities),
@@ -161,6 +163,9 @@ func MergeOctoctl(base Octoctl, override Octoctl) Octoctl {
 
 	if override.Operator != "" {
 		out.Operator = override.Operator
+	}
+	if override.Backup != "" {
+		out.Backup = override.Backup
 	}
 
 	if len(base.Registries.Rewrite) > 0 || len(override.Registries.Rewrite) > 0 {
