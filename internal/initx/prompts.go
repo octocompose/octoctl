@@ -196,6 +196,11 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 				_, _ = fmt.Fprintf(eng.Out, "deprecated: still accepted\n")
 			}
 		}
+		// Enforce a =~... shape constraint at prompt time; a blank keeps the
+		// default, which the schema already vouches for.
+		pats := matchPatterns(fv)
+		opts := stringOptions(fv)
+
 		// A published-port binding (lib/ports) asks where to publish the
 		// container port — the binding's key — with the explicit-empty
 		// answer ("" or '') leaving the port unpublished.
@@ -206,14 +211,22 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 				container = path[len(path)-1]
 			}
 			promptLabel = fmt.Sprintf("Which port do you want to publish %s to (\"\" means none)", container)
+		} else if kind == cue.StringKind && promptDefault != "" && len(opts) == 0 {
+			allowsEmpty := true
+			for _, re := range pats {
+				if !re.MatchString("") {
+					allowsEmpty = false
+					break
+				}
+			}
+			if allowsEmpty {
+				promptLabel = fmt.Sprintf("%s (\"\" for empty)", label)
+			}
 		}
-		// Enforce a =~... shape constraint at prompt time; a blank keeps the
-		// default, which the schema already vouches for.
-		pats := matchPatterns(fv)
 		var input string
 		for {
 			var promptErr error
-			input, promptErr = eng.PromptLine(promptLabel, promptDefault, stringOptions(fv)...)
+			input, promptErr = eng.PromptLine(promptLabel, promptDefault, opts...)
 			if promptErr != nil {
 				return promptErr
 			}

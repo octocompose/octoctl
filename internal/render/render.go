@@ -240,6 +240,7 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 
 	rewriteServiceImages(root, effectiveOctoctl.Registries.Rewrite)
 	normalizeHostPaths(root, cwd)
+	defaultManagedSecretFiles(root)
 
 	var overlays []Overlay
 	if opts.ContextResolver != nil && len(effectiveOctoctl.Features) > 0 {
@@ -1169,6 +1170,37 @@ func resolveRelativePath(cwd string, p string) string {
 	}
 
 	return filepath.Join(cwd, p)
+}
+
+// defaultManagedSecretFiles fills file: ./octocompose/secrets/<name> on any
+// managed secret (carrying x-octocompose) that declares neither file,
+// environment, nor external, so charts never have to repeat the default path.
+func defaultManagedSecretFiles(root *yaml.Node) {
+	secretsNode := mapValue(root, "secrets")
+	if secretsNode == nil || secretsNode.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(secretsNode.Content); i += 2 {
+		name := secretsNode.Content[i].Value
+		sec := secretsNode.Content[i+1]
+		if sec.Kind != yaml.MappingNode || isExternalSecret(sec) {
+			continue
+		}
+		if mapValue(sec, "x-octocompose") == nil {
+			continue
+		}
+		fileNode := mapValue(sec, "file")
+		envNode := mapValue(sec, "environment")
+		hasFile := fileNode != nil && fileNode.Kind == yaml.ScalarNode && fileNode.Value != ""
+		hasEnv := envNode != nil && envNode.Kind == yaml.ScalarNode && envNode.Value != ""
+		if hasFile || hasEnv {
+			continue
+		}
+		sec.Content = append(sec.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "file"},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "./octocompose/secrets/" + name},
+		)
+	}
 }
 
 func resolveAndReadSecrets(

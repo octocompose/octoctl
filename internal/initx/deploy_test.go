@@ -117,3 +117,83 @@ func TestUserDeploymentVanityBranchPin(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "v1", pin.Branch)
 }
+
+func TestInitLocalChartAutoVersionAndFailFast(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("INCUS_REMOTE", "")
+	t.Setenv("OCTOCOMPOSE_AGE_RECIPIENTS", "")
+	t.Setenv("OCTOCOMPOSE_AGE_KEY", "")
+	t.Setenv("OCTOCOMPOSE_AGE_KEY_FILE", "")
+
+	repoRoot := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(repoRoot, "cue.mod"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(repoRoot, "cue.mod", "module.cue"),
+		[]byte("module: \"example.com/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
+
+	writeChart := func(rel string, img string) {
+		dir := filepath.Join(repoRoot, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(dir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "chart.cue"), []byte(`package demo
+meta: name: "demo"
+services: web: image: "`+img+`"
+`), 0o600))
+	}
+	writeChart("apps/demo/v1.0.0/r1", "docker.io/example/demo:1.0.0")
+	writeChart("apps/demo/v1.2.0/r1", "docker.io/example/demo:1.2.0-r1")
+	writeChart("apps/demo/v1.2.0/r2", "docker.io/example/demo:1.2.0-r2")
+
+	// 1. Passing the app parent dir picks the latest <semver>/r<N> (v1.2.0/r2).
+	workDir := t.TempDir()
+	destDir := filepath.Join(workDir, "deploy-parent")
+	var out bytes.Buffer
+	eng := octo.NewEngine(workDir, nil)
+	eng.GlobalConfigPath = ""
+	eng.In = strings.NewReader("demo-stack\n")
+	eng.Out = &out
+	eng.Err = &bytes.Buffer{}
+
+	err := initx.UserDeployment(context.Background(), eng, initx.DeployOptions{
+		ChartArg:   filepath.Join(repoRoot, "apps", "demo"),
+		DestDir:    destDir,
+		ExplicitOp: "podman",
+		Format:     "yaml",
+		CacheDir:   t.TempDir(),
+		Yes:        true,
+	})
+	require.NoError(t, err)
+	composeYAML, err := os.ReadFile(filepath.Join(destDir, "compose.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(composeYAML), filepath.Join(repoRoot, "apps", "demo", "v1.2.0", "r2"))
+
+	// 2. Passing a <semver> dir picks its latest r<N> (r2).
+	destSemver := filepath.Join(workDir, "deploy-semver")
+	out.Reset()
+	eng.In = strings.NewReader("demo-semver\n")
+	err = initx.UserDeployment(context.Background(), eng, initx.DeployOptions{
+		ChartArg:   filepath.Join(repoRoot, "apps", "demo", "v1.2.0"),
+		DestDir:    destSemver,
+		ExplicitOp: "podman",
+		Format:     "yaml",
+		CacheDir:   t.TempDir(),
+		Yes:        true,
+	})
+	require.NoError(t, err)
+	composeYAML, err = os.ReadFile(filepath.Join(destSemver, "compose.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(composeYAML), filepath.Join(repoRoot, "apps", "demo", "v1.2.0", "r2"))
+
+	// 3. Empty/invalid local chart dir fails immediately before any prompt or destDir creation.
+	emptyDir := t.TempDir()
+	destBad := filepath.Join(workDir, "deploy-bad")
+	out.Reset()
+	eng.In = strings.NewReader("")
+	err = initx.UserDeployment(context.Background(), eng, initx.DeployOptions{
+		ChartArg: emptyDir,
+		DestDir:  destBad,
+		CacheDir: t.TempDir(),
+	})
+	require.Error(t, err)
+	require.Empty(t, out.String(), "must fail before prompting")
+	_, statErr := os.Stat(destBad)
+	require.True(t, os.IsNotExist(statErr), "must not create destDir on invalid chart")
+}

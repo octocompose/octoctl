@@ -76,6 +76,25 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		}
 	}
 
+	var chartDir string
+	var chartRefForConfig string
+	var pin *gitChartPin
+
+	// Validate local chart paths before creating destDir or prompting, so a
+	// missing or unloadable chart fails immediately with zero prompts.
+	if isLocalChartRef(chartArg) {
+		resolved, resErr := resolveLocalChartDir(eng.Cwd, chartArg)
+		if resErr != nil {
+			return resErr
+		}
+		_, loadErr := render.LoadChartDir(cuecontext.New(), resolved, "", nil, eng.RuntimeExtensions)
+		if loadErr != nil {
+			return loadErr
+		}
+		chartDir = resolved
+		chartRefForConfig = localChartRefForConfig(destDir, chartArg, chartDir)
+	}
+
 	err := shared.PrepareInitDir(eng.Out, eng.Cwd, destDir, force, dryRun)
 	if err != nil {
 		return err
@@ -96,17 +115,14 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		return err
 	}
 
-	var chartDir string
-	var chartRefForConfig string
-	var pin *gitChartPin
-
-	if isLocalChartRef(chartArg) {
-		chartDir = shared.ResolvePath(eng.Cwd, chartArg)
-		chartRefForConfig = localChartRefForConfig(destDir, chartArg, chartDir)
-	} else {
+	if !isLocalChartRef(chartArg) {
 		p, fetchErr := fetchGitChartSource(ctx, eng, workDir, opts.CacheDir, opts.Yes, chartArg, globalCfg)
 		if fetchErr != nil {
 			return fetchErr
+		}
+		_, loadErr := render.LoadChartDir(cuecontext.New(), p.chartDir, "", nil, eng.RuntimeExtensions)
+		if loadErr != nil {
+			return loadErr
 		}
 		pin = &p
 		chartDir = p.chartDir
@@ -517,6 +533,42 @@ func isLocalChartRef(chartArg string) bool {
 		filepath.IsAbs(chartArg)
 }
 
+// resolveLocalChartDir resolves a local chart path to a concrete directory
+// containing .cue files. If the path points at a chart's version parent
+// (e.g. apps/immich or apps/immich/v1.0.0), it picks the latest <semver>/r<N>.
+func resolveLocalChartDir(cwd string, chartArg string) (string, error) {
+	dir := shared.ResolvePath(cwd, chartArg)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", fmt.Errorf("reading chart directory %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".cue") {
+			return dir, nil
+		}
+	}
+
+	versions, err := git.DiscoverVersions(dir)
+	if err != nil {
+		return "", err
+	}
+	if len(versions) > 0 {
+		latest := versions[len(versions)-1]
+		return filepath.Join(dir, latest.Semver, fmt.Sprintf("r%d", latest.Revision)), nil
+	}
+
+	// Also accept a <semver> dir containing r<N> revisions directly.
+	parentVersions, err := git.DiscoverVersions(filepath.Dir(dir))
+	if err == nil {
+		latest, ok := git.LatestRevision(parentVersions, filepath.Base(dir))
+		if ok {
+			return filepath.Join(dir, fmt.Sprintf("r%d", latest.Revision)), nil
+		}
+	}
+
+	return "", fmt.Errorf("loading chart %s: no .cue files or <semver>/r<N> versions found", dir)
+}
+
 // localChartRefForConfig renders a local chart path as written into compose.yaml.
 func localChartRefForConfig(destDir string, chartArg string, chartDir string) string {
 	if filepath.IsAbs(chartArg) {
@@ -726,7 +778,14 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 	var pin *gitChartPin
 	var chartRefForConfig string
 	if isLocalChartRef(chartArg) {
-		chartDir := shared.ResolvePath(eng.Cwd, chartArg)
+		chartDir, resErr := resolveLocalChartDir(eng.Cwd, chartArg)
+		if resErr != nil {
+			return resErr
+		}
+		_, loadErr := render.LoadChartDir(cuecontext.New(), chartDir, "", nil, eng.RuntimeExtensions)
+		if loadErr != nil {
+			return loadErr
+		}
 		chartRefForConfig = localChartRefForConfig(destDir, chartArg, chartDir)
 	} else {
 		p, fetchErr := fetchGitChartSource(ctx, eng, workDir, cacheDir, assumeYes, chartArg, globalCfg)

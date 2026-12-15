@@ -526,7 +526,7 @@ services: "\(values.prefix)app": {
 			eng.Err = &bytes.Buffer{}
 
 			require.NoError(t, run(context.Background(), eng))
-			require.Contains(t, out.String(), "values.prefix [demo-]: ")
+			require.Contains(t, out.String(), `values.prefix ("" for empty) [demo-]: `)
 
 			composeBytes, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
 			require.NoError(t, err)

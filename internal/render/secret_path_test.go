@@ -156,3 +156,61 @@ secrets:
 		require.False(t, strings.Contains(string(res.YAML), "ok-secret"))
 	})
 }
+
+func TestManagedSecretDefaultsFilePath(t *testing.T) {
+	id, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+	idOpts := &secrets.IdentityOptions{InlineKey: id.String()}
+
+	root := t.TempDir()
+	chartDir := filepath.Join(root, "chart")
+	writeFile(t, filepath.Join(chartDir, "cue.mod", "module.cue"), `module: "example.com/sec"
+language: version: "v0.18.0"
+`)
+	writeFile(t, filepath.Join(chartDir, "chart.cue"), `package sec
+meta: name: "sec"
+secrets: db_password: {
+	"x-octocompose": generate: "urlsafe:32"
+}
+services: web: {
+	image: "docker.io/library/nginx:1.27"
+	secrets: ["db_password"]
+}
+`)
+
+	cwd := filepath.Join(root, "deploy")
+	writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: sec-demo
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+`)
+
+	// DryRun defaults file: ./octocompose/secrets/db_password without needing the file on disk.
+	dryRes, err := render.Build(context.Background(), render.Options{
+		Cwd:    cwd,
+		Target: "default@incus",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(dryRes.YAML), "file: ./octocompose/secrets/db_password")
+
+	// Non-DryRun resolves octocompose/secrets/db_password.age and materializes it.
+	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "secrets"), 0o750))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(cwd, "octocompose", "secrets", "db_password.age"),
+		encryptSecret(t, []byte("super-secret"), id.Recipient()),
+		0o600,
+	))
+
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:             cwd,
+		Target:          "default@incus",
+		IdentityOptions: idOpts,
+	})
+	require.NoError(t, err)
+	got, err := os.ReadFile(filepath.Join(filepath.Dir(res.ComposeFile), "secrets", "db_password"))
+	require.NoError(t, err)
+	require.Equal(t, "super-secret", string(got))
+	require.Contains(t, string(res.YAML), "file: ./secrets/db_password")
+}
