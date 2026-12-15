@@ -321,6 +321,50 @@ lifecycle: {
   `incus-compose` executes them, and the docker and podman operators accept and
   ignore them. Use phases for anything that must run on all three.
 
+### Warnings, deprecations and info
+
+Charts can surface print-only advice, deprecation notices, and post-deploy next
+steps without failing any command. All three forms are evaluated by CUE with the
+user's `values` unified in, so standard CUE interpolation and conditionals work:
+
+1. **Chart-level lists** under `"x-octocompose"` (`warnings`, `deprecations`,
+   `info`) - evaluated with `values`, stripped before writing `compose.yaml`:
+
+   ```cue
+   "x-octocompose": {
+   	if values.admin {
+   		warnings: ["Disable \"Allow user sign up\" (admin settings) right after creating your user."]
+   	}
+   	deprecations: ["values.legacy_mode will be removed in v2."]
+   	info: ["Point your clients' DNS at \(values.prefix)dnscrypt-proxy."]
+   }
+   ```
+
+2. **Value-level `@deprecated(...)`** on a prompted `values` field - prints
+   `deprecated: <text>, still accepted` above that field's `octo init` prompt:
+
+   ```cue
+   admin_port: *80 | int @init(prompt) @deprecated(use values.ports.admin."80")
+   ```
+
+3. **Package tag deprecation** under `services.<name>."x-octocompose".deprecated`
+   in `packages/<kind>/<name>/package.cue` - unifies into every app that binds
+   the tag without touching immutable `<semver>/r<N>/version.cue` files:
+
+   ```cue
+   tags: {
+   	"v12": v12.#Service & {
+   		"x-octocompose": deprecated: "MariaDB 12.x is EOL upstream; bind tag \"v13\"."
+   	}
+   }
+   ```
+
+Messages are deduplicated and printed in deterministic order (`warning:`,
+`deprecated:`, `info:`). On `octoctl up`, warnings and deprecations print to
+stderr at render time, and `info` prints to stderr only after the engine
+succeeds. `octo init`, `octo config validate|show|diff`, and `octo upgrade`
+surface all three kinds.
+
 ### Optional extensions (`extensions/`)
 
 Charts can ship optional modules as subdirectories under `extensions/<name>/`

@@ -278,6 +278,16 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		return err
 	}
 
+	filled, err := filledChartInstance(chartVal, valueLines, formatChoice)
+	if err != nil {
+		return err
+	}
+	warnings, deprecations, info := render.CollectMessages(filled)
+	err = render.PrintMessages(eng.Out, warnings, deprecations, info)
+	if err != nil {
+		return err
+	}
+
 	destRoot, err := os.OpenRoot(workDir)
 	if err != nil {
 		return fmt.Errorf("opening deployment dir %s: %w", workDir, err)

@@ -48,7 +48,6 @@ func main() {
 }
 
 func run(ctx context.Context, eng *octo.Engine) error {
-	eng.RenderFunc = engineRender
 	eng.RuntimeExtensions = extensions
 
 	completion := completing(eng.Args)
@@ -81,7 +80,20 @@ func run(ctx context.Context, eng *octo.Engine) error {
 	eng.Args = rest
 
 	if len(rest) > 0 && (rest[0] == "octo" || rest[0] == "completion") {
+		eng.RenderFunc = engineRender
 		return runOctoCLI(ctx, eng, flags, rest)
+	}
+
+	eng.RenderFunc = func(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult, error) {
+		res, renderErr := engineRender(ctx, opts)
+		if renderErr != nil {
+			return res, renderErr
+		}
+		printErr := render.PrintMessages(eng.Err, res.Warnings, res.Deprecations, nil)
+		if printErr != nil {
+			return octo.RenderResult{}, printErr
+		}
+		return res, nil
 	}
 
 	_, class := octo.ClassifyArgs(eng.Args, nil)
@@ -111,7 +123,15 @@ func run(ctx context.Context, eng *octo.Engine) error {
 
 	eng.SetContextResolver(op.ContextName)
 
-	return op.Run(ctx, target)
+	err = op.Run(ctx, target)
+	if err != nil {
+		return err
+	}
+	if class == octo.ClassDeploy {
+		return render.PrintMessages(eng.Err, nil, nil, eng.RenderInfo())
+	}
+
+	return nil
 }
 
 func peelGlobalFlags(args []string) (globalFlags, []string, error) {
@@ -279,10 +299,13 @@ func engineRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResu
 	}
 
 	return octo.RenderResult{
-		ComposeFile: res.ComposeFile,
-		Overlays:    res.Overlays,
-		EnvSecrets:  res.EnvSecrets,
-		BuildDir:    res.BuildDir,
-		Steps:       steps,
+		ComposeFile:  res.ComposeFile,
+		Overlays:     res.Overlays,
+		EnvSecrets:   res.EnvSecrets,
+		BuildDir:     res.BuildDir,
+		Steps:        steps,
+		Warnings:     res.Warnings,
+		Deprecations: res.Deprecations,
+		Info:         res.Info,
 	}, nil
 }

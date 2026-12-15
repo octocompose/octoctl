@@ -26,9 +26,11 @@ secrets or invoking the Compose engine. All subcommands accept `-t/--target` and
 
 Evaluates your Compose file, engine overlay (or `compose.cue`), chart schema,
 and registry rewrites, and verifies everything is concrete and valid against the
-embedded Compose Specification schema.
+embedded Compose Specification schema. Chart-declared warnings, deprecations,
+and info messages print to stdout after the validation verdict.
 
-With `--json`, emits structured output:
+With `--json`, emits structured output (including `warnings`, `deprecations`,
+and `info` arrays when present, with no human lines on stdout):
 
 ```json
 {
@@ -42,13 +44,15 @@ With `--json`, emits structured output:
 
 Renders the merged `compose.yaml` (with explicit `name:`, rewritten image
 references, and normalized host paths) to stdout. Runs in dry mode so `.age`
-secrets are **never** decrypted or printed.
+secrets are **never** decrypted or printed. Chart messages print to stderr so
+stdout remains pure YAML.
 
 ### `octoctl octo config diff`
 
 Prints a unified diff between the last rendered
 `builds/<target>/<project>/compose.yaml` on disk and the newly rendered
-configuration (also in dry mode with secrets unexpanded).
+configuration (also in dry mode with secrets unexpanded). Chart messages print
+to stderr so stdout remains a clean diff.
 
 ---
 

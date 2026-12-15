@@ -77,13 +77,19 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 
 						if cmd.Bool("json") {
 							payload := struct {
-								Valid   bool   `json:"valid"`
-								Target  string `json:"target"`
-								Project string `json:"project"`
+								Valid        bool     `json:"valid"`
+								Target       string   `json:"target"`
+								Project      string   `json:"project"`
+								Warnings     []string `json:"warnings,omitempty"`
+								Deprecations []string `json:"deprecations,omitempty"`
+								Info         []string `json:"info,omitempty"`
 							}{
-								Valid:   true,
-								Target:  target,
-								Project: res.Project,
+								Valid:        true,
+								Target:       target,
+								Project:      res.Project,
+								Warnings:     res.Warnings,
+								Deprecations: res.Deprecations,
+								Info:         res.Info,
 							}
 							enc := json.NewEncoder(eng.Out)
 							enc.SetIndent("", "  ")
@@ -91,7 +97,10 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 						}
 
 						_, err = fmt.Fprintf(eng.Out, "valid (%s, project: %s)\n", target, res.Project)
-						return err
+						if err != nil {
+							return err
+						}
+						return render.PrintMessages(eng.Out, res.Warnings, res.Deprecations, res.Info)
 					},
 				},
 				{
@@ -112,6 +121,11 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 							DryRun:            true,
 							RuntimeExtensions: eng.RuntimeExtensions,
 						})
+						if err != nil {
+							return err
+						}
+
+						err = render.PrintMessages(eng.Err, res.Warnings, res.Deprecations, res.Info)
 						if err != nil {
 							return err
 						}
@@ -138,6 +152,11 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 							DryRun:            true,
 							RuntimeExtensions: eng.RuntimeExtensions,
 						})
+						if err != nil {
+							return err
+						}
+
+						err = render.PrintMessages(eng.Err, res.Warnings, res.Deprecations, res.Info)
 						if err != nil {
 							return err
 						}

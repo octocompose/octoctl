@@ -93,6 +93,11 @@ package v1
 	// skip drops declared steps by address; a deployment lists what it does not
 	// want to run on this target.
 	skip?: [...string]
+	// chart-declared, print-only; evaluated with the user's values unified
+	// in, so interpolation of values.* works
+	warnings?:     [...string]
+	deprecations?: [...string]
+	info?:         [...string]
 }
 
 // #FeatureContext is an open struct: each feature carries its own arbitrary
@@ -140,6 +145,7 @@ _check: {
 	health?:             [...#HealthCheck]
 	templates?:          [string]: #Template
 	"registry-rewrite"?: *true | bool
+	deprecated?:         string
 }
 
 // #Chart validates a chart or standalone deployment including OctoCompose extensions.

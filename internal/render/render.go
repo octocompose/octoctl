@@ -94,7 +94,10 @@ type Result struct {
 	Phases []Step
 	// EnvSecrets maps environment variable names to decrypted plaintext of managed
 	// secrets declared with `environment:`; nil on dry-run builds.
-	EnvSecrets map[string]string
+	EnvSecrets   map[string]string
+	Warnings     []string
+	Deprecations []string
+	Info         []string
 }
 
 // chartSpec is one parsed x-octocompose.charts entry.
@@ -160,6 +163,7 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 	chartDef := v1Val.LookupPath(cue.MakePath(cue.Def("Chart")))
 	unified := chartDef
 	var chartInfos []Chart
+	var warnings, deprecations, info []string
 	decls := make([]lifecycle, 0, len(specs)+1)
 	if len(specs) > 0 {
 		loaded, loadErr := loadCharts(ctx, cueCtx, cwd, opts.Target, specs, operator, opts.CacheDir, opts.ChartDirs, effectiveOctoctl.Repos.Rewrite, opts.RuntimeExtensions)
@@ -184,6 +188,10 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 			}
 
 			decls = append(decls, decl)
+			w, d, inf := CollectMessages(inst)
+			warnings = appendUnique(warnings, w)
+			deprecations = appendUnique(deprecations, d)
+			info = appendUnique(info, inf)
 			fragments[i] = liftCompose(cueCtx, inst)
 			chartInfos = append(chartInfos, lc.info)
 		}
@@ -279,11 +287,14 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 
 	if opts.DryRun {
 		return Result{
-			Project: project,
-			YAML:    mergedYAML,
-			Charts:  chartInfos,
-			Octoctl: effectiveOctoctl,
-			Phases:  steps,
+			Project:      project,
+			YAML:         mergedYAML,
+			Charts:       chartInfos,
+			Octoctl:      effectiveOctoctl,
+			Phases:       steps,
+			Warnings:     warnings,
+			Deprecations: deprecations,
+			Info:         info,
 		}, nil
 	}
 
@@ -309,15 +320,18 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 	}
 
 	return Result{
-		Project:     project,
-		ComposeFile: composePath,
-		BuildDir:    buildDir,
-		Overlays:    overlayPaths,
-		YAML:        mergedYAML,
-		Charts:      chartInfos,
-		Octoctl:     effectiveOctoctl,
-		Phases:      steps,
-		EnvSecrets:  envSecrets,
+		Project:      project,
+		ComposeFile:  composePath,
+		BuildDir:     buildDir,
+		Overlays:     overlayPaths,
+		YAML:         mergedYAML,
+		Charts:       chartInfos,
+		Octoctl:      effectiveOctoctl,
+		Phases:       steps,
+		EnvSecrets:   envSecrets,
+		Warnings:     warnings,
+		Deprecations: deprecations,
+		Info:         info,
 	}, nil
 }
 

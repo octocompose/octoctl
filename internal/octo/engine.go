@@ -107,6 +107,10 @@ type Engine struct {
 	// envSecrets holds decrypted environment: secrets as KEY=VAL entries,
 	// filtered against the process environment by SetEnvSecrets.
 	envSecrets []string
+
+	// renderInfo holds the latest render's info messages for printing after a
+	// successful deploy.
+	renderInfo []string
 }
 
 // NewEngine constructs an Engine with default standard I/O streams.
@@ -202,7 +206,10 @@ type RenderResult struct {
 	// BuildDir is the target dir the render wrote the build under.
 	BuildDir string
 	// Steps are the resolved lifecycle steps, in phase order then run order.
-	Steps []Step
+	Steps        []Step
+	Warnings     []string
+	Deprecations []string
+	Info         []string
 }
 
 // Files lists the compose files to pass to the engine: the base file first, then
@@ -280,8 +287,14 @@ func (e *Engine) Render(ctx context.Context, target string) (RenderResult, error
 	}
 
 	e.SetEnvSecrets(res.EnvSecrets)
+	e.renderInfo = slices.Clone(res.Info)
 
 	return res, nil
+}
+
+// RenderInfo returns the info messages recorded by the latest Render call.
+func (e *Engine) RenderInfo() []string {
+	return e.renderInfo
 }
 
 // EnsureRendered returns the build on disk if present, or calls Render.

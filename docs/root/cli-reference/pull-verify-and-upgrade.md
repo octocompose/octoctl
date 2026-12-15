@@ -158,9 +158,10 @@ restored, so the deployment is exactly where it was.
 3. **Preflight-renders every step** in dry-run mode before touching any
    container or pin. If any step cannot produce a valid `compose.yaml`,
    `octo upgrade` aborts immediately.
-4. With `--dry-run`, prints the plan (`v1.0.0/r1 -> v1.2.0/r1 -> v2.0.0/r1`) and
+4. With `--dry-run`, prints the plan (`v1.0.0/r1 -> v1.2.0/r1 -> v2.0.0/r1`),
    the [lifecycle phases](../chart-maintainers.md#lifecycle-phases-lifecyclecue)
-   the upgrade would run, then exits.
+   the upgrade would run, and any chart-declared warnings, deprecations, or info
+   messages, then exits.
 5. Otherwise, updates `octocompose/sources/` and `octocompose/signers/`, then
    for each step:
    - Updates `octocompose/targets/<target>/versions/`.
@@ -170,7 +171,7 @@ restored, so the deployment is exactly where it was.
      unless `--no-backup` or `backup: off` is set (engines without the extension
      print a warning and continue), then runs `up -d --remove-orphans` from it
      via the selected operator, swapping it into `builds/<target>/` only once
-     that succeeds.
+     that succeeds, and prints any chart messages for that step.
    - If a step fails, rolls back everything written so far: every touched
      chart's version pin to its pre-upgrade version, every written repo's source
      pin and signers to the old revision and hash, stops services and restores

@@ -36,12 +36,19 @@ type Options struct {
 // chartPlan is one chart instance's upgrade: pins, planned steps, and
 // last completed version for rollback. subpath is the effective chart
 // subpath (the ref's subpath, or the vendor namespace octo/ for bare refs).
+type upgradeStep struct {
+	ver          git.Version
+	warnings     []string
+	deprecations []string
+	info         []string
+}
+
 type chartPlan struct {
 	chart         render.Chart
 	ref           git.Ref
 	subpath       string
 	curVer        git.Version
-	steps         []git.Version
+	steps         []upgradeStep
 	lastCompleted git.Version
 }
 
@@ -186,7 +193,10 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			return err
 		}
 		p.curVer = curVer
-		p.steps = steps
+		p.steps = make([]upgradeStep, len(steps))
+		for i, v := range steps {
+			p.steps[i] = upgradeStep{ver: v}
+		}
 		p.lastCompleted = curVer
 	}
 
@@ -236,39 +246,43 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	// one final render of the fully upgraded combination.
 	for _, p := range plans {
 		rp := repos[p.ref.Repo]
-		for _, step := range p.steps {
+		for i := range p.steps {
+			step := &p.steps[i]
 			versions := make(map[*chartPlan]git.Version, len(plans))
 			for _, q := range plans {
 				versions[q] = q.curVer
 			}
-			versions[p] = step
+			versions[p] = step.ver
 			err := checkoutFor(versions)
 			if err != nil {
-				return fmt.Errorf("preflight checkout %s: %w", step.String(), err)
+				return fmt.Errorf("preflight checkout %s: %w", step.ver.String(), err)
 			}
 
-			_, preflightErr := render.Build(ctx, render.Options{
+			preflightRes, preflightErr := render.Build(ctx, render.Options{
 				Cwd:               eng.Cwd,
 				Target:            opts.Target,
 				GlobalConfigPath:  eng.GlobalConfigPath,
 				ContextResolver:   opts.ContextResolver,
 				CacheDir:          opts.CacheDir,
-				ChartDirs:         map[string]string{p.chart.Ref: chartDirAt(rp, p, step)},
+				ChartDirs:         map[string]string{p.chart.Ref: chartDirAt(rp, p, step.ver)},
 				DryRun:            true,
 				RuntimeExtensions: eng.RuntimeExtensions,
 			})
 			if preflightErr != nil {
 				if len(plans) == 1 {
-					return fmt.Errorf("preflight render failed at step %s: %w", step.String(), preflightErr)
+					return fmt.Errorf("preflight render failed at step %s: %w", step.ver.String(), preflightErr)
 				}
-				return fmt.Errorf("preflight render failed at %s step %s: %w", p.chart.Ref, step.String(), preflightErr)
+				return fmt.Errorf("preflight render failed at %s step %s: %w", p.chart.Ref, step.ver.String(), preflightErr)
 			}
+			step.warnings = preflightRes.Warnings
+			step.deprecations = preflightRes.Deprecations
+			step.info = preflightRes.Info
 		}
 	}
 	finalVersions := make(map[*chartPlan]git.Version, len(plans))
 	for _, p := range plans {
 		if len(p.steps) > 0 {
-			finalVersions[p] = p.steps[len(p.steps)-1]
+			finalVersions[p] = p.steps[len(p.steps)-1].ver
 		} else {
 			finalVersions[p] = p.curVer
 		}
@@ -300,7 +314,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			stepNames := make([]string, 0, len(plans[0].steps)+1)
 			stepNames = append(stepNames, plans[0].curVer.String())
 			for _, s := range plans[0].steps {
-				stepNames = append(stepNames, s.String())
+				stepNames = append(stepNames, s.ver.String())
 			}
 			_, err = fmt.Fprintf(eng.Out, "upgrade plan (%s): %s\n", opts.Target, strings.Join(stepNames, " -> "))
 			if err != nil {
@@ -316,7 +330,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				stepNames := make([]string, 0, len(p.steps)+1)
 				stepNames = append(stepNames, p.curVer.String())
 				for _, s := range p.steps {
-					stepNames = append(stepNames, s.String())
+					stepNames = append(stepNames, s.ver.String())
 				}
 
 				_, err = fmt.Fprintf(eng.Out, "  %s: %s\n", p.chart.Ref, strings.Join(stepNames, " -> "))
@@ -332,6 +346,24 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			_, err = fmt.Fprintf(eng.Out, "  %s\n", line)
 			if err != nil {
 				return err
+			}
+		}
+
+		for _, p := range plans {
+			for _, s := range p.steps {
+				if len(s.warnings) == 0 && len(s.deprecations) == 0 && len(s.info) == 0 {
+					continue
+				}
+				if len(plans) > 1 || len(p.steps) > 1 {
+					_, err = fmt.Fprintf(eng.Out, "%s (%s):\n", p.chart.Ref, s.ver.String())
+					if err != nil {
+						return err
+					}
+				}
+				err = render.PrintMessages(eng.Out, s.warnings, s.deprecations, s.info)
+				if err != nil {
+					return err
+				}
 			}
 		}
 
@@ -527,7 +559,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				return errors.Join(err, rollbackErr)
 			}
 
-			err = git.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, step)
+			err = git.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, step.ver)
 			if err != nil {
 				_ = builds.Discard(eng.Cwd, opts.Target)
 				_, rollbackErr := rollback()
@@ -542,7 +574,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				_ = builds.Discard(eng.Cwd, opts.Target)
 
 				restored, rollbackErr := rollback()
-				phaseErr := fmt.Errorf("pre-upgrade for %s failed: %w; nothing deployed, pins restored", step.String(), preErr)
+				phaseErr := fmt.Errorf("pre-upgrade for %s failed: %w; nothing deployed, pins restored", step.ver.String(), preErr)
 				if restored {
 					phaseErr = fmt.Errorf("%w; source pins and signers restored", phaseErr)
 				}
@@ -593,9 +625,9 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				live := builds.Path(eng.Cwd, opts.Target)
 				var stepErr error
 				if len(plans) == 1 {
-					stepErr = fmt.Errorf("upgrade step %s failed (target remains at %s): %w; live build is %s", step.String(), p.curVer.String(), runErr, live)
+					stepErr = fmt.Errorf("upgrade step %s failed (target remains at %s): %w; live build is %s", step.ver.String(), p.curVer.String(), runErr, live)
 				} else {
-					stepErr = fmt.Errorf("upgrade step %s of %s failed: %w; live build is %s", step.String(), p.chart.Ref, runErr, live)
+					stepErr = fmt.Errorf("upgrade step %s of %s failed: %w; live build is %s", step.ver.String(), p.chart.Ref, runErr, live)
 				}
 				if restored {
 					stepErr = fmt.Errorf("%w; all pins and signers restored to their pre-upgrade state", stepErr)
@@ -612,12 +644,13 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				return fmt.Errorf("swapping the staged build into %s: %w", builds.Path(eng.Cwd, opts.Target), err)
 			}
 
-			p.lastCompleted = step
+			p.lastCompleted = step.ver
 			if len(plans) == 1 {
-				_, _ = fmt.Fprintf(eng.Out, "upgraded %s to %s\n", opts.Target, step.String())
+				_, _ = fmt.Fprintf(eng.Out, "upgraded %s to %s\n", opts.Target, step.ver.String())
 			} else {
-				_, _ = fmt.Fprintf(eng.Out, "upgraded %s (%s) to %s\n", opts.Target, p.chart.Ref, step.String())
+				_, _ = fmt.Fprintf(eng.Out, "upgraded %s (%s) to %s\n", opts.Target, p.chart.Ref, step.ver.String())
 			}
+			_ = render.PrintMessages(eng.Out, step.warnings, step.deprecations, step.info)
 		}
 	}
 

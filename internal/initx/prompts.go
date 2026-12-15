@@ -188,6 +188,14 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 				}
 			}
 		}
+		depMsg, deprecated := deprecatedAttr(fv)
+		if deprecated {
+			if depMsg != "" {
+				_, _ = fmt.Fprintf(eng.Out, "deprecated: %s, still accepted\n", depMsg)
+			} else {
+				_, _ = fmt.Fprintf(eng.Out, "deprecated: still accepted\n")
+			}
+		}
 		// A published-port binding (lib/ports) asks where to publish the
 		// container port — the binding's key — with the explicit-empty
 		// answer ("" or '') leaving the port unpublished.
@@ -375,6 +383,22 @@ func initOnAttr(fv cue.Value) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// deprecatedAttr returns the text of a field's @deprecated(...) attribute, if present.
+func deprecatedAttr(fv cue.Value) (string, bool) {
+	attr := fv.Attribute("deprecated")
+	if attr.Err() != nil {
+		return "", false
+	}
+	if attr.NumArgs() == 1 {
+		s, err := attr.String(0)
+		if err == nil {
+			return s, true
+		}
+	}
+
+	return strings.TrimSpace(attr.Contents()), true
 }
 
 // matchPatterns returns the =~... regexes a value's schema declares, so

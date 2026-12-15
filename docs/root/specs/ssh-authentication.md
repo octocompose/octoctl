@@ -45,7 +45,7 @@ entry under `signing/<role>/<uuid>/<n>/` carries its `scopes` file next to
 grant or revoke, reusable by TUIs and nodes alike.
 
 **The trust model is the charts model, already implemented in octoctl, being
-extracted into `octocompose/octogit`.** The `signing/` hierarchy (keys, roles,
+extracted into `octocompose/octo/octogit`.** The `signing/` hierarchy (keys, roles,
 and each accessor entry's `scopes`) and the CA both chain the same way the
 charts implementation chains chart-repo signers (see the separate "Charts and
 Trust" note); the chaining policy (`signers-hash` pin, first-parent walk,
@@ -77,39 +77,41 @@ may sign _and_ edit the store itself, meaning all of `signing/` - keys, roles,
 and each entry's `scopes`. (Any other role under `signing/` is access-only -
 [Part III](/specs/git-tree)'s accessors, [&sect;19](/specs/git-tree).)
 Maintainers are therefore the only role that can change who else is trusted, and
-the verifier already enforces it: an update to `signing/` or the `signing/` is
-accepted only in a commit signed by an existing maintainer, with exactly two
-stated bootstrap allowances - the first maintainer of a fresh repository
-(&sect;8) and octohost's own repo creation (&sect;12.16) - both enforced at the
-push boundary rather than inside the walk. Roles are explicit in the path, not
-implied by a directory: a key is a maintainer or a signer or an accessor, and
-there is no fourth kind. Nodes are never maintainers. There is exactly one
-server-side exception, and it is loud by design: when octohost creates a
-repository itself, it holds a per-creation bootstrap maintainer key for the
-first commits and revokes it in the same ceremony (&sect;12.16).
+the verifier already enforces it: an update to `signing/` is accepted only in a
+commit signed by an existing maintainer from the parent commit. Commit 0 of a
+repository (`len(parents) == 0`) must introduce and be signed by a maintainer -
+nodes never commit to a repository until a maintainer exists - so there is no
+mid-history first-maintainer exception. The single server-side bootstrap
+allowance is octohost's own repo creation (&sect;12.16), enforced at the push
+boundary and loud by design. Roles are explicit in the path, not implied by a
+directory: a key is a maintainer or a signer or an accessor, and there is no
+fourth kind. Nodes are never maintainers. There is exactly one server-side
+exception, and it is loud by design: when octohost creates a repository itself,
+it holds a per-creation bootstrap maintainer key for the first commits and
+revokes it in the same ceremony (&sect;12.16).
 
 **Validity and authority are both provable from a clone; canonicity is not.**
 The chain walk verifies signatures, handoffs, monotonicity and expiries, and it
 also verifies the store's own write rule: a commit that edits `signing/` is
 accepted only when a maintainer signed it. So a clone does prove authority over
 the store, and the push boundary is where the two bootstrap allowances live:
-**`octocompose/octogit/cmd/octogit-hook`**, a pre-receive hook (also run in CI)
-that enforces exactly those rules - maintainer-signed store edits, the
-first-maintainer allowance, the repo-creation allowance, revocation
+**`octocompose/octo/cmd/octo-git-verify`**, a pre-receive hook (also run in CI)
+that enforces exactly those rules - maintainer-signed store edits, commit 0
+introducing a maintainer, the repo-creation allowance, revocation
 monotonicity - and rejects the push on any violation. The hook and CI are early
 rejectors and linters, not trust anchors. What no clone can prove is that it is
 the canonical history rather than a well-formed side branch; that is what the
 pin and the TOFU-once bootstrap are for. Keep the three questions apart:
-validity, authority, canonicity. **And there is no "verify from genesis" mode:**
-octogit never walks from commit 0 of a fresh repo. Verification always starts
-forward from a TOFU-pinned `signers-hash` captured _after_ bootstrap, so the two
-bootstrap allowances (first maintainer, server-side repo creation) are already
-inside the pinned `signing/` tree and never need a self-approval rule in the
-walker. A "verify from genesis" implementation would fail on the
-first-maintainer commit - which has no maintainer signature, by definition - and
-the only way to make it pass is exactly the self-approval hole the walker must
-never grow. The allowances live solely at the push boundary (hook + CI) and are
-recorded in the commit messages of the bootstrap commits themselves.
+validity, authority, canonicity. **Genesis-to-now verification is anchored,
+never self-trusting:** because commit 0 always introduces and is signed by a
+maintainer (and nodes never commit before a maintainer exists), octogit can walk
+a repository from commit 0 to `HEAD` with self-signing allowed **only** when
+`len(parents) == 0` - commits `1..N` never self-approve and always require a
+maintainer from the parent commit. A genesis walk proves internal chain
+validity, not canonicity: the caller still anchors trust against a pinned
+`signers-hash` (or interactive TOFU on first use). The repo-creation bootstrap
+allowance lives at the push boundary (hook + CI) and is recorded in the
+bootstrap commit message itself.
 
 **Revocation semantics, stated honestly.** Revoking a key (past `expiry` or
 removing the version dir in `signing/`) stops _new_ authentications
@@ -153,21 +155,12 @@ committing into the cluster repo it targets, one record per deployment, never
 upward, and never one per machine event. The record is a promise - what was
 deployed, from which deployment repo and pinned versions, by whom - and not its
 metadata: no status, no health, no restart counts, no timings. Observable
-running state stays in the substrate and on the bus. A node's signing role is
-provisional, and the way out is to create the repository's **first maintainer**:
-`octocli deployment maintain <repo>` writes the invoking user's key into
-`signing/maintainer/`. That commit cannot be signed by an existing maintainer,
-because there is none yet, so it is a bootstrap event like &sect;12.10 and
-&sect;12.16 - and the thing that must allow it is the boundary that sees the
-push, the git server and CI, permitting exactly one first-maintainer commit per
-repository. The chain walk must not grow a self-approval rule to cover it: from
-the second commit on, every maintainer edit is signed by a maintainer, and the
-exception is a stated allowance at the hook rather than a hole in the verifier.
-Whatever the command grows into, one invariant holds: it changes signing
-authority and nothing else, so the node stays registered as an identity and
-keeps its age recipient, because a deployment whose node cannot decrypt its own
-secrets is broken. Dropping the node's decryption rights is the decommission
-path (&sect;12.13), never this command.
+running state stays in the substrate and on the bus. A node never commits into a
+repository until a human maintainer is already present in `signing/maintainer/`
+(established at commit 0), so there is no provisional node-only history and no
+mid-history first-maintainer bootstrap exception. A node stays registered as a
+`signer` identity with its age recipient; dropping its decryption rights is the
+decommission path (&sect;12.13).
 
 **Headless machines.** CI, cron, and agents authenticate with a dedicated
 narrow-scoped key in the same store, not with protocol exceptions.
@@ -485,11 +478,7 @@ The honest list of what can go wrong and the design's answer:
     server-side ceremony is used, it is initiated by a one-time code printed by
     `octoctl` and consumed by `octocli` to initialize the new repo (a code, not
     a token: the single token kind remains the daemon-signed session token,
-    &sect;9). The deployment-level version of the same handoff is
-    `octocli deployment maintain <repo>`, which writes the repository's first
-    maintainer (&sect;8) under the same bootstrap allowance; run it as soon as a
-    deployment is handed over, because a repository whose only signer is a node
-    is the same inverted trust in slower motion. The warning belongs in the
+    &sect;9). The warning belongs in the
     install docs, in the creation UI, and in the audit line - this is a
     deliberate, visible exception, and if it ever becomes routine, the trust
     model has quietly inverted.
