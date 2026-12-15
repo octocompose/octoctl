@@ -159,11 +159,15 @@ func TestOctoUpgradeFirstStepFailureRedeploysTheRestoredBuild(t *testing.T) {
 	require.Equal(t, "v1.0.0/r1", version.String())
 
 	calls := engineCalls(t, callLog)
-	require.Len(t, calls, 3)
-	require.Contains(t, calls[1], "nginx:1.27.10")
-	require.Contains(t, calls[2], "up -d --remove-orphans")
-	require.Contains(t, calls[2], "nginx:1.27")
-	require.NotContains(t, calls[2], "nginx:1.27.10")
+	require.Len(t, calls, 6)
+	require.Contains(t, calls[1], "backup create --name default@incus-")
+	require.Contains(t, calls[2], "nginx:1.27.10")
+	require.Contains(t, calls[3], " stop ")
+	require.Contains(t, calls[4], "backup restore --name default@incus-")
+	require.Contains(t, calls[4], "--yes")
+	require.Contains(t, calls[5], "up -d --remove-orphans")
+	require.Contains(t, calls[5], "nginx:1.27")
+	require.NotContains(t, calls[5], "nginx:1.27.10")
 }
 
 func TestOctoUpgradeSecondStepFailureRestoresTheOriginalPin(t *testing.T) {
@@ -189,12 +193,16 @@ func TestOctoUpgradeSecondStepFailureRestoresTheOriginalPin(t *testing.T) {
 	require.Equal(t, "v1.0.0/r1", version.String())
 
 	calls := engineCalls(t, callLog)
-	require.Len(t, calls, 4)
-	require.Contains(t, calls[1], "nginx:1.27.10")
-	require.Contains(t, calls[2], "nginx:2.0.0-r3")
-	require.Contains(t, calls[3], "up -d --remove-orphans")
-	require.Contains(t, calls[3], "nginx:1.27")
-	require.NotContains(t, calls[3], "nginx:1.27.10")
+	require.Len(t, calls, 7)
+	require.Contains(t, calls[1], "backup create --name default@incus-")
+	require.Contains(t, calls[2], "nginx:1.27.10")
+	require.Contains(t, calls[3], "nginx:2.0.0-r3")
+	require.Contains(t, calls[4], " stop ")
+	require.Contains(t, calls[5], "backup restore --name default@incus-")
+	require.Contains(t, calls[5], "--yes")
+	require.Contains(t, calls[6], "up -d --remove-orphans")
+	require.Contains(t, calls[6], "nginx:1.27")
+	require.NotContains(t, calls[6], "nginx:1.27.10")
 }
 
 func TestOctoUpgradeFailedSourcePinRedeploysNothing(t *testing.T) {

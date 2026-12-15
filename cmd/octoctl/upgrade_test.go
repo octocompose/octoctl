@@ -157,11 +157,12 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	logStr := string(logBytes)
 
 	lines := strings.Split(strings.TrimSpace(logStr), "\n")
-	require.Len(t, lines, 2)
-	require.Contains(t, lines[0], "up -d --remove-orphans")
-	require.Contains(t, lines[0], "image:docker.io/example/demo:1.2.0")
+	require.Len(t, lines, 3)
+	require.Contains(t, lines[0], "backup create --name default@incus-")
 	require.Contains(t, lines[1], "up -d --remove-orphans")
-	require.Contains(t, lines[1], "image:docker.io/example/demo:2.0.0")
+	require.Contains(t, lines[1], "image:docker.io/example/demo:1.2.0")
+	require.Contains(t, lines[2], "up -d --remove-orphans")
+	require.Contains(t, lines[2], "image:docker.io/example/demo:2.0.0")
 
 	// Verify pins and rotated signers persisted on disk.
 	gotPin, err := git.ReadSourcePin(deployDir, "github.com/octocompose/charts")
@@ -350,6 +351,9 @@ x-octocompose:
 	writeFakeBin(t, binDir, "incus-compose", `
 if [ "$1" = "ls" ] && [ "$2" = "-q" ]; then exit 0; fi
 if [ "$1" = "ls" ] && [ "$2" = "--all" ]; then echo '[]'; exit 0; fi
+case " $* " in
+  *" backup "*|*" stop "*) exit 0 ;;
+esac
 echo "simulated engine failure" >&2
 exit 1
 `)
@@ -489,7 +493,8 @@ func TestOctoUpgradeMultipleChartsOneRepo(t *testing.T) {
 	logBytes, err := os.ReadFile(callLog)
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
-	require.Len(t, lines, 3)
+	require.Len(t, lines, 4)
+	require.Contains(t, lines[0], "backup create --name default@incus-")
 	require.Contains(t, string(logBytes), "nginx:1.27.10")
 	require.Contains(t, string(logBytes), "nginx:2.0.0-r3")
 	require.Contains(t, string(logBytes), "nginx:1.27.2")

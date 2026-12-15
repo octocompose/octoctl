@@ -21,4 +21,6 @@ var (
 	ErrTargetNotFound = errors.New("target not found")
 	// ErrNoRenderStep reports that the engine has no render step wired in.
 	ErrNoRenderStep = errors.New("no render step wired into the engine")
+	// ErrNoBackupExtension reports that the selected operator does not support backups.
+	ErrNoBackupExtension = errors.New("operator has no backup extension")
 )

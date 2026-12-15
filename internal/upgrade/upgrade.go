@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/octocompose/octoctl/internal/builds"
 	"github.com/octocompose/octoctl/internal/config"
@@ -28,6 +29,7 @@ type Options struct {
 	ChartSel        string
 	DryRun          bool
 	KeepFailed      bool
+	NoBackup        bool
 	ContextResolver func(ctx context.Context, target string) (string, error)
 }
 
@@ -339,6 +341,9 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	// build those restored pins render.
 	var writtenRepos []*repoPlan
 	var deployed bool
+	var backupName string
+	var backupDone bool
+	var preBackupFiles []string
 
 	// deploy runs one up against the build rendered into staging.
 	deploy := func(ctx context.Context, e *octo.Engine, staging string) error {
@@ -407,7 +412,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		return errs
 	}
 
-	// rollback restores the pins, then redeploys the build they render. restored
+	// rollback restores the pins, restores the pre-upgrade data backup when one
+	// was taken, and redeploys the build the restored pins render. restored
 	// reports whether every pin and signer write succeeded, so the caller only
 	// claims it when it holds. A failed restore redeploys nothing, because the
 	// render would read pins that are only half back. A failed redeploy is
@@ -422,6 +428,38 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			return true, nil
 		}
 
+		if backupName != "" {
+			stopEng := newStepEngine()
+			stopEng.Args = []string{"stop"}
+			stopEng.SetContextResolver(opts.ContextResolver)
+			stopOp, opErr := operator.NewOperator(opts.OpName, stopEng)
+			if opErr != nil {
+				return true, opErr
+			}
+			stopErr := stopOp.Run(ctx, opts.Target)
+			if stopErr != nil {
+				return true, fmt.Errorf("stopping services before restoring backup %s: %w", backupName, stopErr)
+			}
+
+			restoreEng := newStepEngine()
+			restoreEng.SetContextResolver(opts.ContextResolver)
+			restoreOp, opErr := operator.NewOperator(opts.OpName, restoreEng)
+			if opErr != nil {
+				return true, opErr
+			}
+			b, ok := restoreOp.(octo.Backup)
+			if !ok {
+				return true, fmt.Errorf("%w: %s", octo.ErrNoBackupExtension, opts.OpName)
+			}
+			dataErr := b.Restore(ctx, opts.Target, "--name", backupName, "--yes")
+			if dataErr != nil {
+				return true, fmt.Errorf("restoring pre-upgrade backup %s: %w", backupName, dataErr)
+			}
+			_, _ = fmt.Fprintf(eng.Out, "restored pre-upgrade data backup %s\n", backupName)
+		} else {
+			_, _ = fmt.Fprintf(eng.Out, "no pre-upgrade data backup was taken; restoring pins only\n")
+		}
+
 		staging, err := builds.Stage(eng.Cwd, opts.Target)
 		if err != nil {
 			return true, err
@@ -434,6 +472,25 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		}
 
 		return true, builds.Swap(eng.Cwd, opts.Target)
+	}
+
+	if !opts.NoBackup && curRes.Octoctl.Backup != "off" {
+		backupEng := newStepEngine()
+		backupEng.SetContextResolver(opts.ContextResolver)
+		backupOp, opErr := operator.NewOperator(opts.OpName, backupEng)
+		if opErr != nil {
+			return opErr
+		}
+		_, ok := backupOp.(octo.Backup)
+		if !ok {
+			_, _ = fmt.Fprintf(eng.Err, "no backup extension on %s; continuing without a data backup\n", opts.OpName)
+		} else {
+			preRes, renderErr := backupEng.EnsureRendered(ctx, opts.Target)
+			if renderErr != nil {
+				return fmt.Errorf("preparing pre-upgrade backup: %w", renderErr)
+			}
+			preBackupFiles = preRes.Files()
+		}
 	}
 
 	for _, p := range plans {
@@ -493,6 +550,30 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				}
 
 				return errors.Join(phaseErr, rollbackErr)
+			}
+
+			if len(preBackupFiles) > 0 && !backupDone {
+				backupDone = true
+				backupEng := newStepEngine()
+				backupEng.Files = preBackupFiles
+				backupEng.SetContextResolver(opts.ContextResolver)
+				backupOp, opErr := operator.NewOperator(opts.OpName, backupEng)
+				if opErr != nil {
+					_ = builds.Discard(eng.Cwd, opts.Target)
+					_, rollbackErr := rollback()
+					return errors.Join(opErr, rollbackErr)
+				}
+				b, ok := backupOp.(octo.Backup)
+				if ok {
+					name := fmt.Sprintf("%s-%s", opts.Target, time.Now().UTC().Format("20060102T150405Z"))
+					createErr := b.Create(ctx, opts.Target, "--name", name)
+					if createErr != nil {
+						_ = builds.Discard(eng.Cwd, opts.Target)
+						_, rollbackErr := rollback()
+						return errors.Join(fmt.Errorf("creating pre-upgrade backup %s: %w", name, createErr), rollbackErr)
+					}
+					backupName = name
+				}
 			}
 
 			deployed = true

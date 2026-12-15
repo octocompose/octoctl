@@ -197,6 +197,7 @@ services: web: {
 		"my-demo",
 		"incus",
 		"prod-host",
+		"auto",
 		"https://demo.example.com",
 		"smtp-secret-value",
 	}, "\n") + "\n"

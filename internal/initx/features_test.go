@@ -224,7 +224,7 @@ octoctl:
 	// The answers land under the feature's values; the per-service answers
 	// must nest inside values (where the feature's #Values reads them),
 	// not beside it.
-	require.Contains(t, compose, "octoctl:\n    features:\n      testnet:\n        incus:\n          \"local\":")
+	require.Contains(t, compose, "octoctl:\n    backup: auto\n    features:\n      testnet:\n        incus:\n          \"local\":")
 	var doc map[string]any
 	require.NoError(t, yaml.Unmarshal([]byte(compose), &doc))
 	feats := doc["x-octocompose"].(map[string]any)["octoctl"].(map[string]any)["features"].(map[string]any)
