@@ -59,43 +59,35 @@ Scaling follows from the same rules:
 | octocompose/octoctl                  | Local engine wrapper; project lifecycle, health-gated upgrades; API via `octo config validate --json`                                                                                                                                                                                                                                                                                                                                                                                                                                       | existing           | yes               |
 | octocompose/charts                   | Git-distributed CUE charts, SSH-signed provenance, `signers/` chaining                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | existing           | yes               |
 | lazyincus / lazyoctoctl              | Terminal UIs over the respective layers (`lazyoctoctl` drives octoctl; the name `lazyocto` is reserved for a future TUI over octocli)                                                                                                                                                                                                                                                                                                                                                                                                       | existing / planned | yes               |
-| octocompose/octohost                 | Control plane daemon (`octohostd`), the only holder of state: SSH API + token issuer; serves the Git store, fetches the tier repos from `repo_read` mirrors, chain-verifies them with octogit, and keeps the verified overlay its entry points read; publishes pub/sub events to NATS (no hosted UI; the GUI is `octodesktop` on the user's machine)                                                                                                                                                                                        | **designed here**  | as a stack        |
-| octo-hostc                           | The `octo@` entry point (`octocompose/octohost/cmd/octo-hostc`): the forced command OpenSSH runs, one process per SSH session, spawned by sshd and gone when the session ends. Holds nothing: it carries the auth decision core, answers `AuthorizedKeysCommand` from the verified overlay, and is a small go-orb client into octohostd                                                                                                                                                                                                     | **designed here**  | part of the stack |
+| octocompose/octohost                 | Control plane daemon (`octohostd`), the only holder of state: SSH API + token issuer; serves the Git store, fetches the tier repos from `repo_read` mirrors, chain-verifies them with octogit, and keeps the verified overlay its entry points read; publishes events to the bus; serves a hosted UI for deployment authoring only (no keys, no commit power, &sect;3)                                                                                                                                                                                                                              | **designed here**  | as a stack        |
+| octo-hostc                           | The `octo@` entry point (`octocompose/octohost/cmd/octo-hostc`): the forced command OpenSSH runs, one process per SSH session, spawned by sshd and gone when the session ends. Holds nothing: it carries the auth decision core, answers `AuthorizedKeysCommand` from the verified overlay, and talks to octohostd over a local transport                                                                                                                                                                                          | **designed here**  | part of the stack |
 | octo-repod                           | The `git@` entry point (`octocompose/octohost/cmd/octo-repod`), one process per connection: what makes `octo-hostc`'s per-connection life easy - it hands the door and the git route the verified view octohostd holds, so neither walks or verifies a Git tree and neither keeps state of its own                                                                                                                                                                                                                                          | **designed here**  | part of the stack |
 | octocompose/octocli                  | User CLI, standalone and dependency-light (`octocli --remote <name>`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | **designed here**  | with a remote     |
-| octocompose/octodesktop              | Desktop app (Tauri or Go UI - implementation choice open): the only GUI, for operators on their laptop, using the same ssh-agent key over the same SSH front door; no separate auth, no hosted backend, no browser path                                                                                                                                                                                                                                                                                                                     | **designed here**  | yes               |
 | octocompose/octo/octogit             | Git trust-chain library in the shared `octocompose/octo` repo: SSH commit verification against an in-repo signer set, signer add/revoke, genesis/incremental verify, `signers-hash` pinning. Scope: **single repos and tree repos** - walks top-down from the pinned root through `delegations/` pins and verifies every hop. It explicitly does **not** handle age; age verification lives in sibling package `octoage` ([&sect;17](/specs/git-tree)). Extracted from octoctl so octoctl, octohost, and third parties share one implementation. Deps: go-git + x/crypto/ssh only | **designed here**  | yes               |
 | octocompose/octo/cmd/octo-git-verify  | Pre-receive / CI binary shipped in `octocompose/octo` (`cmd/octo-git-verify`): enforces the octogit rules at the push boundary - maintainer-signed store edits, commit 0 introducing a maintainer, revocation monotonicity, timestamp skew - reading old and new revisions on stdin, exit non-zero rejects the push. Runs in octohost's own git management as `pre-receive` and in CI as a lint step; same binary, same rules                                                                                                                                      | **designed here**  | yes               |
-| octocompose/octo/octoage             | The age layer of the tree (sibling package in `octocompose/octo`): **all age operations on the tree** - recipient/identity resolution from verified `age/recipients/` and `age/identities/`, downward provisioning, re-encryption on moves/demotions, recipient rotation. Depends on `octogit` (runs after it, on octogit-verified trees only); ships after `octogit` is done. `octogit` itself never touches age                                                                                                                                           | **designed here**  | yes               |
+| octocompose/octo/octoage             | The age layer of the tree (sibling package in `octocompose/octo`): **all age operations on the tree** - recipient/identity resolution from verified `age/recipients/` and `age/identities/`, downward provisioning, re-encryption on moves/demotions, recipient rotation, and **epoch keys** (git-amage-style key generations: rotate creates a new epoch, old epochs keep decrypting old ciphertext). Depends on `octogit` (runs after it, on octogit-verified trees only); ships after `octogit` is done. `octogit` itself never touches age                          | **designed here**  | yes               |
 
 One row answers "part of the stack", and that is rule 1 working, not failing:
 `octo-hostc` is a module of octohost, shipped inside the stack, not a product a
 user adopts separately.
 
-**Flagship products of OctoCompose: `octocli` (the client), `octodesktop` (the
-desktop GUI), and `octohost` (the host).**
+**Flagship products of OctoCompose: `octocli` (the client) and `octohost` (the
+host).**
 
-Deployment model: octohost runs as a compose stack (API, git store, NATS) with
+Deployment model: octohost runs as a compose stack (API, git store, bus) with
 one address, fronted by OpenSSH (see [Part II](/specs/ssh-authentication)).
 `ssh octo@x` and `octocli` terminate at the same sshd and the same octo-hostc
-dispatch. There is no server-side web UI: the GUI is `octodesktop` on the user's
-machine (&sect;2). Git is served by octohost's own git management behind `git@`,
-sharing only the sshd front door.
+dispatch. Git is served by octohost's own git management behind `git@`, sharing
+only the sshd front door.
 
-**The whole configuration lives in `.git`.** The trust model (the `signing/` key
-hierarchy, whose accessor entries carry their own `scopes`) and the entire
-octohost control-plane configuration are plain, versioned files in the projects
-repository; only secrets ride alongside, as age-encrypted files
-([&sect;13](/specs/ssh-authentication)). octohost keeps no database of its own:
-Git is the state, the audit trail, and the backup. A clone of the repo plus the
-signer keys is a complete, inspectable description of the system, and every
-config change is a signed commit that the chaining model already verifies.
+**The whole configuration lives in `.git`** - Git is the state, the audit
+trail, and the backup; details in [Part III](/specs/git-tree).
 
 ## 3. The API: One Core, Many Facades
 
 The octo control plane's API is **HTTP-shaped** (methods, paths, status codes,
-JSON bodies, one OpenAPI document), exposed with three transport bindings, all
-guarded by one identity and one `signing/` store:
+JSON bodies, one OpenAPI document), exposed with one transport binding, guarded
+by one identity and one `signing/` store:
 
 - **SSH transport (primary):** the client requests the named SSH **subsystem**
   `api` (the way `sftp` is a subsystem) and speaks **h2c (HTTP/2 cleartext)**
@@ -107,42 +99,60 @@ guarded by one identity and one `signing/` store:
   curl-for-humans convenience. No PTY is allocated for API use; PTY is reserved
   for a future remote TUI over `octocli` (`lazyocto`), while `lazyoctoctl` runs
   locally over octoctl.
-- **WSS transport for octocli remotes:** `octocli` reaches the same sshd front
-  door through a WebSocket on 443 in front of the existing reverse proxy:
-  `wss -> byte pipe -> sshd`. The listener terminates TLS (the proxy's
-  certificate) and nothing else - no authentication, no decision - so the SSH
-  handshake still runs end to end between octocli and sshd, and its security
-  property is that an attacker who reaches it is where they would be reaching 22
-  directly. TLS is not redundancy here: plain `ws://` on port 80 is mangled or
-  blocked by transparent proxies and disagrees with the reverse proxy that
-  already owns 443. The two layers protect different hops - TLS from client to
-  proxy, SSH from client to sshd - so "one encryption layer" was the wrong rule.
-  Transport is chosen per remote rather than encoded in a scheme:
-  `octocli --remote prod` reads it from the named-remote config (direct SSH on
-  22, or the WSS pipe), which keeps any `http://` from ever meaning "unencrypted
-  SSH".
 - New capability = one new route in the OpenAPI document; every binding inherits
   it. JSON schemas are versioned from day one.
 - Audit logging records key fingerprint plus method and path, written by
-  octohost itself: the NATS event stream is the telemetry copy, never the record
+  octohost itself: the bus event stream is the telemetry copy, never the record
   of what happened.
-- No server-side web UI, no browser terminal, no browser path: the GUI is
-  `octodesktop` on the user's machine (&sect;2), and the browser is never a
-  principal. Mobile/tablet triage is deliberately not served by a hosted web UI
-  (that would break this invariant); alerts and health are consumable via NATS
-  sinks and the SSH API instead.
+- **No browser auth; one narrow browser UI, for deployments only.** The browser
+  is never a principal - authentication stays SSH-only, no browser key, no
+  browser token. The single carve-out is a hosted UI for _deployment
+  authoring_: it can draft changes but never commit. octohost ships
+  browser-made changes to the client tool on the user's machine; the human
+  reviews the diff there and hits commit+push, so every git write still passes
+  a human in the loop, client-side. Newborn deployments work the same way:
+  prepared in the browser, actually created client-side
+  ([&sect;12.14](/specs/ssh-authentication)). The HTTP server has **no access
+  to any age keys** and therefore cannot read any secrets. The browser-to-client
+  handoff is the trust-boundary paragraph below. Mobile/tablet triage and
+  alerts are not served by this UI; they stay consumable via bus sinks and the
+  SSH API instead.
 
-**octocli** is the _user_ CLI: standalone and dependency-light. It does not
-import go-orb; it is always an SSH client, and the transport it uses to reach
-sshd comes from the named remote - direct on 22, or through the front door's
-byte pipe (`wss -> sshd`, the proxy terminating TLS only) - after which it
+**Two channels, kept apart:** Git carries only verified state - config, trust
+anchors, audit history. All real-time communication (events, locks, alerts,
+coordination) happens on **the bus**: a separate encrypted and authenticated
+channel, never carried inside Git and never written back into it. The concrete
+bus implementation is a deployment choice, settled in code; the invariant is the
+separation, not the product.
+
+**The deployment UI trust boundary (settled).** The hosted deployment UI is
+served on **localhost on the user's machine** and reached only through an
+**SSH tunnel** from octohost - the same front door as everything else, so the
+SSH session is the authentication and there is no directly exposed web port.
+The UI process reads only the **verified overlay** octohostd holds and holds
+**no age keys**: it can display state, never secrets. It cannot commit; its
+only output is a **draft bundle** - the proposed change as a structured diff
+against the pinned revision. The handoff to the client tool uses a registered
+custom protocol link (`octoXXX://`, name not yet fixed; browsers invoke it
+exactly like `mailto://`): the browser opens `octoXXX://...` carrying the
+draft bundle's reference (the same link also delivers bootstrap/update bundles
+to the tool), the OS routes it to the client tool, and the tool fetches the
+bundle, **re-verifies it itself** against the pinned `signers-hash` and the
+verified overlay, shows the human the exact diff, and only on explicit OK
+signs and pushes over `git@`. The boundary in one line: **the browser drafts,
+the client tool verifies and commits, the server never sees a key.** A
+compromised UI server can at worst emit a malicious draft - which the client
+tool's own verification rejects - and can never read secrets or author a store
+commit.
+
+**octocli** is the _user_ CLI: standalone and dependency-light. It is always an
+SSH client, reaching sshd directly on 22 (per named-remote config), and then
 speaks h2c over the SSH `api` route (an `h2c` client on top of `x/crypto/ssh`
-channels, or plain `exec` for one-shot calls). **octo-hostc** is the _host-side_
-command: the forced command the OpenSSH front door runs when someone does
-`ssh octo@x`; it is a small go-orb client that connects to the octohost daemon
-over local go-orb transports (unix socket, localhost, NATS). No go-orb-over-SSH
-transport is needed: OpenSSH carries the bytes to the door, octo-hostc carries
-them the last hop.
+channels, or plain `exec` for one-shot calls). **octo-hostc** is the
+_host-side_ command: the forced command the OpenSSH front door runs when someone
+does `ssh octo@x`; it connects to the octohost daemon over local transports
+(unix socket, localhost, the bus). No framework-over-SSH transport is needed:
+OpenSSH carries the bytes to the door, octo-hostc carries them the last hop.
 
 ```
 octocli --remote prod deployments list
@@ -150,8 +160,7 @@ octocli --remote prod deployments list
 
 Named remotes in a plain config file mirror git's mental model. The documented
 command surface (verb-noun commands, versioned JSON) stays the stable public
-API: plain `ssh` with no octocli installed remains a fully supported client, so
-non-Go users and scripts never depend on go-orb.
+API: plain `ssh` with no octocli installed remains a fully supported client.
 
 ## 4. octohost: the Daemon
 
@@ -163,11 +172,11 @@ model".
 the only holder of state. `octo-hostc` and `octo-repod` are ephemeral
 per-connection entry points that hold nothing: the `octo@` door and the helper
 that keeps the door's handshake free of Git work. Stock OpenSSH is the fourth,
-never embedded and never ours. `octohostd` may embed the broker and the Git
+never embedded and never ours. `octohostd` may embed the bus node and the Git
 store, which makes a tier one artefact to package, upgrade and back up - and one
 process whose crash takes the store and the bus with it. The trade, stated: an
-upstream broker release restarts the API on every tier, a hoster cannot bring
-its own NATS, and the degraded paths run only after a crash, which is when they
+upstream bus release restarts the API on every tier, a hoster cannot bring
+its own bus implementation, and the degraded paths run only after a crash, which is when they
 are least exercised. Intra-tier version skew disappears, and that is the point.
 
 1. **Core primitives stay data, not code.** Identity = SSH key; authorization =
@@ -176,13 +185,13 @@ are least exercised. Intra-tier version skew disappears, and that is the point.
    concepts. Standing test for every PR: _does this introduce a new kind of
    principal, grant, or token?_ If yes, fight it.
 2. **The decision core never blocks on the network.** Signature verification and
-   local scope evaluation work with NATS completely absent. NATS carries
+   local scope evaluation work with the bus completely absent. The bus carries
    _questions_ ("does key X get scope Y on repo Z?") to external authorizers,
-   never _crypto_; every broker-mediated authorization answer has a strict
+   never _crypto_; every bus-mediated authorization answer has a strict
    timeout and fails closed.
-3. **Pub/sub events on NATS are the integration surface.** octohost publishes
+3. **Pub/sub events on the bus are the integration surface.** octohost publishes
    lifecycle and audit events (deploys, upgrades, key authorizations, health
-   transitions) to a NATS subject tree; plugins consume them using NATS
+   transitions) to a bus address tree; plugins consume them using bus
    authentication (per-plugin credentials with scoped subscriptions). Events are
    telemetry, not control: fire-and-forget publishing, nothing critical ever
    depends on a subscriber, and a plugin that misbehaves can only lose its own
@@ -203,8 +212,7 @@ are least exercised. Intra-tier version skew disappears, and that is the point.
 ```mermaid
 flowchart TD
   spec["Spec documents (token, scopes, hooks) - framework-neutral"] --> core["octo-hostc decision core - stdlib + x/crypto/ssh only"]
-  core --> octohost["octohost service + octo-hostc - built on go-orb"]
-  core --> gorauth["go-orb/auth middleware - any go-orb service (target)"]
+  core --> octohost["octohost service + octo-hostc"]
   spec --> octocli["octocli / octoctl / lazyoctoctl / node agents - standalone, dependency-light"]
 ```
 
@@ -214,21 +222,17 @@ flowchart TD
   signatures from `signing/`, and (later) parsing certificates. No listener, no
   handshake, no agent protocol: OpenSSH performs authentications; octo-hostc
   parses, verifies, and decides.
-- **Target (under consideration): the decision core in octo-hostc moves into
-  go-orb** as a stdlib-only module (`go-orb/auth`, core importing stdlib +
-  `x/crypto/ssh` and nothing else), with go-orb middleware/plugins as the
-  integration layer. Any go-orb service then gains "SSH to service token"
-  authentication for its RPC layer, and octohost becomes one consumer among
-  many. The framework-neutral specs stay OctoCompose-owned documents; governance
-  travels with the code: the trust-layer rules (fail-closed, no composability in
-  verification, boring release cadence) become the module's contributing rules.
-- **go-orb belongs in the service layer**, where its NATS broker plugins, config
-  loading, and slog pay rent. OctoCompose is go-orb's flagship consumer and its
-  honest critic: framework maintained by the person running its hardest case in
-  production. octocli, octoctl, and anything that runs on user nodes stay
-  standalone and dependency-light; the go-orb client in the picture is
-  octo-hostc, which lives inside the octohost stack where the framework already
-  is.
+- **Target (under consideration): the decision core moves into a shared
+  stdlib-only module** (importing stdlib + `x/crypto/ssh` and nothing else), so
+  any service gains "SSH to service token" authentication for its RPC layer and
+  octohost becomes one consumer among many. The framework-neutral specs stay
+  OctoCompose-owned documents; governance travels with the code: the
+  trust-layer rules (fail-closed, no composability in verification, boring
+  release cadence) become the module's contributing rules.
+- **User-facing tools stay standalone and dependency-light.** octocli, octoctl,
+  and anything that runs on user nodes import no service framework; only
+  octo-hostc talks to the daemon, over local transports, from inside the
+  octohost stack.
 
 ## 5. Scaling
 
@@ -252,16 +256,13 @@ needs it.
 
 **Multi-team under one trusted operator** is supported: one front door,
 team-scoped views, teams as named grant groups in the signed store (membership
-is one change, offboarding is one change). Shared chart library (verified by the
-operator's signer set) plus private per-team project repos (with private `.age`
-secrets) is the natural shape, and the chart/values split doubles as the tenancy
-boundary. An operator authorizes keys without being able to read team secrets
-(age gives "root without a master key" for free). Explicit boundary:
-single-operator multi-team is a feature; **stranger-facing multi-tenancy is not
-a goal** (that is hosting-panel territory and needs governance, quotas, and
-abuse handling this project deliberately does not ship). The API and scope model
-must not _preclude_ it; anyone may build a hosting business as a tenant of the
-API.
+is one change, offboarding is one change). Shared chart library plus private
+per-team project repos is the natural shape, and the chart/values split doubles
+as the tenancy boundary. An operator authorizes keys; what they can read is set
+by the binding target of each deployment (cell binding keeps even root out -
+the Local Key is never wrapped upward - while wider targets let the whole bound
+subtree read, the accepted cost of the cascading age model,
+[&sect;19](/specs/git-tree)). The multi-tenancy boundary is &sect;6 below.
 
 ## 6. Non-Goals and Boundaries
 
@@ -281,24 +282,12 @@ API.
 - No bespoke crypto protocols. The API rides stock SSH; anything new arrives
   through composition of standards or does not arrive.
 - No passwords, no long-lived API tokens in the default path.
-- No cross-cluster trust machinery before someone needs it.
 
-**License, settled:** every OctoCompose component is Apache-2.0. The permissive
-license keeps the API surface open by construction, lets anyone build a hosting
-business as a tenant of the API, and puts the commercial surfaces below purely
-in the "we choose to offer a managed tier" category, not the "we must protect a
-fork" category.
-
-**Commercial surfaces noted, not committed:** hosted/managed control plane
-(customers can always leave, because state is Git); team conveniences; fleet
-support and operations; trust services (signer management, maybe a CA service).
-
-**Positioning, settled:** the goal is octohost as a platform a hoster drives
-**with their own tools** - the API, the `signing/` store, the audit stream, and
-the generic fail-closed hooks are the product; the panel is the hoster's, not
-ours. Every surface octohost exposes (SSH API, NATS events, hooks) is designed
-to be consumed by someone else's code, which is also why state lives in Git: the
-hoster can always read it, fork it, and leave.
+**License and positioning, settled:** every component is Apache-2.0, and
+octohost is a platform a hoster drives with their own tools - every surface
+(SSH API, bus events, hooks) exists to be consumed by someone else's code, which
+is also why state lives in Git: the hoster can always read it, fork it, and
+leave.
 
 ## 7. Sequencing
 
@@ -309,7 +298,8 @@ sequenced here):
    with TTL and scopes), the `scopes` file schema (inside `signing/` accessor
    entries), the `signing/` key-role layout and its write rule
    ([&sect;8](/specs/ssh-authentication), [&sect;17](/specs/git-tree)), the
-   enrollment flow (pending request plus off-server maintainer approval), hook
+   enrollment flow (off-server client approval, pushed to git -
+   [&sect;12.13](/specs/ssh-authentication)), hook
    protocol: the framework-neutral design artifacts that outlive every
    implementation.
 2. **Extract `octocompose/octo/octogit` from octoctl** (verify every commit against
@@ -322,9 +312,8 @@ sequenced here):
    repo.
 3. **The front door and daemon:** OpenSSH + sshd fragment + octo-hostc, the
    `octo@x` / `git@x` routes, then octohost behind the door (human-gated
-   authorization). The GUI ships as **`octodesktop`** in step 4: a desktop app
-   on the user's machine, SSH-only backend, no server-side web UI, no browser
-   path.
+   authorization). No browser auth ships here or later; the deployment-only UI
+   carve-out is &sect;3 above.
 4. **Later:** octocli (the flagship client, but it has nothing to drive until
    the front door's routes exist, so the front door leads), agent tier,
-   certificate tier, go-orb/auth middleware.
+   certificate tier, shared auth middleware module.

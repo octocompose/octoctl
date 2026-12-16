@@ -22,13 +22,12 @@ leafwiki_last_author_id: system
 
 This part extends [Part I](/specs/ecosystem)'s "whole configuration lives in
 `.git`" and [Part II](/specs/ssh-authentication)'s octogit trust model into a
-multi-tier hierarchy of independent repositories. Reconciliations with the
-earlier parts, settled here: multi-tenancy means _a hoster driving octohost with
-their own tools_ ([&sect;6](/specs/ecosystem)), tenant isolation comes from
-Incus restricted projects and `--oci-vm`, not from panel code; NATS locks are
-coordination, never verification ([&sect;4](/specs/ecosystem) rule 2 amended
-below); the dual-key model is about _age recipients only_, never SSH identities
-([Part II](/specs/ssh-authentication) stays one-key-everywhere).
+multi-tier hierarchy of independent repositories. Settled reconciliations with
+the earlier parts: bus locks are coordination, never verification ([&sect;4](/specs/ecosystem)
+rule 2 amended in &sect;18); the dual-key model below is about _age recipients
+only_, never SSH identities ([Part II](/specs/ssh-authentication) stays
+one-key-everywhere); tenant isolation is Incus-native, not panel code
+([&sect;6](/specs/ecosystem), &sect;20).
 
 ## 15. Objective and Principles
 
@@ -59,25 +58,38 @@ deliberate. Verification is per fetched revision and memoizable by
 needs verifying twice - while reads fan out through overlays and mirrors. The
 test for what belongs where: **if it writes on a timer or per request, it is not
 config.** Heartbeats, health, status, lease renewals, artifact churn and
-autoscaled replica counts belong to NATS, the substrate or the artifact store.
+autoscaled replica counts belong to the bus, the substrate or the artifact store.
+
+**The git tree is the database for settings, never for deployments.** The tree
+stores configuration, trust anchors, and pointers - what *should* run, where,
+and who may change it. It does not store deployment state, workload data, or
+runtime truth: what is actually running lives on the cells (the Incus
+substrate) and on the bus, and deployment payloads live in their own `apps/*`
+repos outside the tree (&sect;17). A deployment record committed into a cluster
+repo is a *promise* (what was deployed, from which repo and pin, by whom), not
+its status, health, or timings. "State lives in Git" means "desired state and
+audit history live in Git" - never "running state lives in Git."
 
 **The pins, the pointers and the bus links describe one tree.** A tier is the
-same trio at every depth - daemon, broker, store - and no graph is allowed to
+same trio at every depth - daemon, bus, store - and no graph is allowed to
 disagree with the pins: addressing, messaging and trust are three views of the
 same delegation hierarchy, not three topologies an operator has to keep
 consistent.
 
 octohost is a distributed control plane built on **Git as the sole source of
-truth**, **Incus clusters (cells)** as the compute substrate, and **NATS** as
-the coordination and event fabric.
+truth**, **Incus clusters (cells)** as the compute substrate, and **the bus** -
+a separate encrypted and authenticated channel ([&sect;3](/specs/ecosystem)) -
+as the coordination and event fabric. Communication never rides in Git; Git
+carries only verified state.
 
 - **Zero database for state:** Git holds all desired state, topology, placement,
   and audit history; octohost projects an in-memory overlay of verified
   repositories. No external _state_ database. Caveat, stated honestly: from
-  Phase 2 on, NATS JetStream KV (a Raft consensus store) sits in the **ops
-  critical path for coordination** - locks and Git-primary leases (&sect;18) -
-  even though it holds only coordination state, never config or secrets. "Zero
-  database" means "no database of record," not "no consensus anywhere."
+  Phase 2 on, the bus's built-in coordination store (a Raft consensus store)
+  sits in the **ops critical path for coordination** - locks and Git-primary
+  leases (&sect;18) - even though it holds only coordination state, never config
+  or secrets. "Zero database" means "no database of record," not "no consensus
+  anywhere."
 - **Self-managing bootstrap:** `octoctl` bootstraps octohost into a
   self-managing, Git-backed stack.
 - **Every layer is skippable:** one operator can run one cluster (`G1`) from the
@@ -90,7 +102,7 @@ the coordination and event fabric.
   either way; what differs is only where the verified overlay is served.
 - **Even a single-node deployment is the full path
   `root + region + cluster + node`, and its name shows all four labels.** The
-  smallest octohost still walks root -> region -> `G(x)` -> its own node repo,
+  smallest octohost still walks root -> region -> `C(x)` -> its own node repo,
   never a shortened shortcut. In DNS-style naming (&sect;16) a standalone
   install is `offline.single.local.g1.<node>`: the `offline.` marker says the
   root key set is offline, then root label `single`, region label `local`,
@@ -150,24 +162,19 @@ the top key set is offline (&sect;19).
 | --------------- | ---------------- | ------------------------------------------------------------------------------- |
 | Root            | `root`           | Global defaults, top-level `_acl`, region pointers, fleet trust roots           |
 | Region          | `europe`, `asia` | Regional defaults, zone pointers, cross-zone workload moves                     |
-| Zone            | `eca`, `ecb`     | Zone-local settings, read mirrors, NATS leaf connections, cluster pointers      |
-| Cluster `G(x)`  | `g1`, `g2`       | A 3-node Incus cluster (cell) `N1..N3`; the target unit for compose deployments |
-| Deployment repo | `apps/nextcloud` | Compose manifests + `.age` secrets bound to a target `G(x)`                     |
+| Zone            | `eca`, `ecb`     | Zone-local settings, read mirrors, bus leaf connections, cluster pointers      |
+| Cluster `C(x)`  | `g1`, `g2`       | A 3-node Incus cluster (cell) `N1..N3`; the target unit for compose deployments |
+| Deployment repo | `apps/nextcloud` | Compose manifests + `.age` secrets bound to a target `C(x)`                     |
 
 (The table shows the conventional tiers; any of them may recurse further,
 DNS-style.)
 
 Compose projects land on the **cell**, not on hardcoded hosts: Incus schedules
 and fails over across `N1..N3`, and `ic-healthd` tracks health without evicting.
-
-Every tier above the cell is **declarative**: settings, delegations, pins. A
-region or zone repository holds no live knowledge - it does not know what is
-running, what exists on storage, or which cell has room. The cell is the only
-tier with runtime truth, and therefore the only place a deployment can be bound.
-
-Those cells' machines carry **nothing of ours**: `n01..nXX` run the substrate
-and no control-plane component at all, so per-box insight comes from Incus and
-`ic-healthd`, not from an agent we ship.
+Every tier above the cell is **declarative**: settings, delegations, pins - it
+holds no live knowledge, so the cell is the only tier with runtime truth and the
+only place a deployment can be bound. The cells' machines carry nothing of ours;
+per-box insight comes from Incus and `ic-healthd`, not from an agent we ship.
 
 ## 17. Settings and Discovery: Per-Repo Layout and Folder Delegation
 
@@ -250,7 +257,7 @@ commit; `_acl` separates who may edit `target` from who may edit repo URLs.
   per-level verification is what makes an untrusted read mirror safe (&sect;18).
 - **Fetch vs. verify, cleanly split:** **`octohostd`** fetches the repos from
   `repo_read` mirrors, chain-verifies them via octogit, and keeps the verified
-  overlay (refreshed on the NATS push event, &sect;18 - never polling), which
+  overlay (refreshed on the bus push event, &sect;18 - never polling), which
   its entry points read ([&sect;10](/specs/ssh-authentication)); where the
   overlay physically lives is a storage layout, settled in code. From there it
   is dispatched onward to the nodes/cells octohost controls. Where `octoctl`
@@ -269,6 +276,22 @@ commit; `_acl` separates who may edit `target` from who may edit repo URLs.
   sets it is bound to. Customer content never enters the provider's tree, so
   exit is a fact rather than a promise: the payload stays where its owner put
   it.
+- **Deployment repos share octogit's integrity rules in full.** A deployment
+  repo is an ordinary octogit repository, not a lighter "app repo" trust level:
+  the same `signing/<role>/<uuid>/<n>/` layout, the same commit-0-must-introduce-
+  a-maintainer rule, the same `octo-git-verify` pre-receive hook at its push
+  boundary when octohost hosts it, and its `signers-hash` pinned by the binding
+  cell in the index above. The cell verifies the deployment repo against that
+  pin exactly like any other untrusted source; the repo verifies itself against
+  its own chain exactly like any tier repo.
+- **A deployment repo is never born server-side.** The client-side tool
+  (`octocli`) does the proper initialization and upload: it writes commit 0
+  introducing the customer's own key under `signing/maintainer/` and signs it
+  with their agent key - the genesis self-signing allowance
+  ([&sect;8](/specs/ssh-authentication)) - then pushes over `git@`, where
+  `octo-git-verify` checks the commit-0 rule. octohost only receives
+  repositories; it never creates one and never mints a bootstrap maintainer
+  key ([&sect;12.14](/specs/ssh-authentication)).
 
 ## 18. Git Scaling and Event-Driven Coordination
 
@@ -281,11 +304,11 @@ commit; `_acl` separates who may edit `target` from who may edit repo URLs.
   compromised mirror can only stall updates, never forge state.
 - **Write scaling/HA:** every tier and deployment is its own repo, so writes
   shard across multiple Git primaries; primary HA is active-passive
-  (single-writer block storage or hot standby with a NATS lease), never
+  (single-writer block storage or hot standby with a bus lease), never
   active-active Git on shared storage.
 - **Zero polling, and a state identity rather than a change notice:** on write,
-  a NATS message on `octo.repo.<id>.updated` carries the exact new `commit_sha`.
-  The subject names the repository and the payload names the commit; together
+  a bus message on the repo's event address (`<repo-id>.updated`) carries the
+  exact new `commit_sha`. The address names the repository and the payload names the commit; together
   they identify one revision, and a sha alone identifies nothing. A receiver
   converges on that commit and no other: it fetches it, verifies it, applies it,
   and if it cannot obtain it, it backs off, falls back to `repo_write`, and
@@ -304,19 +327,19 @@ commit; `_acl` separates who may edit `target` from who may edit repo URLs.
   stall, never a lie. Propagation latency is therefore additive per hop, which
   is the price of never relaying an unverified claim; memoised verification
   keeps the cost per revision, not per hop.
-- **Locks (rule amendment to [&sect;4.2](/specs/ecosystem)):** NATS JetStream KV
-  provides distributed locks and coordination leases - these are _coordination_,
+- **Locks (rule amendment to [&sect;4.2](/specs/ecosystem)):** the bus provides
+  distributed locks and coordination leases - these are _coordination_,
   not verification: a lock may gate **applying** a change, never **verifying**
   one; lock acquisition has a strict timeout and fails closed, and the decision
-  core still works with NATS absent. Events remain telemetry; locks are the one
-  control-plane use of the broker. **Framing caveat:** JetStream KV is
-  Raft-backed, so from Phase 2 the stack _does_ run a small consensus store -
+  core still works with the bus absent. Events remain telemetry; locks are the one
+  control-plane use of the bus. **Framing caveat:** the bus's coordination store
+  is Raft-backed, so from Phase 2 the stack _does_ run a small consensus store -
   but only for coordination state (leases, locks), never for config, secrets, or
   the record of what happened; the database of record stays Git (&sect;15). Docs
   must not claim "no consensus anywhere," only "no database of record." A lease
   is per domain and a lock never spans tiers, so a genuinely cross-tier
   transaction has no primitive: the limit is stated rather than papered over,
-  because a tier's writes must never depend on its parent's broker.
+  because a tier's writes must never depend on its parent's bus.
 
 ## 19. Security Model and age Key Hierarchy
 
@@ -324,37 +347,24 @@ Trust and confidentiality flow strictly **downward** through the tree.
 
 - **Trust delegation:** each tier has its own `signing/` roles; parents pin the
   child's `signers-hash` (the `signing/` tree hash, DNSSEC-style). A compromised
-  child cannot forge parent or sibling state. This is
-  [Part II](/specs/ssh-authentication)'s two-directory model applied
-  recursively, with the directories as reserved roles:
-  `signing/signer/<uuid>/...` may sign history, `signing/maintainer/<uuid>/...`
-  may sign and edit the store itself (`signing/`, `_acl`). **And the local key
-  sets are in addition to the top-down ones:** the effective key set of a repo
-  is its own `signing/` _plus_ the keys inherited from its ancestors through the
+  child cannot forge parent or sibling state. The effective key set of a repo is
+  its own `signing/` _plus_ the keys inherited from its ancestors through the
   delegation pins - so a parent's maintainers can always act in a child
   (break-glass, recovery, demotion), while the child's own keys let it operate
   independently day to day. Demotion (&sect;22) removes exactly that inherited
-  top-down set.
+  top-down set. Roles and entry layout are as in [Part II](/specs/ssh-authentication)
+  &sect;8 and &sect;17 above.
 - **Accessors: SSH pub keys, and nothing more.** There is **no user management
-  in the tree** - no usernames, passwords, profiles, or groups; an accessor is
-  exactly a key. Accessors have **the same layout as signers**:
-  `signing/<role>/<uuid>/<n>/{key.pub,expiry,comment,scopes}`, where `<role>` is
-  any non-reserved role (e.g. `admin`, `deploy`) - the reserved roles are only
-  `signer` and `maintainer`. Same files, same rules: one version dir per key
-  version; rotation = committing the next `<n>`, revocation = an `expiry` in the
-  past or removing the `<n>` dir; maintainers only, under the same octogit
-  rules. The `scopes` file in the same entry carries the accessor's per-repo
-  grants, so key + scopes grant/revoke is one atomic commit. Semantics:
-  accessors are resolved in the same downward walk (&sect;17) and are valid
-  **anywhere on the path from root to target**, **inherited top-down** like the
-  signer sets - an ancestor's accessors work below (break-glass), local ones add
-  on top. At auth time octo-hostc checks the presented SSH pub key against the
-  union of accessor-role keys under `signing/` along the verified path, then
-  applies that entry's `scopes`: `signer`/`maintainer` roles are write authority
-  over Git, accessor roles are login authority at the front door - neither
-  implies the other.
-- **Offline root key set ("root without a master key",
-  [&sect;5](/specs/ecosystem)/[&sect;13](/specs/ssh-authentication)):** the root
+  in the tree** - an accessor is exactly a key, with the same layout and rules
+  as signers (&sect;17); the `scopes` file in the same entry carries per-repo
+  grants, so key + scopes grant/revoke is one atomic commit. Accessors are
+  resolved in the same downward walk and are valid **anywhere on the path from
+  root to target**, inherited top-down like the signer sets. At auth time
+  octo-hostc checks the presented key against the union of accessor-role keys
+  along the verified path, then applies that entry's `scopes`: `signer`/
+  `maintainer` are write authority over Git, accessor roles are login authority
+  at the front door - neither implies the other.
+- **Offline root key set:** the root
   key is offline and is a small **set of SSH keys and age identities held by
   humans** (e.g. yours plus two others) - the whole tree does not know these
   keys. They are never enrolled in any repo, never mounted on any node, and
@@ -367,17 +377,32 @@ Trust and confidentiality flow strictly **downward** through the tree.
   &sect;22's "root can be offline" true: root being reachable is the exception,
   not the steady state. **Quorum is honest about what it covers:** for _signing_
   (octogit signer-set changes) the root set is an **M-of-N quorum** per the
-  signer-set quorum rules; for _decryption_ it is **1-of-N**, because age is
-  1-of-N by construction - the wrapped root identity is encrypted to each
-  human's age recipient, and **any single holder can unwrap the root identity
-  and therefore everything below it**. True M-of-N decryption would need
-  Shamir/split-key wrapping _outside_ age, which is not built in v1; the
-  document states 1-of-N plainly rather than calling the set a "quorum" for age.
+  signer-set quorum rules. For _decryption_, raw age is 1-of-N by construction,
+  so the root age identity is **never handed to individual humans as age
+  recipients** - instead it is held by an **M-of-N custodian**: Vault or any
+  KMS/HSM with quorum unseal (e.g. 3-of-5 unseal shares), or a Shamir split of
+  the identity file. Unwrapping the root identity - and therefore everything
+  below it - then requires M-of-N custodian approval, not any single holder.
+  Each hop below root stays 1-of-N in age terms, which is fine: those keys
+  belong to tiers, not to humans. The custodian itself is part of the offline
+  root set - never mounted on a fleet node, never enrolled in any repo, never
+  provisioned downward - so "the whole tree does not know these keys" still
+  holds; root-level operations are rare by design (&sect;22), so requiring the
+  unseal ceremony for them costs nothing day to day.
 - **Cascading age keys:** the offline root key set unwraps Root's identity, Root
   unwraps Region keys, and so on down to cells. Provisioning is downward-only
   and exclusively as `.age` ciphertext to the target recipient - plaintext
   secrets never cross repos, mirrors, or transport. Cross-zone moves re-encrypt
   to the new recipient and drop the old one.
+- **Epoch keys (implemented by octoage):** every key rotation in the cascade
+  creates a new **epoch** - a numbered key generation with its own identity.
+  Ciphertext encrypted under epoch N stays decryptable by holders of epoch N's
+  key, so rotation never orphans existing secrets: old epochs are kept for
+  decryption, new epochs are used for encryption, and an epoch is retired only
+  when no live ciphertext references it (re-encryption sweeps during moves,
+  demotions, and routine rotation). This is the git-amage epoch model adopted
+  into octoage's design - octoage implements it natively rather than shelling
+  out to git-amage, so the tree's age operations stay one library.
 - **Dual-key octoctl identity (age recipients only - SSH identity stays one key,
   [Part II](/specs/ssh-authentication)):** each octoctl holds a **Parent Key**
   (issued by the parent; unwraps downward-provisioned _infrastructure_ payloads
@@ -394,37 +419,56 @@ Trust and confidentiality flow strictly **downward** through the tree.
   - **Infrastructure/settings payloads** (tier config, wrapped intermediate
     keys) use the cascading `age` key tree and the dual-key octoctl model above:
     parents provision downward to children, children rotate locally.
-  - **Deployment/app secrets (`apps/*`)** are encrypted **only to the target
-    `G(x)` cell's _Local Key_ and to the deployment's declared recipients** -
-    never to root, never to intermediates, never to any Parent Key. Which zone
-    (and which siblings) may decrypt which deployments is the **operator's
-    choice per deployment**, recorded through the verified `age/recipients/` on
-    the deployment's path (&sect;17). A deployment must declare a recipient set,
-    not a single recipient: a secret encrypted to one recipient is one-shot and
-    breaks on move or rotation. Cross-zone moves re-encrypt to the new recipient
-    set and drop the old. This, plus the Local-Key invariant above, is what
-    preserves [&sect;5](/specs/ecosystem)'s "root without a master key"
-    guarantee: root can delegate trust but cannot read team secrets, because no
-    team secret is ever encrypted to a key root (or any ancestor) holds.
+  - **Deployment/app secrets (`apps/*`)** are encrypted to the **recipient set
+    of the tier the deployment is bound to** (the `target` in the index,
+    &sect;17), provisioned downward through that tier's delegations. **The
+    stated cost of the cascading model: the binding tier and all its
+    delegations can decrypt the deployment's secrets** - binding to a zone
+    means the zone and every cluster under it can read them, and any ancestor
+    can unwrap the cascade to a key in the subtree. **The end user controls the
+    reader set by choosing the binding target:** a cell `C(x)` gives the fewest
+    readers (the cell's _Local Key_ only, which is never wrapped upward, so not
+    even ancestors can read it), a `rack` delegation level in between gives a
+    middle granularity, a zone/datacenter gives the whole zone subtree, a
+    region the widest. Cell binding is the default for least readers; wider
+    targets are a deliberate, recorded choice. A deployment must declare a
+    recipient set, not a single recipient: a secret encrypted to one recipient
+    is one-shot and breaks on move or rotation. Cross-zone moves re-encrypt to
+    the new recipient set and drop the old. "Root without a master key"
+    ([&sect;5](/specs/ecosystem)) therefore survives only in its narrow form:
+    secrets bound to a cell's Local Key - or to recipients outside the tree's
+    cascade - are unreadable by any ancestor; secrets bound wider are readable
+    by the whole bound subtree, and that is the accepted cost of the model.
 - **Authority is top-down, and a child cannot veto it.** A parent may redirect a
   child's read path, rotate its keys, or demote it entirely; the child's remedy
   is exit - a verified history it can take elsewhere, and keys that are its
   own - not a veto. Redirecting and demoting affect availability and delegation,
   never integrity: the pin decides what verifies, so a hostile parent can starve
   a child but cannot make it accept a history its own chain rejects.
-- **Stated PKI caveat (threat model):** "root cannot read _past_ secrets" is not
-  "root cannot intercept _future_ ones." A compromised root controls `signing/`
+- **Stated PKI caveat (threat model):** "root cannot read secrets bound to a
+  cell's Local Key" is not "root cannot intercept _future_ ones." A compromised
+  root controls `signing/`
   and `delegations/`, so it can inject a rogue recipient into `age/recipients/`,
   and the next secret rotation or deployment would encrypt to the attacker. This
   is inherent to any DNSSEC-style tree, not a flaw in this one - but it must be
   written in the threat model so nobody mistakes the first property for the
-  second. Mitigation is the offline root key set held by a small set of humans,
-  not a server (&sect;19 above) - noting that for age decryption that set is
-  1-of-N, so the real mitigation is few, well-separated custodians, not quorum.
+  second. Mitigation is the offline root key set, not a server: SSH signing
+  keys held by a small set of humans, and the root age identity held by an
+  M-of-N custodian (Vault/KMS/HSM quorum unseal or Shamir split, &sect;19 above)
+  - never a single age recipient.
 
 ## 20. Workload Execution and Tenant Isolation
 
 octohost reconciles bound deployment repos onto target cells via incus-compose.
+
+**Deployment authoring may happen in a hosted browser UI, but the git write
+always happens client-side.** A user can prepare a change - or a newborn
+deployment repo - in the browser; the UI produces a draft bundle that reaches
+the client tool over the `octoXXX://` protocol link, the human reviews the diff
+there and hits commit+push over `git@`. The trust boundary is settled in
+[&sect;3](/specs/ecosystem): served on localhost behind an SSH tunnel, reads
+only the verified overlay, no age keys, never commits. Newborn deployment
+repos are still created client-side per [&sect;12.14](/specs/ssh-authentication).
 
 **The tree reproduces the workload, never the data.** A deployment is targeted
 at a region or a zone, or pinned to a cell; its payload (databases, files,
@@ -439,24 +483,21 @@ Tenant isolation is **Incus-native** ([&sect;6](/specs/ecosystem)): restricted
 Incus projects per tenant, with `incus-compose up --oci-vm` (Incus
 direct-kernel-boot OCI-over-VM: `ContentTypeFS` + virtiofs, no raw disk
 images/UEFI, no Kata/Firecracker glue) as the hard KVM boundary for untrusted
-services, at stack or per-service (`x-incus-compose`) granularity. octohost
-provides only generic fail-closed hook primitives
-([&sect;4.4](/specs/ecosystem)); metering, quota, signup and abuse surfaces are
-the hoster's panel tooling, not core.
+services, at stack or per-service (`x-incus-compose`) granularity.
 
 ## 21. Phased Plan and Open Decisions
 
 | Phase                     | Scope                       | Deliverables                                                                                                                                                            |
 | ------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1: Single-cell core (v1)  | bootstrap, local execution  | octoctl self-managing bootstrap with dual age keys; folder walker with `repo_read`/`repo_write`; `_acl` overwrite/extend; `incus-compose --oci-vm` onto a 3-node `G(x)` |
-| 2: Event-driven scaling   | fleet coordination, mirrors | JetStream KV locks; `commit_sha` pub/sub triggers; hub-and-spoke read mirrors with backoff/fallback; active-passive primary HA                                          |
+| 1: Single-cell core (v1)  | bootstrap, local execution  | octoctl self-managing bootstrap with dual age keys; folder walker with `repo_read`/`repo_write`; `_acl` overwrite/extend; `incus-compose --oci-vm` onto a 3-node `C(x)` |
+| 2: Event-driven scaling   | fleet coordination, mirrors | bus locks; `commit_sha` bus triggers; hub-and-spoke read mirrors with backoff/fallback; active-passive primary HA                                          |
 | 3: Full tree and key tree | multi-region                | root->region->zone->cluster delegation; parent-delegated cross-zone moves; offline root key set, downward encrypted-only provisioning, automated recipient rotation     |
 
 Open decisions before implementation: (1) the minimal plain-text `_acl` grammar
 mapping key globs to tiers/signers and operations (`set`/`overwrite`/`extend`);
 (2) invalid-overlay quarantine: a settings commit failing octogit verification
 or `_acl` checks is quarantined while octohost keeps the last-known-good overlay
-active on `G(x)` and emits a NATS alert; (3) **binding a zone-targeted
+active on `C(x)` and emits a bus alert; (3) **binding a zone-targeted
 deployment**: a customer may target `eca` rather than one cell, but zones hold
 no live knowledge, so the cell must be chosen with live capacity in view -
 either the customer names the cell, and zone targeting only means something at
@@ -492,8 +533,8 @@ How the tree degrades, and who may do what while it does:
   root-key rotation and disaster recovery - never mounted, never routine.
 - **Invalid input is quarantined, not applied** (&sect;21 open decision 2): a
   commit failing octogit verification or `_acl` never reaches the overlay; the
-  last-known-good overlay stays active and a NATS alert fires.
-- **Single writer per repo** (active-passive primary with a NATS lease,
+  last-known-good overlay stays active and a bus alert fires.
+- **Single writer per repo** (active-passive primary with a bus lease,
   &sect;18): no split-brain, so "which state is canonical" is always
   answerable - the primary's history, pinned and TOFU-once bootstrapped. Before
   promoting a standby, the new primary must serve the exact `commit_sha` the
@@ -508,7 +549,7 @@ How the tree degrades, and who may do what while it does:
   chain walk - octogit's first-parent walk and revocation monotonicity stay
   absolute, and recovery rides the existing trust paths.
 - **Node loss is re-enrollment, not restore**
-  ([&sect;12.14](/specs/ssh-authentication)): fresh node key on a fresh volume,
+  ([&sect;12.12](/specs/ssh-authentication)): fresh node key on a fresh volume,
   secrets re-encrypted to the new recipient, old identity revoked in one signed
   commit.
 - **Joining and moving are the same operation: a key rotation.** Rotating a
@@ -528,7 +569,7 @@ How the tree degrades, and who may do what while it does:
   matters is not that the node was empty, but that after the join it holds only
   what the trust root provisioned - leftovers from a previous tree or operator
   are discarded by the join, not merged. (A node that fails verification
-  mid-join still fails closed, [&sect;12.14](/specs/ssh-authentication).)
+  mid-join still fails closed, [&sect;12.12](/specs/ssh-authentication).)
 - **Mirror lag is retried, not trusted:** `commit_sha` absent from the local
   mirror -> backoff, then fall back to `repo_write` (&sect;18). A mirror can
   stall updates; it can never substitute them.

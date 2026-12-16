@@ -21,14 +21,36 @@ leafwiki_last_author_id: system
 
 ## 8. The Model
 
+**Two levels, one mechanism, kept distinct.** Authentication, authorization and
+integrity are three different questions, and they exist at two levels that must
+not be conflated (see [Terms](/specs/terms)):
+
+- **Operator level (user-facing, "external" auth):** a human authenticates with
+  their ssh-agent key at the front door (SSH signature = authentication).
+  Authorization is the `scopes` file in their `signing/` accessor entry
+  (what they may do). The operator holding the offline root key set is the
+  extreme case: never enrolled in any repo, acting only by signing from
+  offline.
+- **Service level (machine-to-machine, "internal" auth):** tiers authenticate
+  each other through the pinned `signers-hash` chain - the root authenticates
+  the next zone, which authenticates its clusters, and so on down the tree.
+  Authorization is role membership in `signing/` (`signer` signs history,
+  `maintainer` edits the store, accessor roles log in). Integrity at both
+  levels is the same thing: SSH signatures and the octogit chain walk prove
+  data is un-tampered; integrity is never a substitute for authentication.
+
+Access is top-down at both levels: an operator's accessor entry valid on
+`europe` is valid on all of europe's descendants (zones, clusters, nodes) -
+sibling access is inherited, never separately granted ([&sect;19](/specs/git-tree)).
+
 One mechanism everywhere, no exceptions:
 
 - **Chart signing:** SSH-signed provenance in charts, pinned signer sets with
   quorum rules for signer-set changes.
 - **Commit signing:** SSH-signed commits for chart contributions.
-- **UI authentication:** the same ssh-agent key, used by `octodesktop` over the
-  SSH door (the browser is never a principal).
-- **API authentication:** agent keys via OpenSSH.
+- **API authentication:** agent keys via OpenSSH. The browser is never a
+  principal; the deployment-only UI carve-out ([Part I](/specs/ecosystem)
+  &sect;3) authenticates no one and touches no keys.
 - **Secrets decryption:** the same keys double as age recipients - natively for
   `ssh-ed25519`/`ssh-rsa` key files, through `age-plugin-ssh` when the key lives
   in an agent (&sect;13).
@@ -81,37 +103,35 @@ the verifier already enforces it: an update to `signing/` is accepted only in a
 commit signed by an existing maintainer from the parent commit. Commit 0 of a
 repository (`len(parents) == 0`) must introduce and be signed by a maintainer -
 nodes never commit to a repository until a maintainer exists - so there is no
-mid-history first-maintainer exception. The single server-side bootstrap
-allowance is octohost's own repo creation (&sect;12.16), enforced at the push
-boundary and loud by design. Roles are explicit in the path, not implied by a
-directory: a key is a maintainer or a signer or an accessor, and there is no
-fourth kind. Nodes are never maintainers. There is exactly one server-side
-exception, and it is loud by design: when octohost creates a repository itself,
-it holds a per-creation bootstrap maintainer key for the first commits and
-revokes it in the same ceremony (&sect;12.16).
+mid-history first-maintainer exception. **Repositories are only ever created
+client-side** (&sect;12.14): the human's client tool initializes the repo and
+uploads it, so the server never creates a repository and never holds a
+bootstrap maintainer key - there is no server-side exception at all. Roles are
+explicit in the path, not implied by a directory: a key is a maintainer or a
+signer or an accessor, and there is no fourth kind.
 
 **Validity and authority are both provable from a clone; canonicity is not.**
 The chain walk verifies signatures, handoffs, monotonicity and expiries, and it
 also verifies the store's own write rule: a commit that edits `signing/` is
 accepted only when a maintainer signed it. So a clone does prove authority over
-the store, and the push boundary is where the two bootstrap allowances live:
+the store, and the push boundary is where the one bootstrap allowance lives:
 **`octocompose/octo/cmd/octo-git-verify`**, a pre-receive hook (also run in CI)
 that enforces exactly those rules - maintainer-signed store edits, commit 0
-introducing a maintainer, the repo-creation allowance, revocation
-monotonicity - and rejects the push on any violation. The hook and CI are early
-rejectors and linters, not trust anchors. What no clone can prove is that it is
-the canonical history rather than a well-formed side branch; that is what the
-pin and the TOFU-once bootstrap are for. Keep the three questions apart:
-validity, authority, canonicity. **Genesis-to-now verification is anchored,
-never self-trusting:** because commit 0 always introduces and is signed by a
-maintainer (and nodes never commit before a maintainer exists), octogit can walk
-a repository from commit 0 to `HEAD` with self-signing allowed **only** when
-`len(parents) == 0` - commits `1..N` never self-approve and always require a
-maintainer from the parent commit. A genesis walk proves internal chain
-validity, not canonicity: the caller still anchors trust against a pinned
-`signers-hash` (or interactive TOFU on first use). The repo-creation bootstrap
-allowance lives at the push boundary (hook + CI) and is recorded in the
-bootstrap commit message itself.
+introducing and being signed by a maintainer, revocation monotonicity,
+timestamp skew - and rejects the push on any violation. The hook and CI are
+early rejectors and linters, not trust anchors. What no clone can prove is
+that it is the canonical history rather than a well-formed side branch; that is
+what the pin and the TOFU-once bootstrap are for. Keep the three questions
+apart: validity, authority, canonicity. **Genesis-to-now verification is
+anchored, never self-trusting:** because commit 0 always introduces and is
+signed by a maintainer (and nodes never commit before a maintainer exists),
+octogit can walk a repository from commit 0 to `HEAD` with self-signing allowed
+**only** when `len(parents) == 0` - commits `1..N` never self-approve and always
+require a maintainer from the parent commit. That genesis self-sign is the one
+bootstrap allowance, and it is always exercised client-side by the human
+creating the repo (&sect;12.14); a genesis walk proves internal chain validity,
+not canonicity: the caller still anchors trust against a pinned
+`signers-hash` (or interactive TOFU on first use).
 
 **Revocation semantics, stated honestly.** Revoking a key (past `expiry` or
 removing the version dir in `signing/`) stops _new_ authentications
@@ -123,44 +143,20 @@ per-session octo-hostc process over the local socket, which closes its channels
 and ends the SSH session. Already-minted tokens also die with their short TTL,
 so even a session octohost cannot reach (door wedged) is dead within minutes.
 The honest residual is only the race between revoke commit and cancel delivery,
-bounded by the NATS/socket hop - not by connection lifetime. Short TTLs remain
+bounded by the bus/socket hop - not by connection lifetime. Short TTLs remain
 the backstop; any feature that proposes long-lived tokens must carry its own
 revocation story rather than inherit this one.
-
-**The GUI is a desktop app, not a hosted page.** `octodesktop`
-([&sect;2](/specs/ecosystem)) runs on the user's machine and uses the user's
-ssh-agent key over the SSH front door - same key, same door, no browser
-involved: the browser is never a principal, there is no browser key or token,
-and no server-side web UI. Git hosting is not involved here; octohost's git
-management only serves repos behind `git@`.
 
 **Node identity is a key generated on the node and kept on a volume.** Each octo
 node - the daemon host - generates an SSH key on first boot into its per-node
 volume, together with a random hex node name. The pair is the node's identity;
-the deployment name is only the human label, and the store keeps the mapping.
-The store holds the public half under `signing/signer/` (e.g.
-`signing/signer/<uuid>/<n>/key.pub`, historically
-`signers/nodes/<date>-<hex>.pub`) - the node's age recipient, and what the audit
-trail attributes to - and never the private one: the repository describes
-identities by fingerprint. Because that path sits under the `signer` role, the
-loader's repo scoping is what keeps a node a signer of what it produces and not
-of anyone else's history: `signing/` is loaded per trust domain, one repo is one
-domain, and a node is never a maintainer. Partial state fails closed, so a name
-without a key or a key without a name refuses to boot rather than minting a new
-identity silently. A lost volume is a re-enrollment, not a restore: fresh hex,
-secrets re-encrypted to the new recipient, old identity revoked in one signed
-commit. Nodes sign what they produce - their deployment records - and those
-signatures leave the repo's history alone: a deployment is recorded by
-committing into the cluster repo it targets, one record per deployment, never
-upward, and never one per machine event. The record is a promise - what was
-deployed, from which deployment repo and pinned versions, by whom - and not its
-metadata: no status, no health, no restart counts, no timings. Observable
-running state stays in the substrate and on the bus. A node never commits into a
-repository until a human maintainer is already present in `signing/maintainer/`
-(established at commit 0), so there is no provisional node-only history and no
-mid-history first-maintainer bootstrap exception. A node stays registered as a
-`signer` identity with its age recipient; dropping its decryption rights is the
-decommission path (&sect;12.13).
+the store holds only the public half under `signing/signer/` - the node's age
+recipient and what the audit trail attributes to. A node is a `signer`, never a
+maintainer, and never commits before a maintainer exists (commit-0 rule above).
+Partial state fails closed, so a name without a key or a key without a name
+refuses to boot rather than minting a new identity silently. A lost volume is a
+re-enrollment, not a restore (&sect;12.12); dropping a node's decryption rights
+is the decommission path.
 
 **Headless machines.** CI, cron, and agents authenticate with a dedicated
 narrow-scoped key in the same store, not with protocol exceptions.
@@ -170,11 +166,10 @@ narrow-scoped key in the same store, not with protocol exceptions.
 Every front door funnels into the same sshd, underneath which there is one
 identity, one auth event, one `signing/` store, one API:
 
-| Entry point                                       | Who                      | Identity                                         | Result                                                |
-| ------------------------------------------------- | ------------------------ | ------------------------------------------------ | ----------------------------------------------------- |
-| `octodesktop` (desktop app on the user's machine) | Operators who want a GUI | the user's ssh-agent key over the SSH front door | session token, minutes long                           |
-| `ssh octo@fqdn`                                   | Terminal and TUI users   | ssh-agent key                                    | session token, minutes long                           |
-| `octocli --remote <name>`                         | Scripts, CI, agents      | ssh-agent key                                    | session token, minutes long; no long-lived credential |
+| Entry point               | Who                    | Identity          | Result                                                |
+| ------------------------- | ---------------------- | ----------------- | ----------------------------------------------------- |
+| `ssh octo@fqdn`           | Terminal and TUI users | ssh-agent key     | session token, minutes long                           |
+| `octocli --remote <name>` | Scripts, CI, agents    | ssh-agent key     | session token, minutes long; no long-lived credential |
 
 **SSH is the transport; tokens are what services verify.** Every path starts at
 a front door and continues as a token, so no service accepts an identity the
@@ -186,14 +181,12 @@ The door does not mint it, because minting means holding the signing key, and
 the door is the most exposed process in the stack. `octo-hostc` reads
 `ExposeAuthInfo` and asks the daemon over the local socket for a token for that
 fingerprint; the daemon signs and returns it. One extra local call per session,
-and the door never holds key material. `octodesktop` is not a door either: it is
-an SSH client like any other, run on the user's machine.
+and the door never holds key material.
 
 ```mermaid
 flowchart TD
   ssh["ssh octo@fqdn (OpenSSH)"] --> sig
   cli["octocli --remote (CLI)"] --> sig
-  desk["octodesktop (desktop app)"] --> sig
   sig["SSH signature at the front door"] --> hostc["octo-hostc decision core"]
   hostc -->|"scope lookup"| store["signing/ accessor entries (signed data in Git, each with its scopes file)"]
   hostc --> token["Session token (minutes, daemon-signed)"]
@@ -214,8 +207,6 @@ delegates to octohost's built-in git management through the same seam: a
 per-user `Match User git` block and a helper binary answering from the tree's
 `signing/` roles (`signer` for history, accessor roles for git+octo login),
 while `Match User octo` answers from the accessor's `scopes` file in `signing/`.
-octohost serves git and octo from the same tree; there is no external forge and
-no second database.
 
 ## 10. Architecture: "SSH In, Tokens Out"
 
@@ -273,9 +264,9 @@ what makes that easy per connection: it hands the door and the git route the
 verified view, so neither keeps state of its own. Where the view physically
 lives - daemon memory, the local socket, an on-disk cache - is a storage layout,
 settled in code. The _logic_ stays pure and standalone in octo-hostc (stdlib
-plus `x/crypto/ssh`); NATS absent means stale-but-verified data and fail-closed
+plus `x/crypto/ssh`); bus absent means stale-but-verified data and fail-closed
 on anything unverifiable. (The loopback socket to the daemon remains, but only
-for token minting, &sect;9/&sect;12.7 - it is transport, not trust.) And because
+for token minting, &sect;9/&sect;12.6 - it is transport, not trust.) And because
 the overlay is built from the tree, the tree must enumerate leaves: **every node
 is a delegation** (`delegations/<node>/` under its cluster repo,
 [&sect;16](/specs/git-tree)), so the verified overlay knows each leaf and
@@ -296,34 +287,30 @@ instances verifying the same tokens under one CA) additive rather than a
 redesign. The certificate tier (short-lived SSH _certificates_ whose principals
 are scope names) slots into the same construction later without the decision
 core changing shape; its CA is the projects repo's `signing/signer/` set,
-chained exactly like chart-repo signers (`signers-hash` pin, first-parent walk,
-TOFU-once bootstrap).
+chained like chart-repo signers (&sect;8).
 
 **Git is served by octohost itself.** octohost's own git management hosts the
-repositories behind `git@<fqdn>` and nothing else - no server-side web UI, no
-external forge, no browser path. The API is over SSH for machines and scripts;
-`octodesktop` is the GUI.
+repositories behind `git@<fqdn>` and nothing else - no external forge. The API
+is over SSH for machines and scripts.
 
 **Known prior art:** git servers routing on usernames (`git@github.com`),
 GitHub's SSH-signed commits and "Sign in via SSH", Charm's Wish and Soft Serve
 (SSH as application platform), Teleport and Smallstep (certificate brokering).
 The primitives are all validated; the specific composition (HTTP-shaped API over
-SSH as the only interface, with a localhost-only `octocli browser` UI on top +
-human-authorized per-repo scopes in Git + age interop, in a self-hosted tool) is
-what this project adds.
+SSH as the only interface, with human-authorized per-repo scopes in Git + age
+interop, in a self-hosted tool) is what this project adds.
 
 ## 11. What It Gives
 
 - **One identity everywhere, two key pairs where physics demands it.** The same
-  key authenticates the terminal, API, octocli, and the `octodesktop` GUI (over
-  SSH), signs your commits, signs charts, and decrypts your secrets. Where a
+  key authenticates the terminal, API, and octocli, signs your commits, signs
+  charts, and decrypts your secrets. Where a
   post-quantum age recipient is used, that is a second key pair on the same
   device (&sect;13), so "one revoke" means revoking the identity, which covers
   both. Git/login access is answered from the tree's accessor roles under
-  `signing/` - the one store separate from scopes, by design (edge case #8).
-- **No passwords, no long-lived tokens, no browser credentials at all.** The
-  credential surface is: keys in a store, session tokens out (minutes). The
-  browser tab holds nothing.
+  `signing/` - the one store separate from scopes, by design (edge case #7).
+- **No passwords, no long-lived tokens.** The credential surface is: keys in a
+  store, session tokens out (minutes).
 - **Hardware-backed authentication for free.** Anything an ssh-agent can hold:
   YubiKeys, `sk-` keys, smart cards. We inherit the support matrix instead of
   owning it.
@@ -332,17 +319,11 @@ what this project adds.
   requirement.
 - **No silent TOFU.** Every key is human-authorized against a scope before it
   works; trust never accumulates by accident. The single exception is the
-  fresh-install bootstrap ceremony (edge case #10), which is explicit,
-  interactive, and closed the moment the first maintainer is pinned - and the
-  repo-creation case where the server briefly holds a key (edge case #16), which
-  is warned about everywhere it can happen.
-- **Revocation is one atomic Git change.** Key and scopes live in the same
-  accessor entry (`signing/<role>/<uuid>/<n>/{key.pub,expiry,comment,scopes}`),
-  so expiring or removing that one version dir revokes login, git access, and
-  scopes in a single maintainer-signed commit - no checklist across two stores.
-  Then the honest semantics of &sect;8 apply: new authentications stop
-  immediately, octohost actively cancels the key's live sessions, minted tokens
-  expire with their TTL as backstop, and every reconnect re-checks `signing/`.
+  fresh-install bootstrap ceremony (edge case #9), which is explicit,
+  interactive, and closed the moment the first maintainer is pinned.
+- **Revocation is one atomic Git change** - key and scopes live in one accessor
+  entry, so one maintainer-signed commit revokes login, git access, and scopes
+  together; the session-cancel semantics are &sect;8's.
 - **Auditability in one vocabulary.** Every decision is a fingerprint plus a
   scope plus a command; the audit log is plain data.
 - **Secrets ride the same identity.** The same keys decrypt age-encrypted
@@ -360,39 +341,34 @@ what this project adds.
 
 The honest list of what can go wrong and the design's answer:
 
-1. **Revocation latency vs. live sessions.** A revoked key stops new
-   authentications at once, and octohost **actively cancels live sessions** of
-   that fingerprint (&sect;8): sessions register with the daemon at mint time,
-   and a revoke signals the per-session octo-hostc to close its channels, ending
-   the SSH connection. Tokens die with their short TTL as the backstop. The
-   honest residual is only the revoke-to-cancel delivery race (socket/NATS hop,
-   seconds), not connection lifetime; a denylist is unnecessary. Any feature
-   proposing a longer-lived token must extend this story rather than inherit it.
+1. **Revocation latency vs. live sessions.** Covered by &sect;8: new
+   authentications stop at once, live sessions are actively cancelled, tokens
+   die with their TTL. The honest residual is only the revoke-to-cancel
+   delivery race (socket/bus hop, seconds), not connection lifetime; a denylist
+   is unnecessary. Any feature proposing a longer-lived token must extend this
+   story rather than inherit it.
 2. **Headless machines.** No agent, no hardware token. Answer: dedicated
    narrow-scoped machine keys in the same store; the compromise story of a CI
    runner is exactly "revoke that one key," and nothing broader.
-3. **There is no browser-facing attack surface, by construction.**
-   `octocli browser` is gone; the only GUI is `octodesktop`, a desktop app that
-   holds the user's agent key locally and talks SSH - no browser tab, no
-   localhost HTTP server, no cookies/tokens in a page, nothing to XSS. The
-   residual surface is the desktop app itself, which is why the one-key
-   invariant matters: even a compromised GUI process can only ride an
-   already-authenticated SSH session.
+3. **The only browser surface is the deployment UI, and it is inert.** The
+   browser is never a principal: no browser key, no token, no session. The
+   hosted deployment UI can draft changes but cannot commit - octohost ships
+   browser-made changes to the client tool, the human reviews and commits
+   client-side over `git@` ([Part I](/specs/ecosystem) &sect;3). The HTTP server
+   holds no age keys, so even a fully compromised UI server cannot read
+   secrets or author store commits. The residual surface is the UI itself
+   (XSS and friends), bounded by exactly those two properties.
 4. **Agent forwarding over odd channels.** ssh-agent restricts signatures from
    forwarded agents (`no-restrict-websafe` in ssh-agent(1) exists precisely for
    this class of issue). Before any agent forwarding over nonstandard channels,
    read those semantics; the restriction list is a feature, not a bug to work
    around.
-5. **NATS down means external authorizations fail closed.** Authorization
-   _questions_ over the broker are control, not telemetry: when NATS is absent,
+5. **Bus down means external authorizations fail closed.** Authorization
+   _questions_ over the bus are control, not telemetry: when the bus is absent,
    local decisions still work (core rule), but any hook-backed or
    external-authorized action fails closed. Operators enabling external
-   authorizers put NATS on their ops critical path; the docs must say so.
-6. **sshd is a supported version, not any version.** We ship a config fragment
-   and an image we control; drift across distro sshd versions is the real
-   maintenance surface. Document supported versions; do not imply compatibility
-   with arbitrary system sshd.
-7. **The octo-hostc <-> octohost local hop.** The door authenticates the
+   authorizers put the bus on their ops critical path; the docs must say so.
+6. **The octo-hostc <-> octohost local hop.** The door authenticates the
    session, then asks the daemon for a token for the fingerprint it was given by
    sshd, so the daemon decides and the door only reports; the socket's
    permissions are the transport guard, and a hostile local user who reaches the
@@ -400,14 +376,14 @@ The honest list of what can go wrong and the design's answer:
    mint one, since no signing key lives on that side. The socket stays
    local-only and owned by the stack's user; document it as transport, not
    identity.
-8. **One key, one store, and a third question.** A key is one accessor entry in
+7. **One key, one store, and a third question.** A key is one accessor entry in
    `signing/` (git+octo access and scopes together), so grant and revoke are
    each one atomic commit - there is deliberately no second store to forget. The
    doors are unified and the store is singular. The third question is authority
    over `signing/` itself, answered by the pre-receive hook and CI (&sect;8),
    which puts octohost's git management inside the trust story at exactly one
    point - stated, not hidden.
-9. **Port 22 ownership.** Owning port 22 conflicts with a host's existing sshd
+8. **Port 22 ownership.** Owning port 22 conflicts with a host's existing sshd
    for admin access, and there are two honest answers. The drop-in path: the
    front door runs in the octohost stack with 22 mapped in; the host's admin
    sshd moves to another port (a standard self-hosted pattern), and the install
@@ -415,7 +391,7 @@ The honest list of what can go wrong and the design's answer:
    non-invasive path: the front door listens on 2222, admin sshd keeps 22, and
    the docs ship the `~/.ssh/config` snippet and the `ssh -p 2222 octo@x` form.
    Pick per install, and say which is the recommended default.
-10. **First key bootstrap.** Human-gated authorization has a chicken-and-egg
+9. **First key bootstrap.** Human-gated authorization has a chicken-and-egg
     moment on a fresh install: the first key cannot be authorized by a human who
     is not yet authenticated. Answer: the same TOFU-once ceremony the charts
     trust model uses at `octo init` - an explicit, interactive, first-run
@@ -423,65 +399,52 @@ The honest list of what can go wrong and the design's answer:
     `signing/signer/`, with the full first-parent chain verified. Specified by
     the charts chaining model; the only new bit is doing it on the octohost
     console instead of the user's laptop.
-11. **Hardware-key touch fatigue.** Per-request YubiKey taps would drive users
-    to remove the hardware from hardware-backed auth. Answer: touch once per
-    connection (the SSH handshake; tokens minted from it are service-to-service
-    and invisible to the user), plus connection multiplexing for repeat
-    commands, and the CLI documents multiplexing expectations.
-12. **Post-quantum is asymmetric across uses.** Secrets default to PQ hybrid;
+10. **Post-quantum is asymmetric across uses.** Secrets default to PQ hybrid;
     SSH identities stay classical-with-hardware until ML-DSA matures. The
     ssh-agent age route is classical by construction. Docs present the decision
     table (&sect;13) rather than implying "my key is post-quantum" as one
     property.
-13. **Key rotation is unpinned.** Because one fingerprint spans login, signing,
+11. **Key rotation is unpinned.** Because one fingerprint spans login, signing,
     and secrets, rotation is a procedure with ordering (add new key, re-encrypt
     secrets to the new recipient, re-authorize, revoke old), not a single
     button. It needs a first-class doc and ideally a `octo key rotate` helper
     eventually. Node keys rotate at deploy time, and decommissioning a node is a
     revocation step in the same commit that removes its record - otherwise the
     store keeps describing machines that no longer exist.
-14. **Node identity lives on one volume.** A node's key and hex name survive
+12. **Node identity lives on one volume.** A node's key and hex name survive
     only on its per-node volume (&sect;8): a lost volume is a re-enrollment and
     a re-encryption, never a restore, and two instances mounting one volume are
     one principal. Partial state (name without key, or key without name) fails
     closed rather than minting a silent replacement, and the store needs a view
     of identities that no longer answer so dead hexes get revoked instead of
     accumulating.
-15. **Enrollment is the one human gate, and the approval is signed off-server.**
-    Node keys arrive through a one-time code, but the code only records a
-    pending request: the approving commit is produced and signed on the
-    maintainer's own machine, with their own key, because the daemon holds no
-    maintainer key and must not. That keeps "servers are never maintainers" true
-    and avoids agent forwarding (edge case #4); the cost is that approval is a
-    deliberate second step from a terminal that has a maintainer key - `octocli`
-    does it in one command, plain `ssh` prints the command to run elsewhere. If
-    that ever becomes automatable - a self-service registration endpoint, a
-    server-side approval, an auto-approved machine key - the human gate is gone
-    and the model has become an identity provider, which is the boundary
-    [&sect;6](/specs/ecosystem) draws.
-16. **Octohost holding a maintainer key when it creates a repository. WARNING.**
-    A repository created over octohost has no maintainer yet to sign its first
-    commits, so the daemon generates a per-creation bootstrap maintainer key,
-    signs the initial `signing/` commit, pins the creating human's key as the
-    first lasting maintainer, and revokes its own key in the very next commit -
-    signed by that human's key, which is the handoff the chain model already
-    requires. Until that revocation lands, a host compromise can author store
-    commits, so the exception is fenced in on every side: the window is seconds
-    and the revocation is part of the ceremony, not a follow-up ticket; the
-    initial commit message records the bootstrap fingerprint and the revocation
-    commit, so anyone reading history sees which commits the server made; the UI
-    carries a persistent banner and `octo trust` marks the repo as
-    bootstrap-created until the revocation is in the tree; the key is per
-    creation and never reused, so its blast radius is one repository; and the
-    recommended path stays "create the repository locally with `octoctl` and
-    push", where octohost never holds a maintainer key at all; where the
-    server-side ceremony is used, it is initiated by a one-time code printed by
-    `octoctl` and consumed by `octocli` to initialize the new repo (a code, not
-    a token: the single token kind remains the daemon-signed session token,
-    &sect;9). The warning belongs in the
-    install docs, in the creation UI, and in the audit line - this is a
-    deliberate, visible exception, and if it ever becomes routine, the trust
-    model has quietly inverted.
+13. **Enrollment is the one human gate, and the approval happens off-server on
+    the client.** A new key's accessor entry is never uploaded to octohost: the
+    client tool fetches the proposal, shows the exact diff (fingerprint, scopes,
+    repo), and on OK signs the approving commit with the maintainer's own agent
+    key and pushes it to `git@`. The approving commit is produced and signed on
+    a human's machine, because the daemon holds no maintainer key and must not -
+    that keeps "servers are never maintainers" true and avoids agent forwarding
+    (edge case #4). `octocli` does it in one command; plain `ssh` prints the
+    command to run elsewhere. If that ever becomes automatable - a self-service
+    registration endpoint, a server-side approval, an auto-approved machine key -
+    the human gate is gone and the model has become an identity provider, which
+    is the boundary [&sect;6](/specs/ecosystem) draws.
+14. **Repository creation is always client-side - the server never creates a
+    repo.** The chicken-and-egg of "commit 0 needs a maintainer, but no
+    maintainer exists yet" is solved by the human, not the daemon: the
+    client-side tool (`octocli`) initializes the repository locally, writes
+    commit 0 introducing the human's own key under `signing/maintainer/`, and
+    signs it with their agent key - the genesis self-signing allowance
+    (`len(parents) == 0`), the one bootstrap case the chain model permits.
+    The client then uploads the repo over `git@`; `octo-git-verify` at the push
+    boundary checks that commit 0 introduces and is signed by a maintainer and
+    rejects anything else. octohost only ever *receives* repositories, so it
+    never holds a maintainer key, never mints a bootstrap key, and a host
+    compromise can never author store commits - there is no server-side
+    exception left to fence in. The same flow covers deployment repos
+    ([Part III](/specs/git-tree)): `octocli` does the proper initialization and
+    upload of the `apps/*` repo, bound to its target cell in the index.
 
 ## 13. Secrets and Post-Quantum: age, with the Same Keys
 
@@ -520,40 +483,23 @@ Positions:
   which route a CI runner takes.
 - One physical device can host two logical identities (SSH identity + age
   recipient); docs explain the two-identity model from day one.
-- **A node decrypts only its own deployment's secrets**, because the
-  deployment's recipient set is the node key itself (&sect;8). A compromised
-  node therefore cannot read a sibling deployment, which is what turns
-  [&sect;5](/specs/ecosystem)'s "root without a master key" from a policy
-  promise into key custody.
+- **A node decrypts only its own deployment's secrets**, because a cell-bound
+  deployment's recipient set is the cell's Local Key, which is never wrapped
+  upward (&sect;8, [&sect;19](/specs/git-tree)). A compromised node therefore
+  cannot read a sibling deployment or anything above its cell - key custody,
+  not just a policy promise.
 
 ## 14. Open Questions
 
-Settled and therefore not listed: the license (Apache-2.0 for everything,
-[&sect;6](/specs/ecosystem)), the CA trust model and key custody (the projects
-repo's `signing/` hierarchy with reserved roles `signer`/`maintainer`, chained
-exactly like octoctl's chart signers: `signers-hash` pin, first-parent chain
-walk, TOFU-once bootstrap, operator key on hardware; revocation via `expiry` in
-the tree layout, cutoff sidecars in the charts layout), the
-whole-config-in-`.git` store and its write path (signed commits to the repo,
-chain-verified on read), the front-door naming (`octo@` is the only octo-side
-user; `git@` delegates to octohost's own git management), the key-role
-governance (`signing/signer/` signs history, `signing/maintainer/` may also edit
-the store - &sect;8/[&sect;17](/specs/git-tree); nodes are never maintainers,
-and repo creation is the one warned, self-revoking server-side exception), the
-single token kind and its one issuer (session tokens, signed by the daemon,
-doors hold no key), and node identity (a generated key on a per-node volume with
-a random hex name; the store holds the public half). What remains open:
+Settled and therefore not listed: the invariants on the [Specs](/specs) page and
+the [Terms](/specs/terms) page. What remains open:
 
-1. **The `octodesktop` feature scope.** It is the only GUI; authentication is
-   the user's agent key over SSH, so there is nothing UI-specific to decide
-   about auth. What remains open is what the app actually shows and does, since
-   it is the flagship surface for operators who prefer a GUI over the CLI.
-2. **Enrollment ergonomics.** The approval commit must be signed by a maintainer
-   on their own machine (&sect;12.15), so the flow for plain `ssh octo@x login`
+1. **Enrollment ergonomics.** The approval commit must be signed by a maintainer
+   on their own machine (&sect;12.13), so the flow for plain `ssh octo@x login`
    is "print the command, run it at your desk" unless a local `octocli` can hand
    the signed approval back. Worth specifying before the flow ships, because a
    clunky gate gets waved through, and a waved-through gate is no gate.
-3. **A written threat model.** The desktop app's trust surface and "fail-closed
+2. **A written threat model.** The client trust surface and "fail-closed
    hooks" need an actual threat-model document (actors, assets, per-surface
    analysis) before they are security statements rather than vibes. This is a
    writing task before the front door is built, not a decision to take.
