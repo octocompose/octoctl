@@ -1,3 +1,8 @@
 {
-  "ordered_ids": ["octoSpec1", "octoSpec2", "octoSpec3", "octoSpecTerms"]
+  "ordered_ids": [
+    "octoSpecTerms",
+    "octoSpec1",
+    "octoSpec2",
+    "octoSpec3"
+  ]
 }
