@@ -2,10 +2,13 @@
 package builds
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/octocompose/octoctl/internal/lock"
 )
 
 const (
@@ -17,6 +20,18 @@ const (
 // Path returns the live build directory for target under cwd.
 func Path(cwd string, target string) string {
 	return filepath.Join(cwd, "builds", target)
+}
+
+// Lock waits for the target's build lock, which the kernel drops when the holder dies.
+func Lock(ctx context.Context, cwd string, target string) (*lock.Lock, error) {
+	path := Path(cwd, target) + ".lock"
+
+	err := os.MkdirAll(filepath.Dir(path), 0o750)
+	if err != nil {
+		return nil, fmt.Errorf("creating builds dir for %s: %w", target, err)
+	}
+
+	return lock.Exclusive(ctx, path)
 }
 
 // Stage creates an empty staging directory for target and returns it.

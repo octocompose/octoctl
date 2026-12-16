@@ -302,6 +302,13 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 	buildDir := opts.BuildDir
 	if buildDir == "" {
 		buildDir = builds.Path(cwd, opts.Target)
+
+		l, lockErr := builds.Lock(ctx, cwd, opts.Target)
+		if lockErr != nil {
+			return Result{}, lockErr
+		}
+		defer func() { _ = l.Release() }()
+
 		err = builds.Recover(cwd, opts.Target)
 		if err != nil {
 			return Result{}, err

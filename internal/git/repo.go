@@ -14,6 +14,7 @@ import (
 	"github.com/go-git/go-git/v6/config"
 	"github.com/go-git/go-git/v6/plumbing"
 
+	"github.com/octocompose/octoctl/internal/lock"
 	"github.com/octocompose/octoctl/internal/shared"
 )
 
@@ -44,7 +45,7 @@ func OpenCache(dir string) (*Cache, error) {
 
 // DetectModuleRoot returns the git-root-relative module-root prefix at rev ("" or an entry of ModuleRootPrefixes).
 func DetectModuleRoot(ctx context.Context, repoDir string, rev string) (string, error) {
-	return cacheOp(repoDir, func(c *Cache) (string, error) { return c.DetectModuleRoot(ctx, rev) })
+	return cacheOp(ctx, repoDir, false, func(c *Cache) (string, error) { return c.DetectModuleRoot(ctx, rev) })
 }
 
 // DetectModuleRoot is the Cache method form of DetectModuleRoot.
@@ -94,7 +95,7 @@ func HasCommit(ctx context.Context, repoDir string, revision string) bool {
 	if revision == "" {
 		return false
 	}
-	c, err := OpenCache(repoDir)
+	c, err := cacheOp(ctx, repoDir, false, func(c *Cache) (*Cache, error) { return c, nil })
 	if err != nil {
 		return false
 	}
@@ -131,13 +132,19 @@ func syncRepo(ctx context.Context, cacheDir string, repo string, cloneURL string
 	repoDir := RepoCacheDir(cacheDir, repo)
 	gitDir := filepath.Join(repoDir, ".git")
 
-	_, err := os.Stat(gitDir)
+	err := os.MkdirAll(filepath.Dir(repoDir), 0o750)
 	if err != nil {
-		err = os.MkdirAll(filepath.Dir(repoDir), 0o750)
-		if err != nil {
-			return "", "", "", fmt.Errorf("creating repo cache parent: %w", err)
-		}
+		return "", "", "", fmt.Errorf("creating repo cache parent: %w", err)
+	}
 
+	l, err := lock.Exclusive(ctx, repoDir+".lock")
+	if err != nil {
+		return "", "", "", err
+	}
+	defer func() { _ = l.Release() }()
+
+	_, err = os.Stat(gitDir)
+	if err != nil {
 		// go-git has no partial-clone filters: plain full clone, no checkout.
 		// Sparse materialization happens in Checkout.
 		cloneOpts := &git.CloneOptions{
@@ -215,7 +222,7 @@ func syncRepo(ctx context.Context, cacheDir string, repo string, cloneURL string
 
 // Checkout detaches repoDir at revision with a sparse checkout of cue.mod, signers, packages, their module-root counterparts, and extraPaths.
 func Checkout(ctx context.Context, repoDir string, revision string, extraPaths ...string) error {
-	return cacheOpErr(repoDir, func(c *Cache) error { return c.Checkout(ctx, revision, extraPaths...) })
+	return cacheOpErr(ctx, repoDir, true, func(c *Cache) error { return c.Checkout(ctx, revision, extraPaths...) })
 }
 
 // Checkout is the Cache method form of Checkout: it resets the sparse set on
@@ -267,7 +274,7 @@ func (c *Cache) Checkout(ctx context.Context, revision string, extraPaths ...str
 // CheckoutFull detaches repoDir at revision with the full tree materialized
 // (git sparse-checkout disable + checkout --detach --force rev).
 func CheckoutFull(ctx context.Context, repoDir string, revision string) error {
-	return cacheOpErr(repoDir, func(c *Cache) error {
+	return cacheOpErr(ctx, repoDir, true, func(c *Cache) error {
 		h, err := resolveHash(c.repo, revision)
 		if err != nil {
 			return err
@@ -290,7 +297,7 @@ func CheckoutFull(ctx context.Context, repoDir string, revision string) error {
 
 // PathExistsAt reports whether path exists in revision's tree.
 func PathExistsAt(ctx context.Context, repoDir string, revision string, path string) (bool, error) {
-	return cacheOp2(repoDir, func(c *Cache) (bool, error) { return c.PathExistsAt(ctx, revision, path) })
+	return cacheOp(ctx, repoDir, false, func(c *Cache) (bool, error) { return c.PathExistsAt(ctx, revision, path) })
 }
 
 // PathExistsAt is the Cache method form of PathExistsAt.
@@ -309,7 +316,7 @@ func (c *Cache) PathExistsAt(ctx context.Context, revision string, path string) 
 
 // TreeHash returns the Git tree object hash for path at rev (git rev-parse rev:path).
 func TreeHash(ctx context.Context, repoDir string, rev string, path string) (string, error) {
-	return cacheOp2(repoDir, func(c *Cache) (string, error) { return c.TreeHash(ctx, rev, path) })
+	return cacheOp(ctx, repoDir, false, func(c *Cache) (string, error) { return c.TreeHash(ctx, rev, path) })
 }
 
 // TreeHash is the Cache method form of TreeHash.
@@ -331,7 +338,7 @@ func (c *Cache) TreeHash(ctx context.Context, rev string, path string) (string, 
 
 // DiscoverVersionsAt lists <semver>/r<N> directories under subpath in revision.
 func DiscoverVersionsAt(ctx context.Context, repoDir string, revision string, subpath string) ([]Version, error) {
-	return cacheOp2(repoDir, func(c *Cache) ([]Version, error) { return c.DiscoverVersionsAt(ctx, revision, subpath) })
+	return cacheOp(ctx, repoDir, false, func(c *Cache) ([]Version, error) { return c.DiscoverVersionsAt(ctx, revision, subpath) })
 }
 
 // DiscoverVersionsAt is the Cache method form of DiscoverVersionsAt.
@@ -377,26 +384,37 @@ func (c *Cache) ChangedPaths(ctx context.Context, base string, under ...string) 
 	return DiffPathsVsBase(ctx, c.Dir, base, under...)
 }
 
-// cacheOp opens a Cache at dir and runs fn.
-func cacheOp[T any](dir string, fn func(*Cache) (T, error)) (T, error) {
-	c, err := OpenCache(dir)
+// repoLock guards the git state of one cache repo: exclusive for a writer, shared for a reader.
+func repoLock(ctx context.Context, repoDir string, exclusive bool) (*lock.Lock, error) {
+	if exclusive {
+		return lock.Exclusive(ctx, repoDir+".lock")
+	}
+
+	return lock.Shared(ctx, repoDir+".lock")
+}
+
+// cacheOp opens a Cache at dir and runs fn, holding the repo lock across both.
+func cacheOp[T any](ctx context.Context, dir string, exclusive bool, fn func(*Cache) (T, error)) (T, error) {
+	var zero T
+
+	l, err := repoLock(ctx, dir, exclusive)
 	if err != nil {
-		var zero T
 		return zero, err
 	}
-	return fn(c)
-}
+	defer func() { _ = l.Release() }()
 
-func cacheOpErr(dir string, fn func(*Cache) error) error {
 	c, err := OpenCache(dir)
 	if err != nil {
-		return err
+		return zero, err
 	}
+
 	return fn(c)
 }
 
-func cacheOp2[T any](dir string, fn func(*Cache) (T, error)) (T, error) {
-	return cacheOp(dir, fn)
+func cacheOpErr(ctx context.Context, dir string, exclusive bool, fn func(*Cache) error) error {
+	_, err := cacheOp(ctx, dir, exclusive, func(c *Cache) (struct{}, error) { return struct{}{}, fn(c) })
+
+	return err
 }
 
 // redactURL strips userinfo credentials from a URL so errors never carry them.

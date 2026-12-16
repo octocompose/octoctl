@@ -16,6 +16,7 @@ import (
 	"github.com/octocompose/octoctl/internal/builds"
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/git"
+	"github.com/octocompose/octoctl/internal/lock"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/operator"
 	"github.com/octocompose/octoctl/internal/render"
@@ -402,6 +403,16 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 
 		return nil
 	}
+
+	// One writer per target for the whole run: rollback redeploys the build the
+	// restored pins render, so the lock cannot be per step.
+	lockCtx, cancelLock := context.WithTimeout(ctx, lock.DefaultWait)
+	targetLock, err := builds.Lock(lockCtx, eng.Cwd, opts.Target)
+	cancelLock()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = targetLock.Release() }()
 
 	// Apply chart by chart in declaration order. All-or-nothing: any failure
 	// restores every chart's version pin to its pre-upgrade version, every

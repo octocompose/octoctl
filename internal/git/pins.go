@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/octocompose/octoctl/internal/lock"
 	"github.com/octocompose/octoctl/internal/shared"
 )
 
@@ -55,14 +56,31 @@ func ReadSourcePin(cwd string, repo string) (SourcePin, error) {
 	}, nil
 }
 
+// deploymentLock serializes the writers of one deployment's octocompose/ tree.
+func deploymentLock(cwd string) (*lock.Lock, error) {
+	dir := filepath.Join(cwd, shared.DeploymentDir)
+	err := os.MkdirAll(dir, 0o750)
+	if err != nil {
+		return nil, fmt.Errorf("creating deployment dir %s: %w", dir, err)
+	}
+
+	return lock.Wait(filepath.Join(dir, ".lock"))
+}
+
 // WriteSourcePin atomically writes octocompose/sources/<repo>/{url,branch,revision} (and optional signers-hash) under cwd.
 func WriteSourcePin(cwd string, repo string, pin SourcePin) error {
 	if pin.URL == "" || pin.Branch == "" || pin.Revision == "" {
 		return fmt.Errorf("source pin requires url, branch, and revision")
 	}
 
+	l, err := deploymentLock(cwd)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Release() }()
+
 	dir := filepath.Join(cwd, shared.DeploymentDir, shared.SourcesDir, filepath.FromSlash(repo))
-	err := os.MkdirAll(dir, 0o750)
+	err = os.MkdirAll(dir, 0o750)
 	if err != nil {
 		return fmt.Errorf("creating source pin dir %s: %w", dir, err)
 	}
@@ -259,8 +277,14 @@ func WriteTargetVersion(cwd string, target string, repo string, subpath string, 
 		return fmt.Errorf("%w: version %q must include <semver>/r<N>", ErrInvalidVersion, ver.String())
 	}
 
+	l, err := deploymentLock(cwd)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Release() }()
+
 	p := targetVersionPath(cwd, target, repo, subpath)
-	err := os.MkdirAll(filepath.Dir(p), 0o750)
+	err = os.MkdirAll(filepath.Dir(p), 0o750)
 	if err != nil {
 		return fmt.Errorf("creating version pin dir: %w", err)
 	}

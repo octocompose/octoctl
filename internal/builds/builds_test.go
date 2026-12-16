@@ -1,9 +1,11 @@
 package builds_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -153,4 +155,32 @@ func TestRecoverLeavesKeptBuildsAlone(t *testing.T) {
 	require.DirExists(t, staging)
 	require.Equal(t, "name: live\n", readBuild(t, live))
 	require.Equal(t, "name: failed\n", readBuild(t, live+".failed"))
+}
+
+func TestLockIsExclusivePerTarget(t *testing.T) {
+	cwd := t.TempDir()
+
+	held, err := builds.Lock(t.Context(), cwd, "default@incus")
+	require.NoError(t, err)
+
+	nested, err := builds.Lock(t.Context(), cwd, "default@incus")
+	require.NoError(t, err, "the upgrade holds the target lock while its own render nests")
+	require.Equal(t, builds.Path(cwd, "default@incus")+".lock", nested.Path())
+
+	otherCtx, cancelOther := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelOther()
+
+	other, err := builds.Lock(otherCtx, cwd, "prod@incus")
+	require.NoError(t, err, "a second target is a second lock")
+	require.NoError(t, other.Release())
+
+	require.NoError(t, nested.Release())
+	require.NoError(t, held.Release())
+
+	again, err := builds.Lock(otherCtx, cwd, "default@incus")
+	require.NoError(t, err)
+	require.NoError(t, again.Release())
+
+	_, err = os.Stat(filepath.Join(cwd, "builds", "default@incus.lock"))
+	require.NoError(t, err)
 }

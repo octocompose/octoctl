@@ -10,6 +10,7 @@ require (
 	github.com/creativeprojects/go-selfupdate v1.7.1
 	github.com/git-pkgs/forge v0.11.0
 	github.com/go-git/go-git/v6 v6.0.0-beta.2
+	github.com/gofrs/flock v0.13.2
 	github.com/google/go-github/v82 v82.0.0
 	github.com/octocompose/octo v0.0.0-20261215064807-93fa704b9408
 	github.com/stretchr/testify v1.12.1
