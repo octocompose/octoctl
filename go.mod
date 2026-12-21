@@ -1,22 +1,22 @@
 module github.com/octocompose/octoctl
 
-go 1.26.10
+go 1.26.11
 
 require (
-	cuelang.org/go v0.18.0
+	cuelang.org/go v0.18.1
 	filippo.io/age v1.4.0
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/bradleyjkemp/cupaloy/v2 v2.8.0
-	github.com/creativeprojects/go-selfupdate v1.7.1
+	github.com/creativeprojects/go-selfupdate v1.7.2
 	github.com/git-pkgs/forge v0.11.0
 	github.com/go-git/go-git/v6 v6.0.0-beta.2
 	github.com/gofrs/flock v0.13.2
 	github.com/google/go-github/v82 v82.0.0
-	github.com/octocompose/octo v0.0.0-20261215064807-93fa704b9408
+	github.com/octocompose/octo v0.0.0-20261221205926-0beb91aa8bfd
 	github.com/stretchr/testify v1.12.1
-	github.com/urfave/cli/v3 v3.15.2
+	github.com/urfave/cli/v3 v3.16.1
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/mod v0.44.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
@@ -31,7 +31,7 @@ require (
 	github.com/42wim/httpsig v1.3.0 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/ProtonMail/go-crypto v1.5.2 // indirect
-	github.com/clipperhouse/uax29/v2 v2.2.0 // indirect
+	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/cloudflare/circl v1.6.5 // indirect
 	github.com/cockroachdb/apd/v3 v3.2.4-0.20261022180432-e9c7a71a8579 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
