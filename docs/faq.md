@@ -1,19 +1,3 @@
----
-date: "2026-12-08T17:00:00Z"
-dateCreated: "2026-12-08T17:00:00Z"
-description: "Frequently asked questions about engine differences in octoctl: healthchecks, depends_on conditions, and prompt behavior."
-editor: markdown
-published: true
-tags: []
-title: FAQ
-leafwiki_id: octoFaq1
-leafwiki_title: FAQ
-leafwiki_created_at: "2026-12-08T17:00:00Z"
-leafwiki_updated_at: "2026-12-08T17:00:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # FAQ
 
 ## Does `depends_on: condition: service_healthy` work on every operator?

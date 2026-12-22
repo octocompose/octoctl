@@ -6,3 +6,4 @@ octocompose/
 *.test
 coverage.out
 work/
+/site/

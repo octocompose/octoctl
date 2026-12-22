@@ -1,24 +1,8 @@
----
-date: "2026-12-14T17:34:00Z"
-dateCreated: "2026-12-14T17:34:00Z"
-description: "Part I of the OctoCompose control-plane spec: the four constitution rules, the parts, the API shape, octohost as one daemon, scaling, and the build order."
-editor: markdown
-published: true
-tags: []
-title: The Ecosystem
-leafwiki_id: octoSpec1
-leafwiki_title: The Ecosystem
-leafwiki_created_at: "2026-12-14T17:34:00Z"
-leafwiki_updated_at: "2026-12-14T17:34:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # The Ecosystem
 
-> **Spec in development.** Part I of the [control-plane spec](/specs), continued
-> in [SSH Authentication](/specs/ssh-authentication) and
-> [The Git Tree](/specs/git-tree).
+> **Spec in development.** Part I of the [control-plane spec](index.md), continued
+> in [SSH Authentication](ssh-authentication.md) and
+> [The Git Tree](git-tree.md).
 
 ## 1. The Constitution
 
@@ -40,7 +24,7 @@ future change, not just a statement of intent.
    starts. Signature verification, certificate authority, and fail-closed rules
    are the kernel: one mandatory, opinionated, boring path. Composability there
    is an attack surface. Trust anchors at clusters, never at machines
-   ([&sect;15](/specs/git-tree)).
+   ([&sect;15](git-tree.md)).
 
 Scaling follows from the same rules:
 
@@ -63,7 +47,7 @@ Scaling follows from the same rules:
 | octo-hostc                           | The `octo@` entry point (`octocompose/octohost/cmd/octo-hostc`): the forced command OpenSSH runs, one process per SSH session, spawned by sshd and gone when the session ends. Holds nothing: it carries the auth decision core, answers `AuthorizedKeysCommand` from the verified overlay, and talks to octohostd over a local transport                                                                                                                                                                                          | **designed here**  | part of the stack |
 | octo-repod                           | The `git@` entry point (`octocompose/octohost/cmd/octo-repod`), one process per connection: what makes `octo-hostc`'s per-connection life easy - it hands the door and the git route the verified view octohostd holds, so neither walks or verifies a Git tree and neither keeps state of its own                                                                                                                                                                                                                                          | **designed here**  | part of the stack |
 | octocompose/octocli                  | User CLI, standalone and dependency-light (`octocli --remote <name>`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | **designed here**  | with a remote     |
-| octocompose/octo/octogit             | Git trust-chain library in the shared `octocompose/octo` repo: SSH commit verification against an in-repo signer set, signer add/revoke, genesis/incremental verify, `signers-hash` pinning. Scope: **single repos and tree repos** - walks top-down from the pinned root through `delegations/` pins and verifies every hop. It explicitly does **not** handle age; age verification lives in sibling package `octoage` ([&sect;17](/specs/git-tree)). Extracted from octoctl so octoctl, octohost, and third parties share one implementation. Deps: go-git + x/crypto/ssh only | **designed here**  | yes               |
+| octocompose/octo/octogit             | Git trust-chain library in the shared `octocompose/octo` repo: SSH commit verification against an in-repo signer set, signer add/revoke, genesis/incremental verify, `signers-hash` pinning. Scope: **single repos and tree repos** - walks top-down from the pinned root through `delegations/` pins and verifies every hop. It explicitly does **not** handle age; age verification lives in sibling package `octoage` ([&sect;17](git-tree.md)). Extracted from octoctl so octoctl, octohost, and third parties share one implementation. Deps: go-git + x/crypto/ssh only | **designed here**  | yes               |
 | octocompose/octo/cmd/octo-git-verify  | Pre-receive / CI binary shipped in `octocompose/octo` (`cmd/octo-git-verify`): enforces the octogit rules at the push boundary - maintainer-signed store edits, commit 0 introducing a maintainer, revocation monotonicity, timestamp skew - reading old and new revisions on stdin, exit non-zero rejects the push. Runs in octohost's own git management as `pre-receive` and in CI as a lint step; same binary, same rules                                                                                                                                      | **designed here**  | yes               |
 | octocompose/octo/octoage             | The age layer of the tree (sibling package in `octocompose/octo`): **all age operations on the tree** - recipient/identity resolution from verified `age/recipients/` and `age/identities/`, downward provisioning, re-encryption on moves/demotions, recipient rotation, and **epoch keys** (git-amage-style key generations: rotate creates a new epoch, old epochs keep decrypting old ciphertext). Depends on `octogit` (runs after it, on octogit-verified trees only); ships after `octogit` is done. `octogit` itself never touches age                          | **designed here**  | yes               |
 
@@ -75,13 +59,13 @@ user adopts separately.
 host).**
 
 Deployment model: octohost runs as a compose stack (API, git store, bus) with
-one address, fronted by OpenSSH (see [Part II](/specs/ssh-authentication)).
+one address, fronted by OpenSSH (see [Part II](ssh-authentication.md)).
 `ssh octo@x` and `octocli` terminate at the same sshd and the same octo-hostc
 dispatch. Git is served by octohost's own git management behind `git@`, sharing
 only the sshd front door.
 
 **The whole configuration lives in `.git`** - Git is the state, the audit
-trail, and the backup; details in [Part III](/specs/git-tree).
+trail, and the backup; details in [Part III](git-tree.md).
 
 ## 3. The API: One Core, Many Facades
 
@@ -112,7 +96,7 @@ by one identity and one `signing/` store:
   reviews the diff there and hits commit+push, so every git write still passes
   a human in the loop, client-side. Newborn deployments work the same way:
   prepared in the browser, actually created client-side
-  ([&sect;12.14](/specs/ssh-authentication)). The HTTP server has **no access
+  ([&sect;12.14](ssh-authentication.md)). The HTTP server has **no access
   to any age keys** and therefore cannot read any secrets. The browser-to-client
   handoff is the trust-boundary paragraph below. Mobile/tablet triage and
   alerts are not served by this UI; they stay consumable via bus sinks and the
@@ -262,7 +246,7 @@ as the tenancy boundary. An operator authorizes keys; what they can read is set
 by the binding target of each deployment (cell binding keeps even root out -
 the Local Key is never wrapped upward - while wider targets let the whole bound
 subtree read, the accepted cost of the cascading age model,
-[&sect;19](/specs/git-tree)). The multi-tenancy boundary is &sect;6 below.
+[&sect;19](git-tree.md)). The multi-tenancy boundary is &sect;6 below.
 
 ## 6. Non-Goals and Boundaries
 
@@ -297,9 +281,9 @@ sequenced here):
 1. **Specs first, before any auth code:** token format (one kind, daemon-signed,
    with TTL and scopes), the `scopes` file schema (inside `signing/` accessor
    entries), the `signing/` key-role layout and its write rule
-   ([&sect;8](/specs/ssh-authentication), [&sect;17](/specs/git-tree)), the
+   ([&sect;8](ssh-authentication.md), [&sect;17](git-tree.md)), the
    enrollment flow (off-server client approval, pushed to git -
-   [&sect;12.13](/specs/ssh-authentication)), hook
+   [&sect;12.13](ssh-authentication.md)), hook
    protocol: the framework-neutral design artifacts that outlive every
    implementation.
 2. **Extract `octocompose/octo/octogit` from octoctl** (verify every commit against

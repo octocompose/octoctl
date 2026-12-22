@@ -1,33 +1,17 @@
----
-date: "2026-12-14T17:34:00Z"
-dateCreated: "2026-12-14T17:34:00Z"
-description: "Part III of the OctoCompose control-plane spec: multi-tier topology, settings delegation and discovery, event-driven Git scaling, the age key hierarchy, and disaster handling."
-editor: markdown
-published: true
-tags: []
-title: The Git Tree
-leafwiki_id: octoSpec3
-leafwiki_title: The Git Tree
-leafwiki_created_at: "2026-12-14T17:34:00Z"
-leafwiki_updated_at: "2026-12-14T17:34:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # The Git Tree
 
-> **Spec in development.** Part III of the [control-plane spec](/specs), after
-> [The Ecosystem](/specs/ecosystem) and
-> [SSH Authentication](/specs/ssh-authentication).
+> **Spec in development.** Part III of the [control-plane spec](index.md), after
+> [The Ecosystem](ecosystem.md) and
+> [SSH Authentication](ssh-authentication.md).
 
-This part extends [Part I](/specs/ecosystem)'s "whole configuration lives in
-`.git`" and [Part II](/specs/ssh-authentication)'s octogit trust model into a
+This part extends [Part I](ecosystem.md)'s "whole configuration lives in
+`.git`" and [Part II](ssh-authentication.md)'s octogit trust model into a
 multi-tier hierarchy of independent repositories. Settled reconciliations with
-the earlier parts: bus locks are coordination, never verification ([&sect;4](/specs/ecosystem)
+the earlier parts: bus locks are coordination, never verification ([&sect;4](ecosystem.md)
 rule 2 amended in &sect;18); the dual-key model below is about _age recipients
-only_, never SSH identities ([Part II](/specs/ssh-authentication) stays
+only_, never SSH identities ([Part II](ssh-authentication.md) stays
 one-key-everywhere); tenant isolation is Incus-native, not panel code
-([&sect;6](/specs/ecosystem), &sect;20).
+([&sect;6](ecosystem.md), &sect;20).
 
 ## 15. Objective and Principles
 
@@ -78,7 +62,7 @@ consistent.
 
 octohost is a distributed control plane built on **Git as the sole source of
 truth**, **Incus clusters (cells)** as the compute substrate, and **the bus** -
-a separate encrypted and authenticated channel ([&sect;3](/specs/ecosystem)) -
+a separate encrypted and authenticated channel ([&sect;3](ecosystem.md)) -
 as the coordination and event fabric. Communication never rides in Git; Git
 carries only verified state.
 
@@ -97,7 +81,7 @@ carries only verified state.
   tree; a multi-region hoster runs the full tree with the same code paths.
 - **octohost cardinality is flexible:** a single `octohost` can walk and serve a
   multi-tier tree, or an operator can run one `octohost` per tier/zone (matching
-  [&sect;5](/specs/ecosystem)'s "one octohost, many targets" vs. "many
+  [&sect;5](ecosystem.md)'s "one octohost, many targets" vs. "many
   octohosts, one operator") - the walker and verification rules are identical
   either way; what differs is only where the verified overlay is served.
 - **Even a single-node deployment is the full path
@@ -124,7 +108,7 @@ carries only verified state.
   material. All age operations on the tree - recipient/identity resolution,
   downward provisioning, re-encryption, recipient rotation - belong to
   **octoage**, which depends on octogit and runs only on octogit-verified trees
-  (after octogit is done, [&sect;2](/specs/ecosystem)). Age rides the tree only
+  (after octogit is done, [&sect;2](ecosystem.md)). Age rides the tree only
   as ciphertext and recipient files.
 
 ## 16. Hierarchical Topology
@@ -142,7 +126,7 @@ Depth is a policy decision recorded in `_acl`, not a code constraint.
 under its cluster repo (the `... -> rack -> node` tail of the example above), so
 the verified overlay built by the walker enumerates every leaf - which is what
 lets octo-hostc answer per-leaf scope questions from the overlay during the SSH
-handshake ([&sect;10](/specs/ssh-authentication)).
+handshake ([&sect;10](ssh-authentication.md)).
 
 **Naming is DNS-style: a repo's canonical name is its dot-joined path from the
 root.** The root is the umbrella, e.g. `umbrella`, and its key set is offline,
@@ -258,7 +242,7 @@ commit; `_acl` separates who may edit `target` from who may edit repo URLs.
 - **Fetch vs. verify, cleanly split:** **`octohostd`** fetches the repos from
   `repo_read` mirrors, chain-verifies them via octogit, and keeps the verified
   overlay (refreshed on the bus push event, &sect;18 - never polling), which
-  its entry points read ([&sect;10](/specs/ssh-authentication)); where the
+  its entry points read ([&sect;10](ssh-authentication.md)); where the
   overlay physically lives is a storage layout, settled in code. From there it
   is dispatched onward to the nodes/cells octohost controls. Where `octoctl`
   runs standalone, `octoctl` verifies locally using the same `octogit` library -
@@ -288,10 +272,10 @@ commit; `_acl` separates who may edit `target` from who may edit repo URLs.
   (`octocli`) does the proper initialization and upload: it writes commit 0
   introducing the customer's own key under `signing/maintainer/` and signs it
   with their agent key - the genesis self-signing allowance
-  ([&sect;8](/specs/ssh-authentication)) - then pushes over `git@`, where
+  ([&sect;8](ssh-authentication.md)) - then pushes over `git@`, where
   `octo-git-verify` checks the commit-0 rule. octohost only receives
   repositories; it never creates one and never mints a bootstrap maintainer
-  key ([&sect;12.14](/specs/ssh-authentication)).
+  key ([&sect;12.14](ssh-authentication.md)).
 
 ## 18. Git Scaling and Event-Driven Coordination
 
@@ -327,7 +311,7 @@ commit; `_acl` separates who may edit `target` from who may edit repo URLs.
   stall, never a lie. Propagation latency is therefore additive per hop, which
   is the price of never relaying an unverified claim; memoised verification
   keeps the cost per revision, not per hop.
-- **Locks (rule amendment to [&sect;4.2](/specs/ecosystem)):** the bus provides
+- **Locks (rule amendment to [&sect;4.2](ecosystem.md)):** the bus provides
   distributed locks and coordination leases - these are _coordination_,
   not verification: a lock may gate **applying** a change, never **verifying**
   one; lock acquisition has a strict timeout and fails closed, and the decision
@@ -352,7 +336,7 @@ Trust and confidentiality flow strictly **downward** through the tree.
   delegation pins - so a parent's maintainers can always act in a child
   (break-glass, recovery, demotion), while the child's own keys let it operate
   independently day to day. Demotion (&sect;22) removes exactly that inherited
-  top-down set. Roles and entry layout are as in [Part II](/specs/ssh-authentication)
+  top-down set. Roles and entry layout are as in [Part II](ssh-authentication.md)
   &sect;8 and &sect;17 above.
 - **Accessors: SSH pub keys, and nothing more.** There is **no user management
   in the tree** - an accessor is exactly a key, with the same layout and rules
@@ -370,7 +354,7 @@ Trust and confidentiality flow strictly **downward** through the tree.
   keys. They are never enrolled in any repo, never mounted on any node, and
   never provisioned downward; the tree knows `root` only through the pinned
   trust root (`signers-hash`), established TOFU-once at bootstrap
-  ([Part II](/specs/ssh-authentication)). Root acts exclusively by signing from
+  ([Part II](ssh-authentication.md)). Root acts exclusively by signing from
   offline - root-maintainer commits, delegation adds/demotions, key rotation -
   and the cascading `age` hierarchy below root starts from the root _identity's_
   wrapped key, not from anything stored in the tree. This is what makes
@@ -404,7 +388,7 @@ Trust and confidentiality flow strictly **downward** through the tree.
   into octoage's design - octoage implements it natively rather than shelling
   out to git-amage, so the tree's age operations stay one library.
 - **Dual-key octoctl identity (age recipients only - SSH identity stays one key,
-  [Part II](/specs/ssh-authentication)):** each octoctl holds a **Parent Key**
+  [Part II](ssh-authentication.md)):** each octoctl holds a **Parent Key**
   (issued by the parent; unwraps downward-provisioned _infrastructure_ payloads
   only; break-glass anchor; rotated only by the parent) and a **Local Key**
   (owned locally; day-to-day operational encryption, including all `apps/*`
@@ -414,7 +398,7 @@ Trust and confidentiality flow strictly **downward** through the tree.
   app secrets. A leaked Local Key is rotated locally; a leaked Parent Key or
   decommissioned node is revoked and re-provisioned from above.
 - **Payload boundary, reconciling
-  [&sect;5](/specs/ecosystem)/[&sect;13](/specs/ssh-authentication) with the
+  [&sect;5](ecosystem.md)/[&sect;13](ssh-authentication.md) with the
   cascading tree:** two payload types, two rules.
   - **Infrastructure/settings payloads** (tier config, wrapped intermediate
     keys) use the cascading `age` key tree and the dual-key octoctl model above:
@@ -435,7 +419,7 @@ Trust and confidentiality flow strictly **downward** through the tree.
     recipient set, not a single recipient: a secret encrypted to one recipient
     is one-shot and breaks on move or rotation. Cross-zone moves re-encrypt to
     the new recipient set and drop the old. "Root without a master key"
-    ([&sect;5](/specs/ecosystem)) therefore survives only in its narrow form:
+    ([&sect;5](ecosystem.md)) therefore survives only in its narrow form:
     secrets bound to a cell's Local Key - or to recipients outside the tree's
     cascade - are unreadable by any ancestor; secrets bound wider are readable
     by the whole bound subtree, and that is the accepted cost of the model.
@@ -466,9 +450,9 @@ always happens client-side.** A user can prepare a change - or a newborn
 deployment repo - in the browser; the UI produces a draft bundle that reaches
 the client tool over the `octoXXX://` protocol link, the human reviews the diff
 there and hits commit+push over `git@`. The trust boundary is settled in
-[&sect;3](/specs/ecosystem): served on localhost behind an SSH tunnel, reads
+[&sect;3](ecosystem.md): served on localhost behind an SSH tunnel, reads
 only the verified overlay, no age keys, never commits. Newborn deployment
-repos are still created client-side per [&sect;12.14](/specs/ssh-authentication).
+repos are still created client-side per [&sect;12.14](ssh-authentication.md).
 
 **The tree reproduces the workload, never the data.** A deployment is targeted
 at a region or a zone, or pinned to a cell; its payload (databases, files,
@@ -479,7 +463,7 @@ to another cell with the same storage attached. Snapshots, backup, migration and
 re-encryption across cells are a later task, named as such rather than implied
 by "state lives in Git".
 
-Tenant isolation is **Incus-native** ([&sect;6](/specs/ecosystem)): restricted
+Tenant isolation is **Incus-native** ([&sect;6](ecosystem.md)): restricted
 Incus projects per tenant, with `incus-compose up --oci-vm` (Incus
 direct-kernel-boot OCI-over-VM: `ContentTypeFS` + virtiofs, no raw disk
 images/UEFI, no Kata/Firecracker glue) as the hard KVM boundary for untrusted
@@ -549,7 +533,7 @@ How the tree degrades, and who may do what while it does:
   chain walk - octogit's first-parent walk and revocation monotonicity stay
   absolute, and recovery rides the existing trust paths.
 - **Node loss is re-enrollment, not restore**
-  ([&sect;12.12](/specs/ssh-authentication)): fresh node key on a fresh volume,
+  ([&sect;12.12](ssh-authentication.md)): fresh node key on a fresh volume,
   secrets re-encrypted to the new recipient, old identity revoked in one signed
   commit.
 - **Joining and moving are the same operation: a key rotation.** Rotating a
@@ -569,7 +553,7 @@ How the tree degrades, and who may do what while it does:
   matters is not that the node was empty, but that after the join it holds only
   what the trust root provisioned - leftovers from a previous tree or operator
   are discarded by the join, not merged. (A node that fails verification
-  mid-join still fails closed, [&sect;12.12](/specs/ssh-authentication).)
+  mid-join still fails closed, [&sect;12.12](ssh-authentication.md).)
 - **Mirror lag is retried, not trusted:** `commit_sha` absent from the local
   mirror -> backoff, then fall back to `repo_write` (&sect;18). A mirror can
   stall updates; it can never substitute them.

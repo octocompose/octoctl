@@ -1,19 +1,3 @@
----
-date: "2026-12-07T23:25:00Z"
-dateCreated: "2026-12-07T23:25:00Z"
-description: Initialize user deployments, scaffold charts repositories and versions, and publish signed chart versions.
-editor: markdown
-published: true
-tags: []
-title: init and push
-leafwiki_id: octoCli01
-leafwiki_title: init and push
-leafwiki_created_at: "2026-12-07T23:25:00Z"
-leafwiki_updated_at: "2026-12-07T23:25:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # `octo init` and `octo chart`
 
 ## `octoctl octo init`

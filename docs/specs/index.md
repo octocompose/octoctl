@@ -1,19 +1,3 @@
----
-date: "2026-12-14T17:34:00Z"
-dateCreated: "2026-12-14T17:34:00Z"
-description: Specs in development - designs that fix the invariants of a future part of the stack, ahead of the code that implements them.
-editor: markdown
-published: true
-tags: []
-title: Specs
-leafwiki_id: octoSpec0
-leafwiki_title: Specs
-leafwiki_created_at: "2026-12-14T17:34:00Z"
-leafwiki_updated_at: "2026-12-14T17:34:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # Specs
 
 Design documents for parts of OctoCompose that do not exist yet. Each one fixes
@@ -27,8 +11,8 @@ repos for the workloads - **with age-encrypted secrets and the boundaries
 around them** (who may read what, who may commit what, where trust anchors).
 
 Nothing here describes `octoctl` as shipped. For that, see
-[Chart Maintainers](/chart-maintainers), [Charts and Trust](/charts-and-trust)
-and the [CLI Reference](/cli-reference).
+[Chart Maintainers](../chart-maintainers.md), [Charts and Trust](../charts-and-trust.md)
+and the [CLI Reference](../cli-reference/index.md).
 
 ## The control-plane spec
 
@@ -39,7 +23,7 @@ and the [CLI Reference](/cli-reference).
 written down): the trust layer is non-composable and fails closed; one key
 mechanism everywhere (the browser is never a principal; the one carve-out is a
 hosted _deployment_ UI that can only draft changes, never commit -
-[&sect;3](/specs/ecosystem));
+[&sect;3](ecosystem.md));
 exactly one token kind, signed
 by exactly one issuer; servers and nodes are never maintainers; repositories are
 only ever created client-side, and the single bootstrap allowance (genesis
@@ -50,25 +34,25 @@ operators, a pinned `signers-hash` chain hop for services), authorization
 decides *what* (scopes for operators, roles for services), integrity guarantees
 *un-tampered data* (SSH signatures, the octogit chain walk); validity, authority
 and canonicity are three further separate questions and never conflated. See
-[Terms](/specs/terms) for the full glossary.
+[Terms](terms.md) for the full glossary.
 
 **Scope:** the spec is one design in three parts:
 
-1. [The Ecosystem](/specs/ecosystem) - the OctoCompose ecosystem: its parts, the
+1. [The Ecosystem](ecosystem.md) - the OctoCompose ecosystem: its parts, the
    API, octohost as a daemon, and how the stack scales.
-2. [SSH Authentication](/specs/ssh-authentication) - exclusively its SSH
+2. [SSH Authentication](ssh-authentication.md) - exclusively its SSH
    authentication: what it provides, and the edge cases that come with it.
-3. [The Git Tree](/specs/git-tree) - the Git tree: multi-tier topology, settings
+3. [The Git Tree](git-tree.md) - the Git tree: multi-tier topology, settings
    delegation, scaling, and the age key tree.
 
-Shared vocabulary for all three parts lives in [Terms](/specs/terms).
+Shared vocabulary for all three parts lives in [Terms](terms.md).
 
 **Already built, out of scope here:** incus-compose, octoctl, charts including
 the SSH `signers/` chaining (implemented in octoctl, documented in the separate
-[Charts and Trust](/charts-and-trust) note), and lazyincus. This spec designs
+[Charts and Trust](../charts-and-trust.md) note), and lazyincus. This spec designs
 only the control-plane stack: octohost, octo-hostc, octocli, octogit, and
 octoage. The API is HTTP-shaped over SSH; octocli remotes reach sshd directly
 on 22 (per named-remote config). There is no browser path for authentication;
 the only hosted UI is the deployment authoring UI described in
-[The Ecosystem](/specs/ecosystem) &sect;3, which cannot commit and holds no
+[The Ecosystem](ecosystem.md) &sect;3, which cannot commit and holds no
 keys.

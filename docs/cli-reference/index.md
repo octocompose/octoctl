@@ -1,19 +1,3 @@
----
-date: "2026-12-07T23:25:00Z"
-dateCreated: "2026-12-07T23:25:00Z"
-description: Command routing, leading global flags, Compose action classes, and the octoctl octo management namespace.
-editor: markdown
-published: true
-tags: []
-title: CLI Reference
-leafwiki_id: octoCli00
-leafwiki_title: CLI Reference
-leafwiki_created_at: "2026-12-07T23:25:00Z"
-leafwiki_updated_at: "2026-12-07T23:25:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # CLI Reference
 
 `octoctl` is designed as a zero-collision drop-in wrapper around your Compose
@@ -101,6 +85,6 @@ paths (such as `octoctl cp ./backup.sql db:/tmp/`) keep working.
 
 | Page                                                               | Commands                                                                                                    |
 | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| [init and push](/cli-reference/init-and-push)                      | `octo init`, `octo chart init\|version\|push\|merge`                                                        |
-| [pull, verify and upgrade](/cli-reference/pull-verify-and-upgrade) | `octo pull`, `octo verify`, `octo backup`, `octo upgrade`                                                   |
-| [config, trust and self-update](/cli-reference/config-and-trust)   | `octo config validate\|show\|diff`, `octo trust add\|remove\|list`, `octo chart revoke`, `octo self-update` |
+| [init and push](init-and-push.md)                      | `octo init`, `octo chart init\|version\|push\|merge`                                                        |
+| [pull, verify and upgrade](pull-verify-and-upgrade.md) | `octo pull`, `octo verify`, `octo backup`, `octo upgrade`                                                   |
+| [config, trust and self-update](config-and-trust.md)   | `octo config validate\|show\|diff`, `octo trust add\|remove\|list`, `octo chart revoke`, `octo self-update` |

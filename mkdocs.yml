@@ -1,0 +1,60 @@
+site_name: octoctl
+site_url: https://octocompose.dev
+site_description: >-
+  A drop-in Compose wrapper adding CUE charts, age-encrypted secrets,
+  registry rewriting, and safe stepped upgrades across Incus, Podman, and Docker.
+repo_url: https://github.com/octocompose/octoctl
+
+docs_dir: docs
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.indexes
+    - navigation.top
+    - search.suggest
+    - content.code.copy
+
+markdown_extensions:
+  - tables
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+plugins:
+  - search
+
+nav:
+  - Home: index.md
+  - Getting Started: getting-started.md
+  - CLI Reference:
+      - Overview: cli-reference/index.md
+      - init and push: cli-reference/init-and-push.md
+      - pull, verify and upgrade: cli-reference/pull-verify-and-upgrade.md
+      - config, trust and self-update: cli-reference/config-and-trust.md
+  - Configuration: configuration.md
+  - Operators and Targets: operators-and-targets.md
+  - Features: features.md
+  - Secrets: secrets.md
+  - Charts and Trust: charts-and-trust.md
+  - Chart Maintainers: chart-maintainers.md
+  - Environment Variables: environment-variables.md
+  - FAQ: faq.md
+  - Specs:
+      - Overview: specs/index.md
+      - Terms: specs/terms.md
+      - The Ecosystem: specs/ecosystem.md
+      - SSH Authentication: specs/ssh-authentication.md
+      - The Git Tree: specs/git-tree.md

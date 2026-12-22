@@ -1,25 +1,9 @@
----
-date: "2026-12-15T06:00:00Z"
-dateCreated: "2026-12-15T06:00:00Z"
-description: "Shared glossary for the control-plane spec: every term used across the three parts, defined once."
-editor: markdown
-published: true
-tags: []
-title: Terms
-leafwiki_id: octoSpecTerms
-leafwiki_title: Terms
-leafwiki_created_at: "2026-12-15T06:00:00Z"
-leafwiki_updated_at: "2026-12-15T06:00:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # Terms
 
 > **Spec in development.** The shared glossary of the [control-plane
-> spec](/specs). Every term used in [The Ecosystem](/specs/ecosystem),
-> [SSH Authentication](/specs/ssh-authentication), and
-> [The Git Tree](/specs/git-tree) is defined here once. When a term has a
+> spec](index.md). Every term used in [The Ecosystem](ecosystem.md),
+> [SSH Authentication](ssh-authentication.md), and
+> [The Git Tree](git-tree.md) is defined here once. When a term has a
 > precise meaning in this spec that differs from common usage, the spec
 > meaning wins.
 

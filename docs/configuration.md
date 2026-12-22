@@ -1,19 +1,3 @@
----
-date: "2026-12-07T23:25:00Z"
-dateCreated: "2026-12-07T23:25:00Z"
-description: File discovery, top-level x-octocompose schema, per-engine overlays, compose.cue, registry/repo rewriting, and rendered build output.
-editor: markdown
-published: true
-tags: []
-title: Configuration
-leafwiki_id: octoConf1
-leafwiki_title: Configuration
-leafwiki_created_at: "2026-12-07T23:25:00Z"
-leafwiki_updated_at: "2026-12-07T23:25:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # Configuration
 
 Every `octoctl` deployment uses standard Compose filenames with all OctoCompose
@@ -118,7 +102,7 @@ x-octocompose:
 | `charts`  | Ordered list of chart instances (see below). Omit for standalone mode.                           |
 | `octoctl` | Per-deployment `octoctl` runtime settings; overrides global `~/.config/octocompose/config.yaml`. |
 
-The `octoctl` block also activates [features](/features) per operator and
+The `octoctl` block also activates [features](features.md) per operator and
 context under `octoctl.features:`.
 
 Each `charts` entry has:

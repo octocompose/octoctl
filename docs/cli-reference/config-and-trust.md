@@ -1,19 +1,3 @@
----
-date: "2026-12-07T23:25:00Z"
-dateCreated: "2026-12-07T23:25:00Z"
-description: Inspect and diff rendered Compose files, manage trusted SSH signers, revoke chart signers, and self-update octoctl.
-editor: markdown
-published: true
-tags: []
-title: config, trust and self-update
-leafwiki_id: octoCli03
-leafwiki_title: config, trust and self-update
-leafwiki_created_at: "2026-12-07T23:25:00Z"
-leafwiki_updated_at: "2026-12-07T23:25:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # `octo config`, `octo trust`, `octo chart`, and `octo self-update`
 
 ## `octoctl octo config`

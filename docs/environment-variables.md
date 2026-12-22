@@ -1,19 +1,3 @@
----
-date: "2026-12-07T23:25:00Z"
-dateCreated: "2026-12-07T23:25:00Z"
-description: Complete reference of octoctl and Compose engine environment variables.
-editor: markdown
-published: true
-tags: []
-title: Environment Variables
-leafwiki_id: octoEnv01
-leafwiki_title: Environment Variables
-leafwiki_created_at: "2026-12-07T23:25:00Z"
-leafwiki_updated_at: "2026-12-07T23:25:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # Environment Variables
 
 ## `octoctl` variables

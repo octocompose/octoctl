@@ -1,19 +1,3 @@
----
-date: "2026-12-07T23:25:00Z"
-dateCreated: "2026-12-07T23:25:00Z"
-description: A drop-in Compose wrapper adding CUE charts, age-encrypted secrets, registry rewriting, and safe stepped upgrades across Incus, Podman, and Docker.
-editor: markdown
-published: true
-tags: []
-title: Home
-leafwiki_id: octoHome1
-leafwiki_title: Home
-leafwiki_created_at: "2026-12-07T23:25:00Z"
-leafwiki_updated_at: "2026-12-07T23:25:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # octoctl
 
 `octoctl` is the CLI for [OctoCompose](https://octocompose.dev/): a drop-in
@@ -88,7 +72,7 @@ flowchart LR
 Everything except `octoctl octo ...` and the leading `-t/--target` and
 `-o/--operator` flags reaches your Compose engine verbatim - including `up -d`,
 `down`, `logs -f`, `exec`, `run --rm -- bash`, and top-level
-`--help`/`--version`. See the [CLI Reference](/cli-reference).
+`--help`/`--version`. See the [CLI Reference](cli-reference/index.md).
 
 ### Chart-backed or standalone
 
@@ -96,32 +80,32 @@ Add a signed CUE chart when you want versioned vendor stacks with typed
 `values:` schemas - `octo init` writes the `x-octocompose.charts` block for you.
 `x-octocompose.charts` is optional: point `octoctl` at a plain `compose.yaml` to
 get `.age` secrets, per-engine `<stem>.<operator>.yaml` overlays, and
-`registries.rewrite` immediately. See [Configuration](/configuration).
+`registries.rewrite` immediately. See [Configuration](configuration.md).
 
 ### Multi-engine and multi-target
 
 Three Compose engines are compiled directly into `octoctl`: `incus`, `podman`,
 and `docker`. Deploy the same repository to `default@podman`, `staging@incus`,
 and `prod@incus` with isolated target state, secrets, and chart versions. See
-[Operators and Targets](/operators-and-targets).
+[Operators and Targets](operators-and-targets.md).
 
 ### Encrypted secrets
 
 Drop `<name>.age` files into `octocompose/secrets/` or
 `octocompose/targets/<target>/secrets/`. `octoctl` auto-detects `.age`
 extensions, decrypts natively in Go via `filippo.io/age`, and never prints
-plaintext in `octo config show` or `octo config diff`. See [Secrets](/secrets).
+plaintext in `octo config show` or `octo config diff`. See [Secrets](secrets.md).
 
 ### Signed Git charts and stepped upgrades
 
 Charts live in plain Git repositories verified with SSH-signed commits - no OCI
 chart registry and no GPG. `octoctl octo upgrade` walks `<semver>/r<N>`
 releases, preflight-rendering every step before touching a single container. See
-[Charts and Trust](/charts-and-trust).
+[Charts and Trust](charts-and-trust.md).
 
 ## Quick Start
 
-See [Getting Started](/getting-started) for building from source, initializing a
+See [Getting Started](getting-started.md) for building from source, initializing a
 chart-backed deployment, and running a standalone stack.
 
 ```bash
@@ -140,17 +124,17 @@ octoctl down
 
 | Section                                         | What it covers                                                               |
 | ----------------------------------------------- | ---------------------------------------------------------------------------- |
-| [Getting Started](/getting-started)             | Building `octoctl`, chart-backed and standalone walkthroughs                 |
-| [CLI Reference](/cli-reference)                 | Command routing, global flags, and every `octoctl octo` command              |
-| [Configuration](/configuration)                 | File discovery, `x-octocompose`, overlays, `compose.cue`, and rewrites       |
-| [Operators and Targets](/operators-and-targets) | Engine drivers, 5-step resolution, target vars, and remote engines           |
-| [Features](/features)                           | Reusable CUE feature packages applied as Compose overlays                    |
-| [Secrets](/secrets)                             | `.age` auto-detection, per-target lookup, recipients, and identities         |
-| [Charts and Trust](/charts-and-trust)           | Monorepo layout, `<semver>/r<N>` immutability, SSH signers, and cache        |
-| [Chart Maintainers](/chart-maintainers)         | Authoring, `@init(...)` defaults, versioning, signing, and publishing charts |
-| [Environment Variables](/environment-variables) | Complete reference of `OCTOCOMPOSE_*` and engine env vars                    |
-| [FAQ](/faq)                                     | Engine differences: healthchecks, `service_healthy`, init prompts            |
-| [Specs](/specs)                                 | Specs in development: the control-plane stack, SSH auth, and the Git tree    |
+| [Getting Started](getting-started.md)             | Building `octoctl`, chart-backed and standalone walkthroughs                 |
+| [CLI Reference](cli-reference/index.md)                 | Command routing, global flags, and every `octoctl octo` command              |
+| [Configuration](configuration.md)                 | File discovery, `x-octocompose`, overlays, `compose.cue`, and rewrites       |
+| [Operators and Targets](operators-and-targets.md) | Engine drivers, 5-step resolution, target vars, and remote engines           |
+| [Features](features.md)                           | Reusable CUE feature packages applied as Compose overlays                    |
+| [Secrets](secrets.md)                             | `.age` auto-detection, per-target lookup, recipients, and identities         |
+| [Charts and Trust](charts-and-trust.md)           | Monorepo layout, `<semver>/r<N>` immutability, SSH signers, and cache        |
+| [Chart Maintainers](chart-maintainers.md)         | Authoring, `@init(...)` defaults, versioning, signing, and publishing charts |
+| [Environment Variables](environment-variables.md) | Complete reference of `OCTOCOMPOSE_*` and engine env vars                    |
+| [FAQ](faq.md)                                     | Engine differences: healthchecks, `service_healthy`, init prompts            |
+| [Specs](specs/index.md)                                 | Specs in development: the control-plane stack, SSH auth, and the Git tree    |
 
 ## Contributing
 

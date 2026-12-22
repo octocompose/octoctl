@@ -1,19 +1,3 @@
----
-date: "2026-12-07T23:25:00Z"
-dateCreated: "2026-12-07T23:25:00Z"
-description: Git-distributed CUE charts monorepo layout, two-level semver/rN immutability, SSH commit verification, source pins, and the local cache.
-editor: markdown
-published: true
-tags: []
-title: Charts and Trust
-leafwiki_id: octoChrt1
-leafwiki_title: Charts and Trust
-leafwiki_created_at: "2026-12-07T23:25:00Z"
-leafwiki_updated_at: "2026-12-07T23:25:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # Charts and Trust
 
 OctoCompose distributes charts as plain Git repositories verified with native
@@ -231,4 +215,4 @@ verification while downloading only the needed chart blobs.
 ## Authoring and publishing
 
 For scaffolding, `@init(...)` prompt defaults, version bumps, `octo chart push`,
-and managing `signers/`, see [Chart Maintainers](/chart-maintainers).
+and managing `signers/`, see [Chart Maintainers](chart-maintainers.md).

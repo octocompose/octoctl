@@ -1,19 +1,3 @@
----
-date: "2026-12-07T23:25:00Z"
-dateCreated: "2026-12-07T23:25:00Z"
-description: Built-in Compose engine operators, the 5-step target/operator resolution order, target variables, and remote engine handling.
-editor: markdown
-published: true
-tags: []
-title: Operators and Targets
-leafwiki_id: octoOper1
-leafwiki_title: Operators and Targets
-leafwiki_created_at: "2026-12-07T23:25:00Z"
-leafwiki_updated_at: "2026-12-07T23:25:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # Operators and Targets
 
 `octoctl` compiles three Compose operators directly into the binary - no

@@ -23,7 +23,6 @@
             gotestsum
             just
             golangci-lint
-            python3
             jq
             nix
             curl
@@ -31,6 +30,10 @@
             unzip
             shellcheck
             prettier
+            (python3.withPackages (ps: [
+              ps.mkdocs
+              ps.mkdocs-material
+            ]))
 
             cue
             age

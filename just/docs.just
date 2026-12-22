@@ -1,9 +1,9 @@
-# Local docs server.
+# Docs site: MkDocs with the Material theme, sources in docs/.
 
-# Serve the user docs (docs/) with leafwiki, auth disabled for local dev.
-leafwiki:
-    leafwiki --data-dir="docs" --jwt-secret="none" --admin-password="insecure" --allow-insecure --disable-auth
+# Serve the docs locally with live reload.
+docs:
+    mkdocs serve
 
-fix-docs:
-    prettier --write .
-    cd docs; prettier --write .
+# Build the docs site, failing on any warning.
+docs-build:
+    mkdocs build --strict

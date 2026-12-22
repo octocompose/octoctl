@@ -1,19 +1,3 @@
----
-date: "2026-12-12T19:10:00Z"
-dateCreated: "2026-12-12T19:10:00Z"
-description: Features are reusable CUE packages shipped by a chart repository and applied as Compose overlays - activated per operator and context, prompted by octo init, with the shipped incus-network, incus-storage, and incus-templated features.
-editor: markdown
-published: true
-tags: []
-title: Features
-leafwiki_id: octoFeat1
-leafwiki_title: Features
-leafwiki_created_at: "2026-12-12T19:10:00Z"
-leafwiki_updated_at: "2026-12-12T19:10:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # Features
 
 A feature is a reusable CUE package shipped by a chart repository under

@@ -1,19 +1,3 @@
----
-date: "2026-12-07T23:25:00Z"
-dateCreated: "2026-12-07T23:25:00Z"
-description: Drop-in age-encrypted secrets with automatic .age detection, per-target overrides, in-repo recipients, and host-local identities.
-editor: markdown
-published: true
-tags: []
-title: Secrets
-leafwiki_id: octoSecr1
-leafwiki_title: Secrets
-leafwiki_created_at: "2026-12-07T23:25:00Z"
-leafwiki_updated_at: "2026-12-07T23:25:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # Secrets
 
 `octoctl` provides native [`age`](https://age-encryption.org/) decryption in Go

@@ -1,19 +1,3 @@
----
-date: "2026-12-07T23:25:00Z"
-dateCreated: "2026-12-07T23:25:00Z"
-description: Fetch and verify signed chart repositories and safely step deployments across chart versions.
-editor: markdown
-published: true
-tags: []
-title: pull, verify and upgrade
-leafwiki_id: octoCli02
-leafwiki_title: pull, verify and upgrade
-leafwiki_created_at: "2026-12-07T23:25:00Z"
-leafwiki_updated_at: "2026-12-07T23:25:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # `octo pull`, `octo verify`, and `octo upgrade`
 
 ## `octoctl octo pull`

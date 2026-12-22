@@ -1,29 +1,13 @@
----
-date: "2026-12-14T17:34:00Z"
-dateCreated: "2026-12-14T17:34:00Z"
-description: "Part II of the OctoCompose control-plane spec: one SSH key mechanism, the OpenSSH front door, tokens out, the edge cases that come with it, and post-quantum secrets."
-editor: markdown
-published: true
-tags: []
-title: SSH Authentication
-leafwiki_id: octoSpec2
-leafwiki_title: SSH Authentication
-leafwiki_created_at: "2026-12-14T17:34:00Z"
-leafwiki_updated_at: "2026-12-14T17:34:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # SSH Authentication
 
-> **Spec in development.** Part II of the [control-plane spec](/specs), after
-> [The Ecosystem](/specs/ecosystem) and before [The Git Tree](/specs/git-tree).
+> **Spec in development.** Part II of the [control-plane spec](index.md), after
+> [The Ecosystem](ecosystem.md) and before [The Git Tree](git-tree.md).
 
 ## 8. The Model
 
 **Two levels, one mechanism, kept distinct.** Authentication, authorization and
 integrity are three different questions, and they exist at two levels that must
-not be conflated (see [Terms](/specs/terms)):
+not be conflated (see [Terms](terms.md)):
 
 - **Operator level (user-facing, "external" auth):** a human authenticates with
   their ssh-agent key at the front door (SSH signature = authentication).
@@ -41,7 +25,7 @@ not be conflated (see [Terms](/specs/terms)):
 
 Access is top-down at both levels: an operator's accessor entry valid on
 `europe` is valid on all of europe's descendants (zones, clusters, nodes) -
-sibling access is inherited, never separately granted ([&sect;19](/specs/git-tree)).
+sibling access is inherited, never separately granted ([&sect;19](git-tree.md)).
 
 One mechanism everywhere, no exceptions:
 
@@ -49,7 +33,7 @@ One mechanism everywhere, no exceptions:
   quorum rules for signer-set changes.
 - **Commit signing:** SSH-signed commits for chart contributions.
 - **API authentication:** agent keys via OpenSSH. The browser is never a
-  principal; the deployment-only UI carve-out ([Part I](/specs/ecosystem)
+  principal; the deployment-only UI carve-out ([Part I](ecosystem.md)
   &sect;3) authenticates no one and touches no keys.
 - **Secrets decryption:** the same keys double as age recipients - natively for
   `ssh-ed25519`/`ssh-rsa` key files, through `age-plugin-ssh` when the key lives
@@ -97,7 +81,7 @@ and `maintainer`: `signing/signer/<uuid>/<n>/` holds the keys whose signatures
 are accepted on history; `signing/maintainer/<uuid>/<n>/` holds the keys that
 may sign _and_ edit the store itself, meaning all of `signing/` - keys, roles,
 and each entry's `scopes`. (Any other role under `signing/` is access-only -
-[Part III](/specs/git-tree)'s accessors, [&sect;19](/specs/git-tree).)
+[Part III](git-tree.md)'s accessors, [&sect;19](git-tree.md).)
 Maintainers are therefore the only role that can change who else is trusted, and
 the verifier already enforces it: an update to `signing/` is accepted only in a
 commit signed by an existing maintainer from the parent commit. Commit 0 of a
@@ -239,7 +223,7 @@ the only thing the doors hand out.**
 
 One binary, three routes: `octo-hostc` dispatches on `SSH_ORIGINAL_COMMAND` -
 the subsystem sentinel starts the persistent h2c server loop of
-[&sect;3](/specs/ecosystem), an empty command prints your scopes, anything else
+[&sect;3](ecosystem.md), an empty command prints your scopes, anything else
 is a one-shot exec. Each `octo-hostc` is a single per-SSH-session client: sshd
 spawns one process per connection via `ForceCommand`, it serves exactly that
 session (its subsystem, its exec, its token request), and it exits when the
@@ -259,7 +243,7 @@ already-verified view, fail-closed if that view is absent or stale beyond its
 pinned `signers-hash`. Building the view is the daemon's work, not the door's:
 `octohostd` fetches the repos from `repo_read` mirrors, chain-verifies them with
 octogit, and refreshes on push events (`octo.repo.<id>.updated` carrying the new
-`commit_sha`, [&sect;18](/specs/git-tree)) with zero polling. `octo-repod` is
+`commit_sha`, [&sect;18](git-tree.md)) with zero polling. `octo-repod` is
 what makes that easy per connection: it hands the door and the git route the
 verified view, so neither keeps state of its own. Where the view physically
 lives - daemon memory, the local socket, an on-disk cache - is a storage layout,
@@ -269,7 +253,7 @@ on anything unverifiable. (The loopback socket to the daemon remains, but only
 for token minting, &sect;9/&sect;12.6 - it is transport, not trust.) And because
 the overlay is built from the tree, the tree must enumerate leaves: **every node
 is a delegation** (`delegations/<node>/` under its cluster repo,
-[&sect;16](/specs/git-tree)), so the verified overlay knows each leaf and
+[&sect;16](git-tree.md)), so the verified overlay knows each leaf and
 octo-hostc can answer per-leaf scope questions from it.
 
 This is precisely how git servers work. The shipped artifact is therefore: an
@@ -354,7 +338,7 @@ The honest list of what can go wrong and the design's answer:
    browser is never a principal: no browser key, no token, no session. The
    hosted deployment UI can draft changes but cannot commit - octohost ships
    browser-made changes to the client tool, the human reviews and commits
-   client-side over `git@` ([Part I](/specs/ecosystem) &sect;3). The HTTP server
+   client-side over `git@` ([Part I](ecosystem.md) &sect;3). The HTTP server
    holds no age keys, so even a fully compromised UI server cannot read
    secrets or author store commits. The residual surface is the UI itself
    (XSS and friends), bounded by exactly those two properties.
@@ -429,7 +413,7 @@ The honest list of what can go wrong and the design's answer:
     command to run elsewhere. If that ever becomes automatable - a self-service
     registration endpoint, a server-side approval, an auto-approved machine key -
     the human gate is gone and the model has become an identity provider, which
-    is the boundary [&sect;6](/specs/ecosystem) draws.
+    is the boundary [&sect;6](ecosystem.md) draws.
 14. **Repository creation is always client-side - the server never creates a
     repo.** The chicken-and-egg of "commit 0 needs a maintainer, but no
     maintainer exists yet" is solved by the human, not the daemon: the
@@ -443,7 +427,7 @@ The honest list of what can go wrong and the design's answer:
     never holds a maintainer key, never mints a bootstrap key, and a host
     compromise can never author store commits - there is no server-side
     exception left to fence in. The same flow covers deployment repos
-    ([Part III](/specs/git-tree)): `octocli` does the proper initialization and
+    ([Part III](git-tree.md)): `octocli` does the proper initialization and
     upload of the `apps/*` repo, bound to its target cell in the index.
 
 ## 13. Secrets and Post-Quantum: age, with the Same Keys
@@ -485,14 +469,14 @@ Positions:
   recipient); docs explain the two-identity model from day one.
 - **A node decrypts only its own deployment's secrets**, because a cell-bound
   deployment's recipient set is the cell's Local Key, which is never wrapped
-  upward (&sect;8, [&sect;19](/specs/git-tree)). A compromised node therefore
+  upward (&sect;8, [&sect;19](git-tree.md)). A compromised node therefore
   cannot read a sibling deployment or anything above its cell - key custody,
   not just a policy promise.
 
 ## 14. Open Questions
 
-Settled and therefore not listed: the invariants on the [Specs](/specs) page and
-the [Terms](/specs/terms) page. What remains open:
+Settled and therefore not listed: the invariants on the [Specs](index.md) page and
+the [Terms](terms.md) page. What remains open:
 
 1. **Enrollment ergonomics.** The approval commit must be signed by a maintainer
    on their own machine (&sect;12.13), so the flow for plain `ssh octo@x login`

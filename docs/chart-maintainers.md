@@ -1,19 +1,3 @@
----
-date: "2026-12-07T23:55:00Z"
-dateCreated: "2026-12-07T23:55:00Z"
-description: Authoring, versioning, validating, signing, and publishing CUE charts with octoctl.
-editor: markdown
-published: true
-tags: []
-title: Chart Maintainers
-leafwiki_id: octoMain1
-leafwiki_title: Chart Maintainers
-leafwiki_created_at: "2026-12-07T23:55:00Z"
-leafwiki_updated_at: "2026-12-07T23:55:00Z"
-leafwiki_creator_id: system
-leafwiki_last_author_id: system
----
-
 # Chart Maintainers
 
 This guide covers scaffolding, authoring, versioning, signing, and publishing
@@ -227,7 +211,7 @@ services: {
 networks: app: {}
 ```
 
-See [Library packages](#library-packages) for the package layout and how to move
+See [Packages](#packages) for the package layout and how to move
 a tag or add a variant.
 
 - Supported `x-octocompose.generate` formats: `urlsafe:<len>`, `password:<len>`,
@@ -606,7 +590,7 @@ A repository can ship reusable features as CUE packages under
 `features/<name>/r<N>/`; `octoctl` renders the active ones as Compose overlays
 next to the chart output. Charts declare `candidates` from a feature package so
 `octo init` proposes the right services. The contract, the shipped features, and
-how to write one: see [Features](/features).
+how to write one: see [Features](features.md).
 
 ## Versioning and immutability
 
@@ -683,7 +667,7 @@ one bucket per `apps/<name>`, then each bucket gets its own signed commit,
 branch, and PR - the repo-wide one first, with the app PRs noting their
 dependency on it. The module is vetted and every chart version validated once,
 before any branch is pushed. See
-[the CLI reference](/cli-reference/init-and-push#pushing-a-whole-monorepo) for
+[the CLI reference](cli-reference/init-and-push.md#pushing-a-whole-monorepo) for
 the bucket and branch rules.
 
 ## Managing `signers/`
