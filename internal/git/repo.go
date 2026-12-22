@@ -146,7 +146,6 @@ func syncRepo(ctx context.Context, cacheDir string, repo string, cloneURL string
 	_, err = os.Stat(gitDir)
 	if err != nil {
 		// go-git has no partial-clone filters: plain full clone, no checkout.
-		// Sparse materialization happens in Checkout.
 		cloneOpts := &git.CloneOptions{
 			URL:        applyInsteadOf("", cloneURL),
 			NoCheckout: true,
@@ -220,38 +219,18 @@ func syncRepo(ctx context.Context, cacheDir string, repo string, cloneURL string
 	return repoDir, branch, sha.Hash().String(), nil
 }
 
-// Checkout detaches repoDir at revision with a sparse checkout of cue.mod, signers, packages, their module-root counterparts, and extraPaths.
-func Checkout(ctx context.Context, repoDir string, revision string, extraPaths ...string) error {
-	return cacheOpErr(ctx, repoDir, true, func(c *Cache) error { return c.Checkout(ctx, revision, extraPaths...) })
+// Checkout detaches repoDir at revision with the full tree materialized, so
+// chart CUE imports resolve against any directory of the repo.
+func Checkout(ctx context.Context, repoDir string, revision string) error {
+	return cacheOpErr(ctx, repoDir, true, func(c *Cache) error { return c.Checkout(ctx, revision) })
 }
 
-// Checkout is the Cache method form of Checkout: it resets the sparse set on
-// every call, so callers with several chart paths from one revision must pass
-// them all in one call.
-func (c *Cache) Checkout(ctx context.Context, revision string, extraPaths ...string) error {
-	paths := []string{shared.CueModDir, shared.SignersDir, shared.PackagesDir, shared.FeaturesDir}
-	for _, prefix := range ModuleRootPrefixes {
-		paths = append(paths,
-			prefix+"/"+shared.CueModDir,
-			prefix+"/"+shared.SignersDir,
-			prefix+"/"+shared.PackagesDir,
-			prefix+"/"+shared.FeaturesDir,
-		)
-	}
-	for _, p := range extraPaths {
-		cleaned := strings.Trim(filepath.ToSlash(p), "/")
-		if cleaned != "" && !slices.Contains(paths, cleaned) {
-			paths = append(paths, cleaned)
-		}
-	}
-
+// Checkout is the Cache method form of Checkout.
+func (c *Cache) Checkout(ctx context.Context, revision string) error {
 	h, err := resolveHash(c.repo, revision)
 	if err != nil {
 		return err
 	}
-	// Detach HEAD at the revision, then hard-reset the worktree with the
-	// sparse dir set (skip validation: the default set lists module-root
-	// variants that need not exist in every tree).
 	err = c.repo.Storer.SetReference(plumbing.NewHashReference(plumbing.HEAD, h))
 	if err != nil {
 		return fmt.Errorf("detaching HEAD at %s: %w", revision, err)
@@ -260,39 +239,11 @@ func (c *Cache) Checkout(ctx context.Context, revision string, extraPaths ...str
 	if err != nil {
 		return err
 	}
-	err = w.Reset(&git.ResetOptions{
-		Mode:                    git.HardReset,
-		SparseDirs:              paths,
-		SkipSparseDirValidation: true,
-	})
+	err = w.Reset(&git.ResetOptions{Mode: git.HardReset})
 	if err != nil {
 		return fmt.Errorf("checking out %s: %w", revision, err)
 	}
 	return nil
-}
-
-// CheckoutFull detaches repoDir at revision with the full tree materialized
-// (git sparse-checkout disable + checkout --detach --force rev).
-func CheckoutFull(ctx context.Context, repoDir string, revision string) error {
-	return cacheOpErr(ctx, repoDir, true, func(c *Cache) error {
-		h, err := resolveHash(c.repo, revision)
-		if err != nil {
-			return err
-		}
-		w, err := c.repo.Worktree()
-		if err != nil {
-			return err
-		}
-		err = c.repo.Storer.SetReference(plumbing.NewHashReference(plumbing.HEAD, h))
-		if err != nil {
-			return err
-		}
-		err = w.Reset(&git.ResetOptions{Mode: git.HardReset})
-		if err != nil {
-			return fmt.Errorf("checking out %s: %w", revision, err)
-		}
-		return nil
-	})
 }
 
 // PathExistsAt reports whether path exists in revision's tree.

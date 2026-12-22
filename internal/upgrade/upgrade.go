@@ -247,16 +247,11 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		return filepath.Join(rp.repoDir, filepath.FromSlash(p.subpath+"/"+ver.String()))
 	}
 
-	// checkoutFor checks out every chart path of every repo at the versions
-	// used by one preflight render (batched: one sparse-checkout set per repo).
-	checkoutFor := func(versions map[*chartPlan]git.Version) error {
+	// checkoutFor checks out every repo at its new revision.
+	checkoutFor := func() error {
 		for _, repo := range repoOrder {
 			rp := repos[repo]
-			var paths []string
-			for _, p := range rp.charts {
-				paths = append(paths, p.subpath+"/"+versions[p].String())
-			}
-			err := git.Checkout(ctx, rp.repoDir, rp.newRev, paths...)
+			err := git.Checkout(ctx, rp.repoDir, rp.newRev)
 			if err != nil {
 				return err
 			}
@@ -274,12 +269,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			step := &p.steps[i]
 			stepID := preflightID + "@" + step.ver.String()
 			prog.On(progress.Event{ID: stepID, ParentID: preflightID, Text: "Rendering", Status: progress.Working})
-			versions := make(map[*chartPlan]git.Version, len(plans))
-			for _, q := range plans {
-				versions[q] = q.curVer
-			}
-			versions[p] = step.ver
-			err := checkoutFor(versions)
+			err := checkoutFor()
 			if err != nil {
 				prog.On(progress.Event{ID: stepID, ParentID: preflightID, Text: "Checkout failed", Status: progress.Error})
 				prog.On(progress.Event{ID: preflightID, Text: "Failed", Status: progress.Error})
@@ -319,7 +309,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			finalVersions[p] = p.curVer
 		}
 	}
-	err = checkoutFor(finalVersions)
+	err = checkoutFor()
 	if err != nil {
 		return err
 	}

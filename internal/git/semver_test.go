@@ -149,7 +149,7 @@ func TestChartsRepoFixtureDiscoveryAndResolution(t *testing.T) {
 	_, ok := git.LatestRevision(gotDemo, "v3.0.0")
 	require.False(t, ok)
 
-	// Git tree discovery via blobless sparse clone matches filesystem discovery.
+	// Git tree discovery matches filesystem discovery.
 	originDir, _, _ := testutil.SignedChartsRepo(t, "charts-repo")
 	cacheDir := t.TempDir()
 	repoDir, _, sha, err := git.Sync(context.Background(), cacheDir, "example.com/team/charts", "file://"+originDir, "")

@@ -203,7 +203,7 @@ func TestPinsRoundTrip(t *testing.T) {
 	require.ErrorIs(t, git.WriteTargetVersion(cwd, "default@incus", "github.com/octocompose/charts", "apps/penpot", git.Version{Semver: "v2.19.5"}), git.ErrInvalidVersion)
 }
 
-func TestSyncSparseCheckoutAndDiscoverVersionsAt(t *testing.T) {
+func TestSyncCheckoutAndDiscoverVersionsAt(t *testing.T) {
 	origin := t.TempDir()
 	runGitTest(t, origin, "init", "-b", "main")
 	runGitTest(t, origin, "config", "user.name", "Test Author")
@@ -242,11 +242,11 @@ func TestSyncSparseCheckoutAndDiscoverVersionsAt(t *testing.T) {
 		{Semver: "v2.19.5", Revision: 1},
 	}, versions)
 
-	// Sparse checkout materializes only cue.mod and requested app version, omitting apps/other.
-	require.NoError(t, git.Checkout(context.Background(), repoDir, sha, "apps/penpot/v2.19.5/r1"))
+	// Checkout materializes the full tree, including apps the caller did not name.
+	require.NoError(t, git.Checkout(context.Background(), repoDir, sha))
 	require.FileExists(t, filepath.Join(repoDir, "cue.mod", "module.cue"))
 	require.FileExists(t, filepath.Join(repoDir, "apps", "penpot", "v2.19.5", "r1", "chart.cue"))
-	require.NoFileExists(t, filepath.Join(repoDir, "apps", "other", "v1.0.0", "r1", "chart.cue"))
+	require.FileExists(t, filepath.Join(repoDir, "apps", "other", "v1.0.0", "r1", "chart.cue"))
 
 	// Second Sync fetches new commit cleanly.
 	p2 := filepath.Join(origin, "apps", "penpot", "v2.19.5", "r2", "chart.cue")
@@ -384,7 +384,7 @@ func TestDetectModuleRoot(t *testing.T) {
 	require.ErrorIs(t, err, git.ErrNotFound)
 }
 
-func TestVendorSparseCheckoutAndVersionDiscovery(t *testing.T) {
+func TestVendorCheckoutAndVersionDiscovery(t *testing.T) {
 	ctx := context.Background()
 	origin := t.TempDir()
 	runGitTest(t, origin, "init", "-b", "main")
@@ -425,13 +425,12 @@ func TestVendorSparseCheckoutAndVersionDiscovery(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, signersHash, 40)
 
-	// Sparse checkout materializes octo/cue.mod, octo/signers, and the pinned
-	// version dir only - not the other version.
-	require.NoError(t, git.Checkout(ctx, repoDir, sha, "octo/v1.1.0/r1"))
+	// Checkout materializes the full tree, including the other version dir.
+	require.NoError(t, git.Checkout(ctx, repoDir, sha))
 	require.FileExists(t, filepath.Join(repoDir, "octo", "cue.mod", "module.cue"))
 	require.FileExists(t, filepath.Join(repoDir, "octo", "signers", "maint", "key1.pub"))
 	require.FileExists(t, filepath.Join(repoDir, "octo", "v1.1.0", "r1", "chart.cue"))
-	require.NoFileExists(t, filepath.Join(repoDir, "octo", "v1.0.0", "r1", "chart.cue"))
+	require.FileExists(t, filepath.Join(repoDir, "octo", "v1.0.0", "r1", "chart.cue"))
 }
 
 func TestPrefixPath(t *testing.T) {

@@ -659,7 +659,6 @@ func loadCharts(
 				return nil, err
 			}
 
-			var paths []string
 			for j, rs := range group {
 				// A bare ref (empty subpath) resolves into the vendor namespace octo/.
 				subpath := rs.ref.Subpath
@@ -680,7 +679,6 @@ func loadCharts(
 				rs.ver = ver
 				rs.chartRel = chartRel
 				group[j] = rs
-				paths = append(paths, chartRel)
 			}
 
 			repoDir := git.RepoCacheDir(cacheDir, repo)
@@ -710,7 +708,7 @@ func loadCharts(
 				return nil, fmt.Errorf("verifying pinned chart repo %s: %w", repo, err)
 			}
 
-			err = git.Checkout(ctx, repoDir, pin.Revision, paths...)
+			err = git.Checkout(ctx, repoDir, pin.Revision)
 			if err != nil {
 				return nil, err
 			}

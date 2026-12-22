@@ -668,7 +668,7 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 	}
 
 	chartRel := subpath + "/" + ver.String()
-	err = git.Checkout(ctx, repoDir, headRev, chartRel)
+	err = git.Checkout(ctx, repoDir, headRev)
 	if err != nil {
 		return gitChartPin{}, err
 	}

@@ -77,7 +77,7 @@ octoctl/
     schema/             # Embedded schema/v1 (Compose Spec + x-octocompose)
     config/             # Compose file discovery, YAML merge, registry/repo rewriting
     secrets/            # .age resolution, decryption, recipients, generation
-    git/                # Chart refs, <semver>/r<N> versions, pins, sparse clones, forge resolution, upgrade plans
+    git/                # Chart refs, <semver>/r<N> versions, pins, clones, forge resolution, upgrade plans
     trust/              # SSH signer store, commit verification, trust chain, GitHub import
     render/             # CUE unification, path normalization, secret materialization, chart validation
     octo/               # Engine, target/operator resolution, exec, target vars (render step injected by cmd)

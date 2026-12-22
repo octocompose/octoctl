@@ -188,23 +188,14 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 	if err != nil {
 		return err
 	}
-	if len(versionDirs) > 0 {
-		err = git.Checkout(ctx, repoDir, headRev, versionDirs...)
+	err = git.Checkout(ctx, repoDir, headRev)
+	if err != nil {
+		return err
+	}
+	for _, dir := range versionDirs {
+		err = render.ValidateChartDir(filepath.Join(repoDir, filepath.FromSlash(dir)), eng.RuntimeExtensions)
 		if err != nil {
-			return err
-		}
-		for _, dir := range versionDirs {
-			err = render.ValidateChartDir(filepath.Join(repoDir, filepath.FromSlash(dir)), eng.RuntimeExtensions)
-			if err != nil {
-				return fmt.Errorf("chart version %s at %s: %w", dir, git.ShortRev(headRev), err)
-			}
-		}
-	} else {
-		// The default sparse set (which includes packages/) still has
-		// to be on disk for the library walk below.
-		err = git.Checkout(ctx, repoDir, headRev)
-		if err != nil {
-			return err
+			return fmt.Errorf("chart version %s at %s: %w", dir, git.ShortRev(headRev), err)
 		}
 	}
 
@@ -223,13 +214,8 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 		return err
 	}
 
-	// Whole-module vet at the tip: packages/, and
-	// cross-package imports are not covered by the per-version checks above. The cache clone
-	// is sparse, so materialize the full tree first.
-	err = git.CheckoutFull(ctx, repoDir, headRev)
-	if err != nil {
-		return fmt.Errorf("checking out full module at %s: %w", git.ShortRev(headRev), err)
-	}
+	// Whole-module vet at the tip: cross-package imports are not covered by
+	// the per-version checks above.
 	moduleRoot := filepath.Join(repoDir, filepath.FromSlash(modPrefix))
 	err = render.VetModule(moduleRoot)
 	if err != nil {
