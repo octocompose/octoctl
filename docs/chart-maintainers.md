@@ -300,9 +300,53 @@ lifecycle: {
   `-f builds/<target>/octo_phases/post-upgrade.yaml run --rm post-upgrade-1`.
 - A step runs every time its phase runs; making it idempotent is the chart's job
   ("create if not exists", a migration tool's own state).
-- `pre_start`/`post_start` are incus-compose extensions: `octoctl` renders them,
-  `incus-compose` executes them, and the docker and podman operators accept and
-  ignore them. Use phases for anything that must run on all three.
+- `pre_start`/`post_start` are Compose Spec hooks (compose-spec #656): `octoctl`
+  renders them into `compose.yaml`, and the engine executes them at bring-up.
+  `incus-compose` executes them, and so does Docker Compose v5.8.1 (verified
+  live 2026-12-24, also via podman's compose provider); older providers accept
+  and ignore them. Use phases for anything that must run on every engine
+  regardless of provider version.
+
+### Step gating (`when`)
+
+A step can gate on render-time predicates so it runs only when the render
+carries the matching context - version upgrades, manual runs:
+
+```cue
+lifecycle: {
+	steps: "db-migrate": {
+		image:   "ghcr.io/example/postgres-upgrade:latest"
+		volumes: ["pgdata:/var/lib/postgresql/data"]
+		command: ["sh", "-c", "major-upgrade.sh"]
+		when: ["major-upgrade", "manual"]
+	}
+	run: "pre-upgrade": ["db-migrate"]
+}
+```
+
+- `when` is a list of predicates; the step runs when ANY listed predicate is
+  true. Absent `when`: the step runs whenever its phase runs.
+- `major-upgrade`: the render carries `from`/`to` for this chart and the
+  semver major differs (`v3.x` -> `v4.x`).
+- `minor-upgrade`: major is equal and the semver minor differs (`v1.0` ->
+  `v1.1`). Patch-only and revision-only (`r1` -> `r2`) changes match neither
+  version predicate.
+- `manual`: the render was marked manual via `octo upgrade --force`.
+- `octo upgrade` pushes per-chart `from`/`to` context on preflight step
+  renders, apply step renders, and the final combination render - but only
+  for the chart whose version steps. Other charts' version-gated steps
+  evaluate false and drop. Rollback, backup, current-state, and post-upgrade
+  renders carry no context, so version-gated steps never run there.
+- `octo upgrade --force` sets the manual context on every render. With
+  version steps planned, manual-gated steps join the phase files alongside
+  version-gated ones. With no version steps (already up to date), `--force`
+  still renders and runs `pre-upgrade`/`post-upgrade` phases - this is the
+  manual out-of-band migration run.
+- An empty `when: []` is a collect-time error: a step that can never run is
+  a typo. Unknown predicate strings are rejected at schema validate time.
+- Steps never enter `compose.yaml`; phase files are separate. There is no
+  build-reuse hazard - a plain render after a manual run rewrites the phase
+  files without the manual-gated steps.
 
 ### Warnings, deprecations and info
 

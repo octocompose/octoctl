@@ -101,6 +101,15 @@ type Engine struct {
 	// live builds/<target> dir. Upgrade steps set it to a staging dir.
 	BuildDir string
 
+	// Manual marks the render as a manual run (octo upgrade --force), making the
+	// "manual" when-predicate true. Clones start without it.
+	Manual bool
+
+	// StepContexts carries per-chart version context for renders through
+	// this engine (octo upgrade steps), keyed by raw chart ref. Clones start
+	// without them.
+	StepContexts map[string]shared.StepContext
+
 	// Files overrides the render: when set, the operator passes these compose
 	// files instead of rendering or reading a build. Lifecycle steps set it.
 	Files []string
@@ -202,6 +211,10 @@ type RenderOptions struct {
 	// BuildDir is the directory to write the build under; empty means live.
 	BuildDir          string
 	RuntimeExtensions []string
+	// Manual and StepContexts carry the when-predicate context for this
+	// render; see the Engine fields of the same name.
+	Manual       bool
+	StepContexts map[string]shared.StepContext
 }
 
 // RenderResult is what the render step hands back to the engine.
@@ -289,6 +302,8 @@ func (e *Engine) Render(ctx context.Context, target string) (RenderResult, error
 		ContextResolver:   e.contextResolver,
 		BuildDir:          e.BuildDir,
 		RuntimeExtensions: e.RuntimeExtensions,
+		Manual:            e.Manual,
+		StepContexts:      e.StepContexts,
 	})
 	if err != nil {
 		return RenderResult{}, err

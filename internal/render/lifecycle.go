@@ -9,7 +9,17 @@ import (
 	"cuelang.org/go/cue"
 	cueyaml "cuelang.org/go/encoding/yaml"
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/mod/semver"
+
+	"github.com/octocompose/octoctl/internal/shared"
 )
+
+// PhaseContext carries the render-time context for when-predicate evaluation:
+// the manual-run bool and per-chart version context keyed by raw chart ref.
+type PhaseContext struct {
+	Manual       bool
+	StepContexts map[string]shared.StepContext
+}
 
 // phaseNames are the lifecycle phases, in the order a deployment runs them.
 var phaseNames = []string{
@@ -28,9 +38,11 @@ type Step struct {
 }
 
 // lifecycle is one lifecycle declaration: a chart instance's, or the
-// deployment's when owner is empty.
+// deployment's when owner is empty. ref is the raw chart ref used to look up
+// the step context; empty for the deployment's own declaration.
 type lifecycle struct {
 	owner string
+	ref   string
 	value cue.Value
 }
 
@@ -40,17 +52,20 @@ type phaseRun struct {
 	steps []stepRef
 }
 
-// stepRef is one step of a phase: the address it is declared under and its
-// fragment.
+// stepRef is one step of a phase: the address it is declared under, its
+// fragment, and the raw ref of the chart that declares it (empty for
+// deployment steps). The when gate evaluates against the declaring chart's
+// context, not against whoever lists the step in a run list.
 type stepRef struct {
-	address string
-	value   cue.Value
+	address  string
+	value    cue.Value
+	chartRef string
 }
 
 // collectPhases resolves every declaration against the nine phase names, chart
 // instances first in declaration order then the deployment's, and drops the
 // addresses the deployment skips.
-func collectPhases(decls []lifecycle, skip []string) ([]phaseRun, []Step, error) {
+func collectPhases(decls []lifecycle, skip []string, ctx PhaseContext) ([]phaseRun, []Step, error) {
 	registry := make(map[string]stepRef)
 	for _, d := range decls {
 		stepsVal := d.value.LookupPath(cue.ParsePath("steps"))
@@ -64,7 +79,7 @@ func collectPhases(decls []lifecycle, skip []string) ([]phaseRun, []Step, error)
 		}
 
 		for iter.Next() {
-			ref := stepRef{address: stepAddress(d, iter.Selector().Unquoted()), value: iter.Value()}
+			ref := stepRef{address: stepAddress(d, iter.Selector().Unquoted()), value: iter.Value(), chartRef: d.ref}
 			_, dup := registry[ref.address]
 			if dup {
 				return nil, nil, fmt.Errorf("step %s is declared twice", ref.address)
@@ -111,6 +126,14 @@ func collectPhases(decls []lifecycle, skip []string) ([]phaseRun, []Step, error)
 				}
 
 				runsThisPhase[address] = true
+
+				runStep, err := whenAllows(ref, ctx)
+				if err != nil {
+					return nil, nil, err
+				}
+				if !runStep {
+					continue
+				}
 
 				if skipped[address] {
 					continue
@@ -193,6 +216,83 @@ func checkStep(ref stepRef) error {
 	return nil
 }
 
+// whenAllows reports whether a step's when-predicates let it run under ctx.
+// An absent when field always runs. A present list runs when any predicate is
+// true; an empty list is an error because the step can never run. Version
+// predicates read the context of the chart that declares the step.
+func whenAllows(ref stepRef, ctx PhaseContext) (bool, error) {
+	whenVal := ref.value.LookupPath(cue.MakePath(cue.Str("when")))
+	if !whenVal.Exists() {
+		return true, nil
+	}
+
+	iter, err := whenVal.List()
+	if err != nil {
+		return false, fmt.Errorf("reading when of step %s: %w", ref.address, err)
+	}
+
+	var predicates []string
+	for iter.Next() {
+		p, err := iter.Value().String()
+		if err != nil {
+			return false, fmt.Errorf("reading when of step %s: %w", ref.address, err)
+		}
+		predicates = append(predicates, p)
+	}
+
+	if len(predicates) == 0 {
+		return false, fmt.Errorf("step %s has an empty when list; a step that can never run is a typo", ref.address)
+	}
+
+	sc := ctx.StepContexts[ref.chartRef]
+	for _, p := range predicates {
+		if predicateTrue(p, sc, ctx.Manual) {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+// predicateTrue evaluates one when-predicate against the step context.
+// Versions are "<semver>/r<N>"; only the semver part affects major/minor.
+func predicateTrue(predicate string, sc shared.StepContext, manual bool) bool {
+	switch predicate {
+	case "manual":
+		return manual
+	case "major-upgrade":
+		from, to, ok := stepContextSemvers(sc)
+		if !ok {
+			return false
+		}
+		return semver.Major(from) != semver.Major(to)
+	case "minor-upgrade":
+		from, to, ok := stepContextSemvers(sc)
+		if !ok {
+			return false
+		}
+		return semver.Major(from) == semver.Major(to) && semver.MajorMinor(from) != semver.MajorMinor(to)
+	}
+	return false
+}
+
+// stepContextSemvers extracts the bare semver strings from a step context.
+// The second return value is false when either version is empty or unparseable.
+func stepContextSemvers(sc shared.StepContext) (from, to string, ok bool) {
+	if sc.From == "" || sc.To == "" {
+		return "", "", false
+	}
+	fromVer, err := shared.ParseVersion(sc.From)
+	if err != nil {
+		return "", "", false
+	}
+	toVer, err := shared.ParseVersion(sc.To)
+	if err != nil {
+		return "", "", false
+	}
+	return fromVer.Semver, toVer.Semver, true
+}
+
 // skipList returns the addresses a deployment lists as skipped.
 func skipList(xOcto cue.Value) ([]string, error) {
 	if !xOcto.Exists() {
@@ -249,7 +349,7 @@ func chartLifecycle(inst cue.Value, ref string) (lifecycle, error) {
 		return lifecycle{}, fmt.Errorf("chart %s declares x-octocompose.%s; declare it at the chart's top level instead", name, field)
 	}
 
-	return lifecycle{owner: name, value: inst.LookupPath(cue.ParsePath("lifecycle"))}, nil
+	return lifecycle{owner: name, ref: ref, value: inst.LookupPath(cue.ParsePath("lifecycle"))}, nil
 }
 
 // writePhases writes one Compose file per non-empty phase into dir/octo_phases.
@@ -346,6 +446,10 @@ func stepService(ref stepRef, services *yaml.Node) (*yaml.Node, error) {
 
 		deleteMapKey(service, "service")
 	}
+
+	// when is octoctl's render-time gate; the engine must never see it -
+	// strict Compose validators reject the unknown key.
+	deleteMapKey(service, "when")
 
 	setMapScalar(service, "restart", "no")
 

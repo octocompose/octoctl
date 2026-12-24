@@ -149,8 +149,8 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	require.Equal(t, "upgrade plan (default@incus): v1.0.0/r1 -> v1.2.0/r1 -> v2.0.0/r1\n", out)
 	require.NoFileExists(t, callLog)
 
-	// 2. Real upgrade deploys v1.2.0/r1 then v2.0.0/r1, exactly one engine
-	// invocation per step.
+	// 2. Real upgrade deploys v1.2.0/r1 then v2.0.0/r1, one apply up per step,
+	// then a down+up bounce from the live build.
 	out, err = runUpgradeCmd()
 	require.NoError(t, err)
 	require.Contains(t, out, "upgraded default@incus to v1.2.0/r1")
@@ -161,12 +161,16 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	logStr := string(logBytes)
 
 	lines := strings.Split(strings.TrimSpace(logStr), "\n")
-	require.Len(t, lines, 3)
+	require.Len(t, lines, 5)
 	require.Contains(t, lines[0], "backup create --name default@incus-")
 	require.Contains(t, lines[1], "up -d --remove-orphans")
 	require.Contains(t, lines[1], "image:docker.io/example/demo:1.2.0")
 	require.Contains(t, lines[2], "up -d --remove-orphans")
 	require.Contains(t, lines[2], "image:docker.io/example/demo:2.0.0")
+	require.Contains(t, lines[3], " down")
+	require.Contains(t, lines[4], "up -d --remove-orphans")
+	require.NotContains(t, lines[3], ".new")
+	require.NotContains(t, lines[4], ".new")
 
 	// Verify pins and rotated signers persisted on disk.
 	gotPin, err := shared.ReadSourcePin(deployDir, "github.com/octocompose/charts")
@@ -500,11 +504,17 @@ func TestOctoUpgradeMultipleChartsOneRepo(t *testing.T) {
 	logBytes, err := os.ReadFile(callLog)
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
-	require.Len(t, lines, 4)
+	require.Len(t, lines, 6)
 	require.Contains(t, lines[0], "backup create --name default@incus-")
 	require.Contains(t, string(logBytes), "nginx:1.27.10")
 	require.Contains(t, string(logBytes), "nginx:2.0.0-r3")
 	require.Contains(t, string(logBytes), "nginx:1.27.2")
+
+	// The upgrade ends with a down+up bounce from the live build.
+	require.Contains(t, lines[4], " down")
+	require.Contains(t, lines[5], "up -d --remove-orphans")
+	require.NotContains(t, lines[4], ".new")
+	require.NotContains(t, lines[5], ".new")
 
 	// --to is rejected when more than one chart is configured.
 	_, err = runUpgrade(t, deployDir, cacheDir, "--to", "v2.0.0/r3")

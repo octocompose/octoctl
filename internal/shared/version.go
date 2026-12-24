@@ -86,6 +86,14 @@ func ValidateVersionSegment(s string) error {
 	return nil
 }
 
+// StepContext is the per-chart version context the engine pushes into a
+// render for when-predicate evaluation. From/To are "<semver>/r<N>" version
+// strings; empty means the render carries no version context.
+type StepContext struct {
+	From string
+	To   string
+}
+
 // CompareVersion compares two chart versions using semver.Compare and integer r<N> tie-breaker.
 func CompareVersion(a Version, b Version) int {
 	c := semver.Compare(a.Semver, b.Semver)

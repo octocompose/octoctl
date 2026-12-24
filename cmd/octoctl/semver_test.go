@@ -215,21 +215,23 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	require.Contains(t, out, "already up to date (default@incus: v2.0.0/r3)")
 
 	// Confirm the engine rendered each exact sub-release image in order (each
-	// upgrade invocation creates one pre-upgrade backup before up).
+	// upgrade invocation creates one pre-upgrade backup before up, then
+	// bounces down+up from the live build after the swap).
 	logBytes, err := os.ReadFile(callLog)
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
-	require.Len(t, lines, 8)
-	require.Contains(t, lines[0], "backup create --name default@incus-")
-	require.Contains(t, lines[1], "up -d --remove-orphans")
+	require.Len(t, lines, 16)
+	for step := 0; step < 4; step++ {
+		base := step * 4
+		require.Contains(t, lines[base], "backup create --name default@incus-")
+		require.Contains(t, lines[base+1], "up -d --remove-orphans")
+		require.Contains(t, lines[base+2], " down")
+		require.Contains(t, lines[base+3], "up -d --remove-orphans")
+		require.NotContains(t, lines[base+2], ".new")
+		require.NotContains(t, lines[base+3], ".new")
+	}
 	require.Contains(t, lines[1], "image:docker.io/library/nginx:1.27.1")
-	require.Contains(t, lines[2], "backup create --name default@incus-")
-	require.Contains(t, lines[3], "up -d --remove-orphans")
-	require.Contains(t, lines[3], "image:docker.io/library/nginx:1.27.2")
-	require.Contains(t, lines[4], "backup create --name default@incus-")
-	require.Contains(t, lines[5], "up -d --remove-orphans")
-	require.Contains(t, lines[5], "image:docker.io/library/nginx:1.27.10")
-	require.Contains(t, lines[6], "backup create --name default@incus-")
-	require.Contains(t, lines[7], "up -d --remove-orphans")
-	require.Contains(t, lines[7], "image:docker.io/library/nginx:2.0.0-r3")
+	require.Contains(t, lines[5], "image:docker.io/library/nginx:1.27.2")
+	require.Contains(t, lines[9], "image:docker.io/library/nginx:1.27.10")
+	require.Contains(t, lines[13], "image:docker.io/library/nginx:2.0.0-r3")
 }

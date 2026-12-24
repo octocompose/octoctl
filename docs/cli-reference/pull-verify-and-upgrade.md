@@ -171,3 +171,18 @@ restored, so the deployment is exactly where it was.
    `post-upgrade` steps once, from the build that swap left live. A failing
    `post-upgrade` step stops the command and reports the step and its phase
    file; the upgrade itself stays applied, with nothing rolled back.
+
+### Step gating (`when`)
+
+Steps can declare `when` predicates (see
+[Step gating](../chart-maintainers.md#step-gating-when)) that the upgrade
+evaluates at render time. Preflight step renders, apply step renders, and the
+final combination render carry `from`/`to` for the chart whose version steps,
+so `major-upgrade` and `minor-upgrade` predicates evaluate against the version
+transition. Rollback, backup, current-state, and post-upgrade renders carry no
+context, so version-gated steps never run there.
+
+`--force` sets the manual context on every render. With version steps planned,
+manual-gated steps join the phase files. With no version steps (already up to
+date), `--force` still renders and runs `pre-upgrade`/`post-upgrade` phases -
+the manual out-of-band migration run.

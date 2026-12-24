@@ -10,6 +10,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/octocompose/octoctl/internal/render"
+	"github.com/octocompose/octoctl/internal/shared"
 	"github.com/octocompose/octoctl/internal/testutil"
 )
 
@@ -455,4 +456,380 @@ func firstItem(t *testing.T, m *yaml.Node, key string) string {
 	require.NotEmpty(t, items)
 
 	return items[0]
+}
+
+// whenChart writes a chart with three steps gated on different when
+// predicates, plus one ungated step, all in pre-upgrade.
+func whenChart(t *testing.T, root string, name string) string {
+	t.Helper()
+
+	writeFile(t, filepath.Join(root, "charts", "cue.mod", "module.cue"), `
+module: "example.com/charts"
+language: {
+	version: "v0.18.0"
+}
+`)
+
+	dir := filepath.Join(root, "charts", name, "v1.0.0", "r1")
+	writeFile(t, filepath.Join(dir, "chart.cue"), `
+package `+name+`
+
+meta: {
+	name:       "`+name+`"
+	appVersion: "1.0.0"
+}
+
+lifecycle: {
+	steps: {
+		"gated-major": {
+			image:   "docker.io/library/busybox:1.36"
+			volumes: ["`+name+`-data:/data"]
+			command: ["true"]
+			when: ["major-upgrade"]
+		}
+		"gated-minor": {
+			image:   "docker.io/library/busybox:1.36"
+			volumes: ["`+name+`-data:/data"]
+			command: ["true"]
+			when: ["minor-upgrade"]
+		}
+		"gated-manual": {
+			image:   "docker.io/library/busybox:1.36"
+			volumes: ["`+name+`-data:/data"]
+			command: ["true"]
+			when: ["manual"]
+		}
+		"gated-or": {
+			image:   "docker.io/library/busybox:1.36"
+			volumes: ["`+name+`-data:/data"]
+			command: ["true"]
+			when: ["major-upgrade", "manual"]
+		}
+		ungated: {
+			image:   "docker.io/library/busybox:1.36"
+			volumes: ["`+name+`-data:/data"]
+			command: ["true"]
+		}
+	}
+	run: {
+		"pre-upgrade": ["gated-major", "gated-minor", "gated-manual", "gated-or", "ungated"]
+	}
+}
+`)
+	writeFile(t, filepath.Join(dir, "services.cue"), `
+package `+name+`
+
+volumes: "`+name+`-data": {}
+
+services: `+name+`: {
+	image: "docker.io/library/nginx:1.27"
+}
+`)
+
+	return dir
+}
+
+func whenDeploy(t *testing.T, root string, chartDir string) string {
+	t.Helper()
+
+	cwd := filepath.Join(root, "deploy")
+	writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: when-demo
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+services:
+  web:
+    image: docker.io/library/nginx:1.27
+`)
+	return cwd
+}
+
+func whenAddresses(res render.Result) []string {
+	addresses := make([]string, 0, len(res.Phases))
+	for _, s := range res.Phases {
+		addresses = append(addresses, s.Address)
+	}
+	return addresses
+}
+
+func TestWhenAbsentRunsAlways(t *testing.T) {
+	root := t.TempDir()
+	chartDir := whenChart(t, root, "alpha")
+	cwd := whenDeploy(t, root, chartDir)
+
+	res, err := render.Build(context.Background(), render.Options{Cwd: cwd, Target: "default@docker"})
+	require.NoError(t, err)
+
+	// No context at all: only the ungated step runs.
+	require.Equal(t, []string{"alpha/ungated"}, whenAddresses(res))
+}
+
+func TestWhenMajorUpgrade(t *testing.T) {
+	root := t.TempDir()
+	chartDir := whenChart(t, root, "alpha")
+	cwd := whenDeploy(t, root, chartDir)
+
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:    cwd,
+		Target: "default@docker",
+		StepContexts: map[string]shared.StepContext{
+			chartDir: {From: "v1.0.0/r1", To: "v2.0.0/r1"},
+		},
+	})
+	require.NoError(t, err)
+
+	// Major differs: major-upgrade and the OR step run; minor and manual drop.
+	require.Equal(t, []string{"alpha/gated-major", "alpha/gated-or", "alpha/ungated"}, whenAddresses(res))
+}
+
+func TestWhenMinorUpgrade(t *testing.T) {
+	root := t.TempDir()
+	chartDir := whenChart(t, root, "alpha")
+	cwd := whenDeploy(t, root, chartDir)
+
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:    cwd,
+		Target: "default@docker",
+		StepContexts: map[string]shared.StepContext{
+			chartDir: {From: "v1.0.0/r1", To: "v1.1.0/r1"},
+		},
+	})
+	require.NoError(t, err)
+
+	// Same major, minor differs: only minor-upgrade runs among the gated steps.
+	require.Equal(t, []string{"alpha/gated-minor", "alpha/ungated"}, whenAddresses(res))
+}
+
+func TestWhenPatchUpgrade(t *testing.T) {
+	root := t.TempDir()
+	chartDir := whenChart(t, root, "alpha")
+	cwd := whenDeploy(t, root, chartDir)
+
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:    cwd,
+		Target: "default@docker",
+		StepContexts: map[string]shared.StepContext{
+			chartDir: {From: "v1.0.0/r1", To: "v1.0.1/r1"},
+		},
+	})
+	require.NoError(t, err)
+
+	// Patch-only: neither major nor minor differs; only ungated runs.
+	require.Equal(t, []string{"alpha/ungated"}, whenAddresses(res))
+}
+
+func TestWhenRevisionOnly(t *testing.T) {
+	root := t.TempDir()
+	chartDir := whenChart(t, root, "alpha")
+	cwd := whenDeploy(t, root, chartDir)
+
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:    cwd,
+		Target: "default@docker",
+		StepContexts: map[string]shared.StepContext{
+			chartDir: {From: "v1.0.0/r1", To: "v1.0.0/r2"},
+		},
+	})
+	require.NoError(t, err)
+
+	// Revision-only: the r<N> part never affects major/minor.
+	require.Equal(t, []string{"alpha/ungated"}, whenAddresses(res))
+}
+
+func TestWhenManual(t *testing.T) {
+	root := t.TempDir()
+	chartDir := whenChart(t, root, "alpha")
+	cwd := whenDeploy(t, root, chartDir)
+
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:    cwd,
+		Target: "default@docker",
+		Manual: true,
+	})
+	require.NoError(t, err)
+
+	// Manual render: manual and the OR step run; version-gated steps drop
+	// because no from/to context is present.
+	require.Equal(t, []string{"alpha/gated-manual", "alpha/gated-or", "alpha/ungated"}, whenAddresses(res))
+}
+
+func TestWhenNonSteppingChartDrops(t *testing.T) {
+	root := t.TempDir()
+	chartDir := whenChart(t, root, "alpha")
+	otherDir := whenChart(t, root, "beta")
+
+	cwd := filepath.Join(root, "deploy")
+	writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: when-demo
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+    - chart: `+otherDir+`
+services:
+  web:
+    image: docker.io/library/nginx:1.27
+`)
+
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:    cwd,
+		Target: "default@docker",
+		StepContexts: map[string]shared.StepContext{
+			chartDir: {From: "v1.0.0/r1", To: "v2.0.0/r1"},
+		},
+	})
+	require.NoError(t, err)
+
+	// Only alpha carries context; beta's gated steps all drop.
+	require.Equal(t, []string{
+		"alpha/gated-major", "alpha/gated-or", "alpha/ungated",
+		"beta/ungated",
+	}, whenAddresses(res))
+}
+
+func TestWhenEmptyListErrors(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "charts", "alpha", "v1.0.0", "r1")
+	writeFile(t, filepath.Join(root, "charts", "cue.mod", "module.cue"), `
+module: "example.com/charts"
+language: {
+	version: "v0.18.0"
+}
+`)
+	writeFile(t, filepath.Join(dir, "chart.cue"), `
+package alpha
+
+meta: name: "alpha"
+
+lifecycle: {
+	steps: {
+		never: {
+			image:   "docker.io/library/busybox:1.36"
+			volumes: ["alpha-data:/data"]
+			command: ["true"]
+			when: []
+		}
+	}
+	run: "pre-upgrade": ["never"]
+}
+`)
+	writeFile(t, filepath.Join(dir, "services.cue"), `
+package alpha
+
+volumes: "alpha-data": {}
+services: alpha: image: "docker.io/library/nginx:1.27"
+`)
+
+	cwd := filepath.Join(root, "deploy")
+	writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: when-demo
+x-octocompose:
+  charts:
+    - chart: `+dir+`
+services:
+  web:
+    image: docker.io/library/nginx:1.27
+`)
+
+	_, err := render.Build(context.Background(), render.Options{Cwd: cwd, Target: "default@docker"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "empty when list")
+}
+
+// TestWhenFollowsTheDeclaringChart pins that a step's when gate evaluates
+// against the chart that declares the step, not against whoever lists it in a
+// run list: the deployment references alpha's major-gated step, and alpha's
+// version context is what lets it run.
+func TestWhenFollowsTheDeclaringChart(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "charts", "cue.mod", "module.cue"), `
+module: "example.com/charts"
+language: {
+	version: "v0.18.0"
+}
+`)
+
+	// Alpha declares the gated step but never runs it itself; only the
+	// deployment's run list references it.
+	dir := filepath.Join(root, "charts", "alpha", "v1.0.0", "r1")
+	writeFile(t, filepath.Join(dir, "chart.cue"), `package alpha
+
+meta: {
+	name:       "alpha"
+	appVersion: "1.0.0"
+}
+
+lifecycle: {
+	steps: {
+		"gated-major": {
+			image:   "docker.io/library/busybox:1.36"
+			volumes: ["alpha-data:/data"]
+			command: ["true"]
+			when: ["major-upgrade"]
+		}
+	}
+}
+`)
+	writeFile(t, filepath.Join(dir, "services.cue"), `package alpha
+
+volumes: "alpha-data": {}
+
+services: alpha: {
+	image: "docker.io/library/nginx:1.27"
+}
+`)
+
+	cwd := filepath.Join(root, "deploy")
+	writeFile(t, filepath.Join(cwd, "compose.yaml"), `
+name: when-demo
+x-octocompose:
+  charts:
+    - chart: `+dir+`
+  lifecycle:
+    run:
+      pre-upgrade: ["alpha/gated-major"]
+services:
+  web:
+    image: docker.io/library/nginx:1.27
+`)
+
+	// Alpha's context lets the deployment-referenced step run.
+	res, err := render.Build(context.Background(), render.Options{
+		Cwd:    cwd,
+		Target: "default@docker",
+		StepContexts: map[string]shared.StepContext{
+			dir: {From: "v1.0.0/r1", To: "v2.0.0/r1"},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"alpha/gated-major"}, whenAddresses(res))
+
+	// No context drops it, even though the deployment listed it.
+	res, err = render.Build(context.Background(), render.Options{Cwd: cwd, Target: "default@docker"})
+	require.NoError(t, err)
+	require.Empty(t, whenAddresses(res))
+}
+
+// TestPhaseFileStripsWhen pins that the octoctl-only when gate never reaches
+// the engine: the written phase file carries the step service without it,
+// because strict Compose validators reject unknown keys.
+func TestPhaseFileStripsWhen(t *testing.T) {
+	root := t.TempDir()
+	chartDir := whenChart(t, root, "alpha")
+	cwd := whenDeploy(t, root, chartDir)
+
+	_, err := render.Build(context.Background(), render.Options{
+		Cwd:    cwd,
+		Target: "default@docker",
+		StepContexts: map[string]shared.StepContext{
+			chartDir: {From: "v1.0.0/r1", To: "v2.0.0/r1"},
+		},
+	})
+	require.NoError(t, err)
+
+	phaseFile := filepath.Join(cwd, "builds", "default@docker", "octo_phases", "pre-upgrade.yaml")
+	data, err := os.ReadFile(phaseFile)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "pre-upgrade-1", "the running steps must be in the phase file")
+	require.NotContains(t, string(data), "when:", "the when gate is octoctl-only and must not reach the engine")
 }

@@ -177,7 +177,7 @@ func TestOctoDeployOperatorReceivesBaseThenOverlaysSorted(t *testing.T) {
 		require.Contains(t, calls[0], "-f "+filepath.Join(build, "compose.yaml")+
 			" -f "+filepath.Join(build, "compose.incus-templated.yaml")+
 			" -f "+filepath.Join(build, "compose.zzz-second.yaml")+
-			" --os-env up -d")
+			" --os-env --progress=json up -d")
 	})
 
 	t.Run("runtime classes reuse the rendered build with the same files", func(t *testing.T) {

@@ -33,6 +33,7 @@ type Options struct {
 	DryRun          bool
 	KeepFailed      bool
 	NoBackup        bool
+	Force           bool
 	ContextResolver func(ctx context.Context, target string) (string, error)
 }
 
@@ -221,17 +222,93 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		}
 	}
 	if allUpToDate {
-		upgradeOK = true
-		prog.Done(true)
-		if len(plans) == 1 {
-			_, err = fmt.Fprintf(eng.Out, "already up to date (%s: %s)\n", opts.Target, plans[0].curVer.String())
+		if !opts.Force {
+			upgradeOK = true
+			prog.Done(true)
+			if len(plans) == 1 {
+				_, err = fmt.Fprintf(eng.Out, "already up to date (%s: %s)\n", opts.Target, plans[0].curVer.String())
+				return err
+			}
+			parts := make([]string, 0, len(plans))
+			for _, p := range plans {
+				parts = append(parts, fmt.Sprintf("%s: %s", p.chart.Ref, p.curVer.String()))
+			}
+			_, err = fmt.Fprintf(eng.Out, "already up to date (%s: %s)\n", opts.Target, strings.Join(parts, ", "))
 			return err
 		}
-		parts := make([]string, 0, len(plans))
-		for _, p := range plans {
-			parts = append(parts, fmt.Sprintf("%s: %s", p.chart.Ref, p.curVer.String()))
+
+		// Force with no version steps: render with manual context and run
+		// pre-upgrade/post-upgrade phases from the live build. This is the
+		// manual migration run. A dry run prints the phases and execs nothing.
+		forceEng := eng.Clone(eng.Cwd, nil)
+		forceEng.CacheDir = opts.CacheDir
+		forceEng.Manual = true
+		forceEng.SetContextResolver(opts.ContextResolver)
+
+		res, err := forceEng.Render(ctx, opts.Target)
+		if err != nil {
+			return fmt.Errorf("rendering manual steps: %w", err)
 		}
-		_, err = fmt.Fprintf(eng.Out, "already up to date (%s: %s)\n", opts.Target, strings.Join(parts, ", "))
+
+		steps := make([]render.Step, 0, len(res.Steps))
+		for _, s := range res.Steps {
+			steps = append(steps, render.Step{Phase: s.Phase, Address: s.Address, Service: s.Service})
+		}
+
+		if opts.DryRun {
+			upgradeOK = true
+			prog.Done(true)
+			if len(steps) == 0 {
+				_, err = fmt.Fprintf(eng.Out, "already up to date (%s); no manual steps declared\n", opts.Target)
+				return err
+			}
+			_, err = fmt.Fprintf(eng.Out, "already up to date (%s); manual phases:\n", opts.Target)
+			if err != nil {
+				return err
+			}
+			for _, line := range phaseLines(steps) {
+				_, err = fmt.Fprintf(eng.Out, "  %s\n", line)
+				if err != nil {
+					return err
+				}
+			}
+			return err
+		}
+
+		op, err := operator.NewOperator(opts.OpName, forceEng)
+		if err != nil {
+			return err
+		}
+
+		ran := false
+		for _, phase := range []string{"pre-upgrade", "post-upgrade"} {
+			hasSteps := false
+			for _, s := range res.Steps {
+				if s.Phase == phase {
+					hasSteps = true
+					break
+				}
+			}
+			if !hasSteps {
+				continue
+			}
+
+			prog.Suspend()
+			err = forceEng.RunPhase(ctx, opts.Target, op, res, phase)
+			prog.Unsuspend()
+			if err != nil {
+				return err
+			}
+			ran = true
+		}
+
+		upgradeOK = true
+		prog.Done(true)
+		if ran {
+			_, err = fmt.Fprintf(eng.Out, "already up to date (%s); ran manual phases\n", opts.Target)
+		} else {
+			_, err = fmt.Fprintf(eng.Out, "already up to date (%s); no manual steps declared\n", opts.Target)
+		}
 		return err
 	}
 
@@ -269,6 +346,11 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				return fmt.Errorf("preflight checkout %s: %w", step.ver.String(), err)
 			}
 
+			from := p.curVer
+			if i > 0 {
+				from = p.steps[i-1].ver
+			}
+
 			preflightRes, preflightErr := render.Build(ctx, render.Options{
 				Cwd:               eng.Cwd,
 				Target:            opts.Target,
@@ -278,6 +360,10 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				ChartDirs:         map[string]string{p.chart.Ref: chartDirAt(rp, p, step.ver)},
 				DryRun:            true,
 				RuntimeExtensions: eng.RuntimeExtensions,
+				Manual:            opts.Force,
+				StepContexts: map[string]shared.StepContext{
+					p.chart.Ref: {From: from.String(), To: step.ver.String()},
+				},
 			})
 			if preflightErr != nil {
 				prog.On(progress.Event{ID: stepID, ParentID: preflightID, Text: "Render failed", Status: progress.Error})
@@ -307,8 +393,20 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		return err
 	}
 	finalDirs := make(map[string]string, len(plans))
+	finalContexts := make(map[string]shared.StepContext, len(plans))
 	for _, p := range plans {
 		finalDirs[p.chart.Ref] = chartDirAt(repos[p.ref.Repo], p, finalVersions[p])
+		if len(p.steps) == 0 {
+			continue
+		}
+		from := p.curVer
+		if len(p.steps) > 1 {
+			from = p.steps[len(p.steps)-2].ver
+		}
+		finalContexts[p.chart.Ref] = shared.StepContext{
+			From: from.String(),
+			To:   finalVersions[p].String(),
+		}
 	}
 	finalRes, err := render.Build(ctx, render.Options{
 		Cwd:               eng.Cwd,
@@ -319,6 +417,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		ChartDirs:         finalDirs,
 		DryRun:            true,
 		RuntimeExtensions: eng.RuntimeExtensions,
+		Manual:            opts.Force,
+		StepContexts:      finalContexts,
 	})
 	if err != nil {
 		return fmt.Errorf("preflight render failed for the fully upgraded combination: %w", err)
@@ -428,6 +528,38 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		return op.Run(ctx, opts.Target)
 	}
 
+	// bounce recreates the project's containers from the live build through
+	// the operator's own compose CLI. Containers created from the staged
+	// build hold mount sources into the swapped-away .new directory (the
+	// engine resolves relative secret paths against the compose file's
+	// directory at create time), so a later stop+start without recreate
+	// fails on the dead path; down+up from the live build re-resolves them.
+	// Runs once per upgrade after the post-upgrade render, and once at the
+	// end of rollback, uniformly for every operator.
+	bounce := func(ctx context.Context, e *octo.Engine) error {
+		op, err := operator.NewOperator(opts.OpName, e)
+		if err != nil {
+			return err
+		}
+
+		if !e.StreamProgress || (opts.OpName != "docker" && opts.OpName != "incus") {
+			prog.Suspend()
+			defer prog.Unsuspend()
+		}
+
+		e.Args = []string{"down"}
+		err = op.Run(ctx, opts.Target)
+		if err != nil {
+			return fmt.Errorf("down from the live build: %w", err)
+		}
+		e.Args = []string{"up", "-d", "--remove-orphans"}
+		err = op.Run(ctx, opts.Target)
+		if err != nil {
+			return fmt.Errorf("up from the live build: %w", err)
+		}
+		return nil
+	}
+
 	// runPhase renders the build under e's BuildDir and runs one lifecycle phase
 	// of it, so a phase always comes from the build it belongs to.
 	runPhase := func(ctx context.Context, e *octo.Engine, phase string) error {
@@ -535,7 +667,16 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			return true, fmt.Errorf("redeploying the restored build for %s: %w; running instances may be mixed", opts.Target, runErr)
 		}
 
-		return true, builds.Swap(eng.Cwd, opts.Target)
+		err = builds.Swap(eng.Cwd, opts.Target)
+		if err != nil {
+			return true, err
+		}
+		rbEng := newStepEngine()
+		rbEng.SetContextResolver(opts.ContextResolver)
+		if bounceErr := bounce(ctx, rbEng); bounceErr != nil {
+			return true, fmt.Errorf("recreating containers from the restored build: %w", bounceErr)
+		}
+		return true, nil
 	}
 
 	if !opts.NoBackup && curRes.Octoctl.Backup != "off" {
@@ -600,6 +741,12 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			stepEng := newStepEngine()
 			stepEng.BuildDir = staging
 			stepEng.ProgressParent = stepID
+			stepEng.Manual = opts.Force
+			// lastCompleted still holds the previous version here; it advances
+			// only after this step swaps in successfully.
+			stepEng.StepContexts = map[string]shared.StepContext{
+				p.chart.Ref: {From: p.lastCompleted.String(), To: step.ver.String()},
+			}
 
 			preErr := runPhase(ctx, stepEng, "pre-upgrade")
 			if preErr != nil {
@@ -692,9 +839,16 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	// deployment is already upgraded, so a failure reports and stops rather
 	// than rolling anything back.
 	postEng := newStepEngine()
+	postEng.Manual = opts.Force
 	postErr := runPhase(ctx, postEng, "post-upgrade")
 	if postErr != nil {
 		return fmt.Errorf("%w; the upgrade itself completed, live build is %s", postErr, builds.Path(eng.Cwd, opts.Target))
+	}
+
+	bounceEng := newStepEngine()
+	bounceEng.SetContextResolver(opts.ContextResolver)
+	if bounceErr := bounce(ctx, bounceEng); bounceErr != nil {
+		return fmt.Errorf("%w; the upgrade itself completed, live build is %s", bounceErr, builds.Path(eng.Cwd, opts.Target))
 	}
 
 	_, err = shared.CommitDeployment(ctx, eng.Cwd, "upgrade: "+opts.Target)

@@ -40,6 +40,10 @@ package v1
 	networks?: [...string]
 	// depends_on names project services, never steps.
 	depends_on?: _
+	// when lists the predicates that let this step run, evaluated at render
+	// time. Absent: runs whenever its phase runs. Present: runs when any
+	// listed predicate is true.
+	when?: [...("major-upgrade" | "minor-upgrade" | "manual")]
 }
 
 // #Lifecycle is the phase declaration shared by charts and deployments.

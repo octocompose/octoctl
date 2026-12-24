@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/operator"
 	"github.com/octocompose/octoctl/internal/testutil"
@@ -25,6 +27,7 @@ func serveDeployment(t *testing.T, target string) (deployDir string) {
 
 	repoDir, _, _ := testutil.SignedChartsRepo(t, "lifecycle-repo")
 	rev := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
+	signersHash := testutil.SigningHash(t, repoDir, rev)
 
 	deployDir = t.TempDir()
 	compose := `
@@ -39,9 +42,10 @@ x-octocompose:
 `
 	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(compose), 0o600))
 	require.NoError(t, shared.WriteSourcePin(deployDir, "github.com/octocompose/charts", shared.SourcePin{
-		URL:      "https://github.com/octocompose/charts.git",
-		Branch:   "main",
-		Revision: rev,
+		URL:         "https://github.com/octocompose/charts.git",
+		Branch:      "main",
+		Revision:    rev,
+		SignersHash: octogit.Hash(signersHash),
 	}))
 	require.NoError(t, shared.WriteTargetVersion(deployDir, target, "github.com/octocompose/charts", "apps/serve", shared.Version{
 		Semver:   "v1.0.0",

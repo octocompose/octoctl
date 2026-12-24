@@ -51,6 +51,10 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				Name:  "no-backup",
 				Usage: "Skip taking a data backup before upgrading",
 			},
+			&cli.BoolFlag{
+				Name:  "force",
+				Usage: "Run manual-gated lifecycle steps even when no version steps are planned",
+			},
 			&cli.StringFlag{
 				Name:  "cache-dir",
 				Usage: "Override local Git chart cache directory",
@@ -98,6 +102,7 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				DryRun:          cmd.Bool("dry-run"),
 				KeepFailed:      cmd.Bool("keep-failed"),
 				NoBackup:        cmd.Bool("no-backup"),
+				Force:           cmd.Bool("force"),
 				ContextResolver: op.ContextName,
 			})
 		},

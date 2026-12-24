@@ -62,6 +62,12 @@ type Options struct {
 	// RuntimeExtensions names the extensions the running octoctl was built
 	// with; charts read them through octoctl.extensions and @hasExtension.
 	RuntimeExtensions []string
+	// Manual marks the render as a manual run (octo upgrade --force), making the
+	// "manual" when-predicate true.
+	Manual bool
+	// StepContexts carries per-chart version context keyed by raw chart ref
+	// (octo upgrade steps); unlisted charts have no version context.
+	StepContexts map[string]shared.StepContext
 	// BuildDir is an existing directory to write the build under; empty means
 	// the live builds/<target> dir, which is repaired before the write.
 	BuildDir string
@@ -213,7 +219,10 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	runs, steps, err := collectPhases(decls, skip)
+	runs, steps, err := collectPhases(decls, skip, PhaseContext{
+		Manual:       opts.Manual,
+		StepContexts: opts.StepContexts,
+	})
 	if err != nil {
 		return Result{}, err
 	}

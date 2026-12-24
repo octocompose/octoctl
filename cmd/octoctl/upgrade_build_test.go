@@ -165,7 +165,7 @@ func TestOctoUpgradeFirstStepFailureRedeploysTheRestoredBuild(t *testing.T) {
 	require.Equal(t, "v1.0.0/r1", version.String())
 
 	calls := engineCalls(t, callLog)
-	require.Len(t, calls, 6)
+	require.Len(t, calls, 8)
 	require.Contains(t, calls[1], "backup create --name default@incus-")
 	require.Contains(t, calls[2], "nginx:1.27.10")
 	require.Contains(t, calls[3], " stop ")
@@ -174,6 +174,14 @@ func TestOctoUpgradeFirstStepFailureRedeploysTheRestoredBuild(t *testing.T) {
 	require.Contains(t, calls[5], "up -d --remove-orphans")
 	require.Contains(t, calls[5], "nginx:1.27")
 	require.NotContains(t, calls[5], "nginx:1.27.10")
+
+	// The rollback ends with a down+up bounce from the live build.
+	require.Contains(t, calls[6], " down")
+	require.Contains(t, calls[7], "up -d --remove-orphans")
+	for _, c := range calls[6:] {
+		require.Contains(t, c, filepath.Join(liveBuild(deployDir), "demo-stack"))
+		require.NotContains(t, c, ".new")
+	}
 }
 
 func TestOctoUpgradeSecondStepFailureRestoresTheOriginalPin(t *testing.T) {
@@ -199,7 +207,7 @@ func TestOctoUpgradeSecondStepFailureRestoresTheOriginalPin(t *testing.T) {
 	require.Equal(t, "v1.0.0/r1", version.String())
 
 	calls := engineCalls(t, callLog)
-	require.Len(t, calls, 7)
+	require.Len(t, calls, 9)
 	require.Contains(t, calls[1], "backup create --name default@incus-")
 	require.Contains(t, calls[2], "nginx:1.27.10")
 	require.Contains(t, calls[3], "nginx:2.0.0-r3")
@@ -209,6 +217,14 @@ func TestOctoUpgradeSecondStepFailureRestoresTheOriginalPin(t *testing.T) {
 	require.Contains(t, calls[6], "up -d --remove-orphans")
 	require.Contains(t, calls[6], "nginx:1.27")
 	require.NotContains(t, calls[6], "nginx:1.27.10")
+
+	// The rollback ends with a down+up bounce from the live build.
+	require.Contains(t, calls[7], " down")
+	require.Contains(t, calls[8], "up -d --remove-orphans")
+	for _, c := range calls[7:] {
+		require.Contains(t, c, filepath.Join(liveBuild(deployDir), "demo-stack"))
+		require.NotContains(t, c, ".new")
+	}
 }
 
 func TestOctoUpgradeFailedSourcePinRedeploysNothing(t *testing.T) {

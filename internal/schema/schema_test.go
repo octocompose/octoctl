@@ -280,6 +280,35 @@ volumes: data: {}
 `
 	require.NoError(t, chartDef.Unify(ctx.CompileString(chartLifecycle)).Validate(cue.Concrete(true)))
 
+	// A step gates on render-time predicates via when.
+	stepWhen := `
+meta: name: "when-chart"
+lifecycle: {
+	steps: {
+		migrate: {
+			image:   "busybox:1.36"
+			volumes: ["data:/data"]
+			command: ["sh", "-c", "migrate"]
+			when: ["major-upgrade", "manual"]
+		}
+		zone: {
+			service: "app"
+			command: ["sh", "-c", "zone create"]
+			when: ["minor-upgrade"]
+		}
+		always: {
+			image:   "busybox:1.36"
+			volumes: ["data:/data"]
+			command: ["true"]
+		}
+	}
+	run: "pre-upgrade": ["migrate", "zone", "always"]
+}
+services: app: image: "nginx:1.27"
+volumes: data: {}
+`
+	require.NoError(t, chartDef.Unify(ctx.CompileString(stepWhen)).Validate(cue.Concrete(true)))
+
 	// Missing required value fails concrete validation.
 	incomplete := chartDef.Unify(ctx.CompileString(penpotChart))
 	require.Error(t, incomplete.Validate(cue.Concrete(true)))
@@ -315,6 +344,18 @@ volumes: data: {}
 		{
 			name: "rejects an unknown step field",
 			src:  `"x-octocompose": lifecycle: steps: migrate: {image: "busybox:1.36", volumes: ["data:/data"], command: ["true"], retries: 3}`,
+		},
+		{
+			name: "rejects an unknown when predicate",
+			src:  `"x-octocompose": lifecycle: steps: migrate: {image: "busybox:1.36", volumes: ["data:/data"], command: ["true"], when: ["patch-upgrade"]}`,
+		},
+		{
+			name: "rejects a non-list when",
+			src:  `"x-octocompose": lifecycle: steps: migrate: {image: "busybox:1.36", volumes: ["data:/data"], command: ["true"], when: "major-upgrade"}`,
+		},
+		{
+			name: "rejects a non-string when entry",
+			src:  `"x-octocompose": lifecycle: steps: migrate: {image: "busybox:1.36", volumes: ["data:/data"], command: ["true"], when: [42]}`,
 		},
 		{
 			name: "rejects non-string chart in a charts entry",
