@@ -15,7 +15,7 @@ jobs:
       - octoctl
       - stable
     env:
-      OCTOCOMPOSE_TEST_CHARTS_DIR: "../charts"
+      OCTOCOMPOSE_TEST_CHARTS_DIR: "charts"
       INCUS_REMOTE: "local-https"
       OCTOCTL_TEST_E2E_OPERATORS: "incus,podman,docker"
       VERSION: "v1.0.0-dev.0"
@@ -30,7 +30,7 @@ jobs:
         with:
           repository: octocompose/charts
           ref: v1
-          path: ../charts
+          path: charts
           fetch-depth: 0
 
       - name: Check boundaries
