@@ -169,7 +169,9 @@ fixed top-level layout**, so tooling never has to guess where things live:
 _acl        # key-path ACL: which tiers may overwrite vs. extend settings/*
 signing/    # every key in one hierarchy: signing/<role>/<uuid>/<n>/{key.pub,expiry,comment,scopes}
             #   <role> = signer | maintainer (reserved, write authority, Part II) or any
-            #   access-only role; <n> = version, one dir per key version:
+            #   access-only role; signer signs ordinary history, maintainer signs
+            #   store edits (signing/, _acl, delegations/) - disjoint sets, one key
+            #   one role; <n> = version, one dir per key version:
             #   rotation = commit the next <n>, revocation = expiry in the past / remove <n>;
             #   `scopes` (per-repo grants) rides in the same entry for accessor roles,
             #   so grant/revoke is one atomic commit per entry - there is no second store
@@ -270,8 +272,9 @@ commit; `_acl` separates who may edit `target` from who may edit repo URLs.
   its own chain exactly like any tier repo.
 - **A deployment repo is never born server-side.** The client-side tool
   (`octocli`) does the proper initialization and upload: it writes commit 0
-  introducing the customer's own key under `signing/maintainer/` and signs it
-  with their agent key - the genesis self-signing allowance
+  introducing the customer's own key under `signing/maintainer/` plus a signer
+  key for day-to-day commits, and signs it with the maintainer key - the
+  genesis self-signing allowance
   ([&sect;8](ssh-authentication.md)) - then pushes over `git@`, where
   `octo-git-verify` checks the commit-0 rule. octohost only receives
   repositories; it never creates one and never mints a bootstrap maintainer
@@ -333,10 +336,12 @@ Trust and confidentiality flow strictly **downward** through the tree.
   child's `signers-hash` (the `signing/` tree hash, DNSSEC-style). A compromised
   child cannot forge parent or sibling state. The effective key set of a repo is
   its own `signing/` _plus_ the keys inherited from its ancestors through the
-  delegation pins - so a parent's maintainers can always act in a child
-  (break-glass, recovery, demotion), while the child's own keys let it operate
-  independently day to day. Demotion (&sect;22) removes exactly that inherited
-  top-down set. Roles and entry layout are as in [Part II](ssh-authentication.md)
+  delegation pins - so a parent's maintainers can always edit a child's store
+  (break-glass, recovery, demotion - store edits only, never the child's
+  ordinary history, which needs a signer key), while the child's own keys let
+  it operate independently day to day. Demotion (&sect;22) removes exactly
+  that inherited top-down set. Roles and entry layout are as in
+  [Part II](ssh-authentication.md)
   &sect;8 and &sect;17 above.
 - **Accessors: SSH pub keys, and nothing more.** There is **no user management
   in the tree** - an accessor is exactly a key, with the same layout and rules
@@ -345,9 +350,11 @@ Trust and confidentiality flow strictly **downward** through the tree.
   resolved in the same downward walk and are valid **anywhere on the path from
   root to target**, inherited top-down like the signer sets. At auth time
   octo-hostc checks the presented key against the union of accessor-role keys
-  along the verified path, then applies that entry's `scopes`: `signer`/
-  `maintainer` are write authority over Git, accessor roles are login authority
-  at the front door - neither implies the other.
+  along the verified path, then applies that entry's `scopes`: `signer` and
+  `maintainer` are write authority over Git, split by path - signers sign
+  ordinary history, maintainers sign store edits (`signing/`, `_acl`,
+  `delegations/`) - accessor roles are login authority at the front door;
+  none implies another.
 - **Offline root key set:** the root
   key is offline and is a small **set of SSH keys and age identities held by
   humans** (e.g. yours plus two others) - the whole tree does not know these
@@ -510,9 +517,10 @@ How the tree degrades, and who may do what while it does:
 - **Delegation demotion is a downward key operation.** Each octohost can rotate
   its own intermediate age key and re-provision downward payloads to the
   remaining recipients, dropping the demoted one (&sect;19). Demoting a
-  delegation = a normal maintainer-signed commit in the parent that removes or
+  delegation = a maintainer-signed commit in the parent that removes or
   updates `delegations/<child>/` (new `signers_hash` pin or none), plus rotating
-  the child's wrapped age key; from the next verification onward, nodes fail
+  the child's wrapped age key - the `age/` re-wrap rides as an ordinary
+  signer-signed commit; from the next verification onward, nodes fail
   closed on the demoted subtree. The offline root key set exists only for
   root-key rotation and disaster recovery - never mounted, never routine.
 - **Invalid input is quarantined, not applied** (&sect;21 open decision 2): a
@@ -527,7 +535,9 @@ How the tree degrades, and who may do what while it does:
 - **Break-glass for a wedged repo is already in the design, just write it
   down:** because key sets inherit top-down (&sect;19), a child whose
   maintainers were all revoked by mistake is fixed from above - a parent
-  maintainer signs the recovery commit into the child. A wedged _root_ is fixed
+  maintainer signs the recovery store-edit commit into the child (re-enrolling
+  maintainers under `signing/`), the one commit type a parent maintainer can
+  sign there. A wedged _root_ is fixed
   by the offline root key set (&sect;19), the human quorum. What is never done:
   force-push or `git reset` around the hook, or a self-approval rule in the
   chain walk - octogit's first-parent walk and revocation monotonicity stay

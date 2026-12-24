@@ -14,9 +14,10 @@
 | **Authentication** | Proving *who* a principal is. In this spec: an SSH key signature at the front door (user/operator level) or a pinned `signers-hash` chain hop (service level). |
 | **Authorization** | Deciding *what* an authenticated principal may do. In this spec: `scopes` in a `signing/` accessor entry (user level), or role membership in `signing/` (`signer`/`maintainer`, service level). |
 | **Integrity** | The property that data has not been tampered with. Provided by SSH signatures and the octogit chain walk; never confused with authentication. |
-| **Validity** | Whether a signature or commit checks out against the rules (signer set, expiry, monotonicity). Provable from a clone. |
+| **Validity** | Whether a signature or commit checks out against the rules (role set for the paths touched, expiry, monotonicity). Provable from a clone. |
 | **Authority** | Who has power over the store itself. Provable from a clone: a commit editing `signing/` must be signed by a maintainer. |
 | **Canonicity** | Whether a clone is *the* canonical history, not a well-formed side branch. Not provable from a clone alone; anchored by the pinned `signers-hash` and TOFU-once bootstrap. |
+| **Store edit** | A commit touching `signing/`, `_acl`, or `delegations/` - verified against the maintainer set of the parent commit. Every other commit is ordinary history, verified against the signer set. The two role sets are disjoint: one key, one role, never both. |
 | **Fail-closed** | Deny by default. Any unverifiable input, absent dependency, or timeout results in refusal, never in silent acceptance. |
 | **Deployment UI (browser)** | The one hosted browser surface. Served on localhost behind an SSH tunnel; reads only the verified overlay; holds no age keys. Outputs a draft bundle handed to the client tool via an `octoXXX://` protocol link; the tool re-verifies, the human commits over `git@`. Never a principal, never commits itself. |
 | **TOFU** | Trust On First Use. The bootstrap ceremony where the first `signers-hash` is pinned interactively, once, by a human. |
@@ -26,8 +27,8 @@
 | Term | Meaning in this spec |
 | ---- | -------------------- |
 | **Operator** | The offline human (or small human set) holding the root SSH signing keys. Never enrolled in any repo, never mounted on any node. Acts only by signing from offline. The root *age* identity is not held by individuals but by an M-of-N custodian (Vault/KMS/HSM or Shamir split). |
-| **Maintainer** | A key role under `signing/maintainer/`. May sign history *and* edit the store (`signing/`, `_acl`). The only role that can change who else is trusted. |
-| **Signer** | A key role under `signing/signer/`. May sign history (commits, deployments) but not edit the store. Nodes are signers, never maintainers. |
+| **Maintainer** | A key role under `signing/maintainer/`. Signs store-edit commits only - changes to `signing/`, `_acl`, `delegations/`. Its signatures are never accepted on ordinary history, so a maintainer's day-to-day commits need a separate signer key. The only role that can change who else is trusted. |
+| **Signer** | A key role under `signing/signer/`. Signs ordinary history commits (`settings/`, `age/`, deployments, app content) but never store edits. Nodes are signers, never maintainers. |
 | **Accessor** | Any non-reserved role under `signing/<role>/` (e.g. `admin`, `deploy`). Login authority at the front door, carrying a `scopes` file. Not a signer, not a maintainer. |
 | **Node** | A machine in a cell. Has an SSH key generated on first boot into its per-node volume, plus a random hex name. Identity = the key pair. |
 | **Service principal** | A non-human actor: octohost, octo-hostc, a CI runner, an agent. Authenticated the same way as users (a key in the store), never a separate mechanism. |
@@ -72,8 +73,8 @@
 
 | Term | Meaning in this spec |
 | ---- | -------------------- |
-| **octogit** | The Git trust-chain library at `octocompose/octo/octogit`. Verifies single repos and tree walks against pinned signer sets. Never touches age. |
-| **octoage** | The age layer at `octocompose/octo/octoage`. All age operations on the tree: recipient/identity resolution, downward provisioning, re-encryption, recipient rotation, epoch keys. Depends on octogit. |
+| **octogit** | The Git trust-chain library at `octocompose/octo/git`. Verifies single repos and tree walks against pinned signer sets. Never touches age. |
+| **octoage** | The age layer at `octocompose/octo/age`. All age operations on the tree: recipient/identity resolution, downward provisioning, re-encryption, recipient rotation, epoch keys. Depends on octogit. |
 | **octo-git-verify** | The pre-receive/CI binary at `octocompose/octo/cmd/octo-git-verify`. Enforces the push-boundary rules; exit non-zero rejects the push. |
 | **octohostd** | The long-lived daemon: the only holder of state, SSH API + token issuer, Git store, bus publisher. |
 | **octo-hostc** | The ephemeral per-SSH-session forced command (`octo@`). Carries the decision core, answers `AuthorizedKeysCommand`, requests token minting. Holds nothing. |

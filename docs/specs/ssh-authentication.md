@@ -18,8 +18,8 @@ not be conflated (see [Terms](terms.md)):
 - **Service level (machine-to-machine, "internal" auth):** tiers authenticate
   each other through the pinned `signers-hash` chain - the root authenticates
   the next zone, which authenticates its clusters, and so on down the tree.
-  Authorization is role membership in `signing/` (`signer` signs history,
-  `maintainer` edits the store, accessor roles log in). Integrity at both
+  Authorization is role membership in `signing/` (`signer` signs ordinary
+  history, `maintainer` signs store edits, accessor roles log in). Integrity at both
   levels is the same thing: SSH signatures and the octogit chain walk prove
   data is un-tampered; integrity is never a substitute for authentication.
 
@@ -51,7 +51,7 @@ entry under `signing/<role>/<uuid>/<n>/` carries its `scopes` file next to
 grant or revoke, reusable by TUIs and nodes alike.
 
 **The trust model is the charts model, already implemented in octoctl, being
-extracted into `octocompose/octo/octogit`.** The `signing/` hierarchy (keys, roles,
+extracted into `octocompose/octo/git`.** The `signing/` hierarchy (keys, roles,
 and each accessor entry's `scopes`) and the CA both chain the same way the
 charts implementation chains chart-repo signers (see the separate "Charts and
 Trust" note); the chaining policy (`signers-hash` pin, first-parent walk,
@@ -74,35 +74,46 @@ the old and new revision enforcing signer handoffs and revocation monotonicity;
 and bootstrap is TOFU-once, done interactively at first use
 (`octo trust add`-style confirmation) rather than silently. Human-gated key
 authorization and the signer set are therefore the same governance applied at
-two layers: who may sign the store, and what a key may do.
+two layers: who may sign store edits, and what a key may do.
 
-**Two roles, two relations.** Under `signing/`, the reserved roles are `signer`
-and `maintainer`: `signing/signer/<uuid>/<n>/` holds the keys whose signatures
-are accepted on history; `signing/maintainer/<uuid>/<n>/` holds the keys that
-may sign _and_ edit the store itself, meaning all of `signing/` - keys, roles,
-and each entry's `scopes`. (Any other role under `signing/` is access-only -
-[Part III](git-tree.md)'s accessors, [&sect;19](git-tree.md).)
-Maintainers are therefore the only role that can change who else is trusted, and
-the verifier already enforces it: an update to `signing/` is accepted only in a
-commit signed by an existing maintainer from the parent commit. Commit 0 of a
-repository (`len(parents) == 0`) must introduce and be signed by a maintainer -
-nodes never commit to a repository until a maintainer exists - so there is no
+**Two roles, two relations, disjoint sets.** Under `signing/`, the reserved
+roles are `signer` and `maintainer`: `signing/signer/<uuid>/<n>/` holds the
+keys whose signatures are accepted on ordinary history commits;
+`signing/maintainer/<uuid>/<n>/` holds the keys whose signatures are accepted
+on store-edit commits - changes to `signing/` (keys, roles, and each entry's
+`scopes`), `_acl`, and `delegations/`. (Any other role under `signing/` is
+access-only - [Part III](git-tree.md)'s accessors, [&sect;19](git-tree.md).)
+The verifier enforces the split by path: a commit touching `signing/`, `_acl`,
+or `delegations/` is accepted only when signed by an existing maintainer from
+the parent commit; any other commit (`settings/`, `age/`, app content) only
+when signed by an existing signer from the parent commit. The sets are
+disjoint - one key, one role, the same key material never enrolled under
+both - so a maintainer key's signature is never accepted on ordinary history
+and a signer key's never on a store edit; a maintainer's day-to-day commits go
+out under a separate signer key. Maintainers are therefore the only role that
+can change who else is trusted. Commit 0 of a repository (`len(parents) == 0`)
+must introduce and be signed by a maintainer - the genesis carve-out, the one
+commit where a maintainer signature covers ordinary paths too - and may also
+introduce the repository's first signer keys; nodes never commit until a
+maintainer exists and has enrolled their signer key, so there is no
 mid-history first-maintainer exception. **Repositories are only ever created
 client-side** (&sect;12.14): the human's client tool initializes the repo and
 uploads it, so the server never creates a repository and never holds a
 bootstrap maintainer key - there is no server-side exception at all. Roles are
 explicit in the path, not implied by a directory: a key is a maintainer or a
-signer or an accessor, and there is no fourth kind.
+signer or an accessor, never two at once, and there is no fourth kind.
 
 **Validity and authority are both provable from a clone; canonicity is not.**
 The chain walk verifies signatures, handoffs, monotonicity and expiries, and it
-also verifies the store's own write rule: a commit that edits `signing/` is
-accepted only when a maintainer signed it. So a clone does prove authority over
+also verifies the store's own write rule: a commit that edits `signing/`,
+`_acl`, or `delegations/` is accepted only when a maintainer signed it, and
+any other commit only when a signer signed it. So a clone does prove authority over
 the store, and the push boundary is where the one bootstrap allowance lives:
 **`octocompose/octo/cmd/octo-git-verify`**, a pre-receive hook (also run in CI)
-that enforces exactly those rules - maintainer-signed store edits, commit 0
-introducing and being signed by a maintainer, revocation monotonicity,
-timestamp skew - and rejects the push on any violation. The hook and CI are
+that enforces exactly those rules - store edits signed by a maintainer,
+ordinary commits signed by a signer, commit 0 introducing and being signed by
+a maintainer, revocation monotonicity, timestamp skew - and rejects the push
+on any violation. The hook and CI are
 early rejectors and linters, not trust anchors. What no clone can prove is
 that it is the canonical history rather than a well-formed side branch; that is
 what the pin and the TOFU-once bootstrap are for. Keep the three questions
@@ -110,8 +121,11 @@ apart: validity, authority, canonicity. **Genesis-to-now verification is
 anchored, never self-trusting:** because commit 0 always introduces and is
 signed by a maintainer (and nodes never commit before a maintainer exists),
 octogit can walk a repository from commit 0 to `HEAD` with self-signing allowed
-**only** when `len(parents) == 0` - commits `1..N` never self-approve and always
-require a maintainer from the parent commit. That genesis self-sign is the one
+**only** when `len(parents) == 0`. Commits `1..N` never self-approve: every
+signature is evaluated against the parent commit's `signing/` tree, and the
+path split above decides the role set - a store-edit commit requires a
+maintainer from the parent commit, any other commit a signer from the parent
+commit. That genesis self-sign is the one
 bootstrap allowance, and it is always exercised client-side by the human
 creating the repo (&sect;12.14); a genesis walk proves internal chain validity,
 not canonicity: the caller still anchors trust against a pinned
@@ -418,8 +432,10 @@ The honest list of what can go wrong and the design's answer:
     repo.** The chicken-and-egg of "commit 0 needs a maintainer, but no
     maintainer exists yet" is solved by the human, not the daemon: the
     client-side tool (`octocli`) initializes the repository locally, writes
-    commit 0 introducing the human's own key under `signing/maintainer/`, and
-    signs it with their agent key - the genesis self-signing allowance
+    commit 0 introducing the human's own key under `signing/maintainer/` plus
+    a second key under `signing/signer/` for day-to-day commits (a maintainer
+    signature is not accepted on ordinary history), and signs commit 0 with
+    the maintainer key - the genesis self-signing allowance
     (`len(parents) == 0`), the one bootstrap case the chain model permits.
     The client then uploads the repo over `git@`; `octo-git-verify` at the push
     boundary checks that commit 0 introduces and is signed by a maintainer and
