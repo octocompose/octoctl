@@ -52,6 +52,10 @@ x-octocompose:
 		Revision: 1,
 	}))
 
+	// upgrade verifies and commits the deployment repository, so the
+	// hand-assembled directory must become a signed git repo first.
+	testutil.DeploymentRepo(t, deployDir)
+
 	return deployDir
 }
 
