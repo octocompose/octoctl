@@ -36,16 +36,14 @@ jobs:
       - name: Check boundaries
         run: just boundary
 
+      - name: Lint
+        uses: golangci/golangci-lint-action@v9
+
       - name: Build
         run: just build
 
       - name: Test
         run: just test-race
-
-      - name: Lint
-        uses: golangci/golangci-lint-action@v7
-        with:
-          version: v2.15
 
       - name: Test e2e
         run: just test-e2e
