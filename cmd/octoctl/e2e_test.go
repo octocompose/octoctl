@@ -5,9 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -169,10 +167,6 @@ func TestE2ERemoteUpPsExecLogsDown(t *testing.T) {
 }
 
 func testE2ERemoteUpPsExecLogsDown(t *testing.T, op octo.Operator) {
-	if op.Name() == "podman" {
-		ensurePodmanSocket(t)
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
@@ -240,36 +234,4 @@ func randHex(n int) string {
 	buf := make([]byte, n)
 	_, _ = rand.Read(buf)
 	return hex.EncodeToString(buf)
-}
-
-// ensurePodmanSocket starts the rootless podman API socket when it is missing:
-// podman's preferred compose provider (docker-compose) talks to the socket,
-// while podman-compose drives the CLI directly and does not need it.
-func ensurePodmanSocket(t *testing.T) {
-	t.Helper()
-
-	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
-	if runtimeDir == "" {
-		runtimeDir = fmt.Sprintf("/run/user/%d", os.Getuid())
-	}
-	sock := filepath.Join(runtimeDir, "podman", "podman.sock")
-	_, err := os.Stat(sock)
-	if err == nil {
-		return
-	}
-
-	require.NoError(t, os.MkdirAll(filepath.Dir(sock), 0o700))
-	cmd := exec.CommandContext(t.Context(), "podman", "system", "service", "--time=0", "unix://"+sock) //nolint:gosec // test-only daemon
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		_, err := os.Stat(sock)
-		if err == nil {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatalf("podman socket %s did not come up", sock)
 }

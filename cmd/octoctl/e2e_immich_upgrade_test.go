@@ -99,9 +99,6 @@ func TestE2EImmichUpgrade(t *testing.T) {
 
 	for _, op := range e2eOperators(t) {
 		t.Run(op.Name(), func(t *testing.T) {
-			if op.Name() == "podman" {
-				ensurePodmanSocket(t)
-			}
 			testE2EImmichUpgrade(t, op, chartsDir)
 		})
 	}
