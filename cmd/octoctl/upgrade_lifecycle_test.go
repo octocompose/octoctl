@@ -8,12 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	octogit "github.com/octocompose/octo/git"
+
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 // writeChartLifecycle gives one demo chart version a pre-upgrade and a
@@ -69,7 +71,7 @@ func newUpgradeFixture(t *testing.T, prepareCommand string, failService string) 
 	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "cue.mod", "module.cue"),
 		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "maint/key1.pub", pub))
+	testutil.WriteSigningKey(t, repoDir, "maintainer", pub)
 
 	writeDemoChartVersion(t, repoDir, "v1.0.0/r1", "1.0.0", "", "")
 	writeChartLifecycle(t, repoDir, "v1.0.0/r1", "prepare")
@@ -90,16 +92,16 @@ x-octocompose:
       rewrite:
         github.com/octocompose/charts: `+repoDir+`
 `), 0o600))
-	require.NoError(t, git.WriteSourcePin(deployDir, "github.com/octocompose/charts", git.SourcePin{
-		URL:      "https://github.com/octocompose/charts.git",
-		Branch:   "main",
-		Revision: rev1,
+	require.NoError(t, shared.WriteSourcePin(deployDir, "github.com/octocompose/charts", shared.SourcePin{
+		URL:         "https://github.com/octocompose/charts.git",
+		Branch:      "main",
+		Revision:    rev1,
+		SignersHash: octogit.Hash(testutil.SigningHash(t, repoDir, rev1)),
 	}))
-	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo", git.Version{
+	require.NoError(t, shared.WriteTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo", shared.Version{
 		Semver:   "v1.0.0",
 		Revision: 1,
 	}))
-	require.NoError(t, trust.WriteSigner(trust.SignersDir(deployDir, "github.com/octocompose/charts"), "maint/key1.pub", pub))
 
 	writeDemoChartVersion(t, repoDir, "v1.1.0/r1", "1.1.0", "", "")
 	writeChartLifecycle(t, repoDir, "v1.1.0/r1", prepareCommand)
@@ -107,7 +109,7 @@ x-octocompose:
 	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "v1.1.0/r1")
 
 	binDir := t.TempDir()
-	callLog := filepath.Join(deployDir, "engine.log")
+	callLog := filepath.Join(t.TempDir(), "engine.log")
 	script := `
 if [ "$1" = "ls" ] && [ "$2" = "-q" ]; then exit 0; fi
 if [ "$1" = "ls" ] && [ "$2" = "--all" ]; then echo '[]'; exit 0; fi
@@ -127,6 +129,8 @@ esac
 	t.Setenv("OCTOCOMPOSE_TARGET", "")
 	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
 	t.Setenv("INCUS_REMOTE", "")
+
+	testutil.DeploymentRepo(t, deployDir)
 
 	return upgradeFixture{deployDir: deployDir, callLog: callLog}
 }
@@ -204,7 +208,7 @@ func TestOctoUpgradeAbortsOnAFailedPreUpgradeStep(t *testing.T) {
 	require.Len(t, lines, 1, "only the failed step reached the engine: %v", lines)
 	require.Contains(t, lines[0], "run --rm pre-upgrade-1")
 
-	gotVer, err := git.ReadTargetVersion(f.deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo")
+	gotVer, err := shared.ReadTargetVersion(f.deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo")
 	require.NoError(t, err)
 	require.Equal(t, "v1.0.0/r1", gotVer.String())
 }

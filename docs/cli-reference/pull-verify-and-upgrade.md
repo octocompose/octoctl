@@ -6,19 +6,20 @@
 octoctl octo pull [--repo <host>/<owner>/<repo>] [--cache-dir <dir>]
 ```
 
-Fetches chart repositories into the local blobless sparse cache and verifies
-their SSH signature chain.
+Fetches chart repositories into the local cache (full clone, no checkout) and
+verifies their SSH signature chain.
 
-- **Inside a deployment (with `octocompose/sources/`):** Fetches every pinned
-  repo (or only `--repo`), verifies the full `<old-revision>..HEAD` chain of
-  trust against `octocompose/signers/<repo>/` (accepting `signers/` updates only
-  in commits signed by an already-trusted key), updates
-  `octocompose/signers/<repo>/`, and advances
-  `octocompose/sources/<repo>/revision`.
+- **Inside a deployment (with `octocompose/sources/`):** First verifies the
+  deployment's own chain from genesis, then fetches every pinned repo (or only
+  `--repo`), verifies the full `<old-revision>..HEAD` chain of trust against
+  the chart's `signing/` tree pinned by `signers-hash` (accepting `signing/`
+  updates only in maintainer-signed commits), updates the `signers-hash` pin
+  when the tree hash changes, and advances
+  `octocompose/sources/<repo>/revision`. The pin update is a signed commit on
+  the deployment chain.
 - **Standalone (`--repo` with no pinned sources):** Clones/fetches
   `<host>/<owner>/<repo>` into the cache and verifies its branch `HEAD` against
-  the repo's own root `signers/` (self-anchored chain from the first commit
-  introducing `signers/`).
+  the repo's own root `signing/` store (self-anchored chain from genesis).
 
 | Flag                           | Description                                                             |
 | ------------------------------ | ----------------------------------------------------------------------- |
@@ -36,9 +37,10 @@ octoctl octo verify [--repo <host>/<owner>/<repo> | --dir <dir>] [--cache-dir <d
 Verifies SSH signatures and pinned chart paths.
 
 - **Inside a deployment (with `octocompose/sources/`):** Runs **offline**
-  against the local cache: verifies the pinned `revision` commit against
-  `octocompose/signers/<repo>/` and confirms that every per-target version
-  recorded under `octocompose/targets/*/versions/` exists at that revision.
+  against the local cache: verifies the pinned `revision` commit against the
+  chart's `signing/` tree pinned by `signers-hash` and confirms that every
+  per-target version recorded under `octocompose/targets/*/versions/` exists at
+  that revision.
 - **Standalone (`--repo` with no pinned sources):** Syncs
   `<host>/<owner>/<repo>` into the cache **with all refs (branches and tags)**
   and verifies **every commit reachable from every ref** against the signer set
@@ -47,8 +49,7 @@ Verifies SSH signatures and pinned chart paths.
   `<semver>/r<N>` chart version at the default-branch tip is CUE-validated,
   every package under `packages/` is validated (its `package.cue` bindings plus
   every version dir), then the module as a whole is vetted
-  (`module vets clean at <sha>`): the sparse cache clone is expanded first so
-  `packages/` and cross-package imports are covered. Output:
+  (`module vets clean at <sha>`). Output:
   `<repo>: N commits across M refs verified, K active signer(s), tip <sha> (<branch>) signed by <name> <fp>`
   followed by `K chart versions valid at <sha>` and
   `J package versions valid at <sha>`.
@@ -135,8 +136,9 @@ restored, so the deployment is exactly where it was.
 
 ### Upgrade lifecycle
 
-1. Syncs the chart repository and verifies the `<old-revision>..HEAD` SSH
-   signature chain against `octocompose/signers/<repo>/`.
+1. Verifies the deployment's own chain from genesis, syncs the chart repository,
+   and verifies the `<old-revision>..HEAD` SSH signature chain against the
+   chart's `signing/` tree pinned by `signers-hash`.
 2. Plans the version steps (stepping across intermediate minor/major versions so
    migrations run in order).
 3. **Preflight-renders every step** in dry-run mode before touching any
@@ -146,7 +148,7 @@ restored, so the deployment is exactly where it was.
    the [lifecycle phases](../chart-maintainers.md#lifecycle-phases-lifecyclecue)
    the upgrade would run, and any chart-declared warnings, deprecations, or info
    messages, then exits.
-5. Otherwise, updates `octocompose/sources/` and `octocompose/signers/`, then
+5. Otherwise, updates `octocompose/sources/` (including `signers-hash`), then
    for each step:
    - Updates `octocompose/targets/<target>/versions/`.
    - Renders the step into `builds/<target>.new/`, runs the chart's

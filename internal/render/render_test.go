@@ -14,18 +14,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/cuecontext"
 	"filippo.io/age"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/ssh"
 
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/config"
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/secrets"
-	"github.com/octocompose/octoctl/internal/trust"
+	"github.com/octocompose/octoctl/internal/testutil"
 )
 
 func encryptSecret(t *testing.T, plaintext []byte, recipient age.Recipient) []byte {
@@ -1299,7 +1303,7 @@ secrets:
 	})
 }
 
-func TestBuildPinnedSignedRemoteChartViaMirror(t *testing.T) {
+func TestBuildPinnedSignedRemoteChart(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	sshPub, err := ssh.NewPublicKey(pub)
@@ -1311,14 +1315,19 @@ func TestBuildPinnedSignedRemoteChartViaMirror(t *testing.T) {
 	keyPath := filepath.Join(t.TempDir(), "signing_key")
 	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(pemBlock), 0o600))
 
-	// Create a real local Git chart repo mirror with an SSH-signed commit.
-	mirrorDir := t.TempDir()
-	setupLocalChartRepo(t, mirrorDir)
-	require.NoError(t, trust.WriteSigner(filepath.Join(mirrorDir, "signers"), "jochumdev/key1.pub", pubLine))
+	// Create a real local Git chart repo with an SSH-signed commit and signing/ entries.
+	repoDir := t.TempDir()
+	setupLocalChartRepo(t, repoDir)
+	keyUUID := uuid.New().String()
+	for _, role := range []string{"maintainer", "signer"} {
+		keyDir := filepath.Join(repoDir, "signing", role, keyUUID, "1")
+		require.NoError(t, os.MkdirAll(keyDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(keyDir, "key.pub"), []byte(pubLine+"\n"), 0o644))
+	}
 
 	runGit := func(args ...string) string {
 		cmd := exec.CommandContext(t.Context(), "git", args...)
-		cmd.Dir = mirrorDir
+		cmd.Dir = repoDir
 		out, gErr := cmd.CombinedOutput()
 		require.NoError(t, gErr, "git %v: %s", args, string(out))
 		return strings.TrimSpace(string(out))
@@ -1329,8 +1338,9 @@ func TestBuildPinnedSignedRemoteChartViaMirror(t *testing.T) {
 	runGit("add", "-A")
 	runGit("-c", "gpg.format=ssh", "-c", "user.signingkey="+keyPath, "-c", "commit.gpgsign=true", "commit", "-S", "-m", "release penpot v2.5.4/r1")
 	rev := runGit("rev-parse", "HEAD")
+	signersHash := testutil.SigningHash(t, repoDir, rev)
 
-	// Set up deployment pinned to the signed commit with repos.rewrite pointing to the local mirror.
+	// Set up deployment pinned to the signed commit with repos.rewrite pointing to the local repo.
 	deployDir := t.TempDir()
 	writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
 name: pinned-penpot
@@ -1344,31 +1354,43 @@ x-octocompose:
   octoctl:
     repos:
       rewrite:
-        github.com/octocompose/charts: `+mirrorDir+`
+        github.com/octocompose/charts: `+repoDir+`
 `)
-	require.NoError(t, git.WriteSourcePin(deployDir, "github.com/octocompose/charts", git.SourcePin{
-		URL:      "https://github.com/octocompose/charts.git",
-		Branch:   "main",
-		Revision: rev,
+	require.NoError(t, shared.WriteSourcePin(deployDir, "github.com/octocompose/charts", shared.SourcePin{
+		URL:         "https://github.com/octocompose/charts.git",
+		Branch:      "main",
+		Revision:    rev,
+		SignersHash: octogit.Hash(signersHash),
 	}))
-	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/penpot", git.Version{
+	require.NoError(t, shared.WriteTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/penpot", shared.Version{
 		Semver:   "v2.5.4",
 		Revision: 1,
 	}))
 
 	cacheDir := t.TempDir()
 
-	// Without trusted signers pinned, render MUST refuse to evaluate the chart.
+	// Wrong SignersHash must fail verification.
+	require.NoError(t, shared.WriteSourcePin(deployDir, "github.com/octocompose/charts", shared.SourcePin{
+		URL:         "https://github.com/octocompose/charts.git",
+		Branch:      "main",
+		Revision:    rev,
+		SignersHash: octogit.Hash("0000000000000000000000000000000000000000"),
+	}))
 	_, err = render.Build(context.Background(), render.Options{
 		Cwd:      deployDir,
 		Target:   "default@incus",
 		CacheDir: cacheDir,
 		DryRun:   true,
 	})
-	require.ErrorIs(t, err, trust.ErrNoSigners)
+	require.Error(t, err)
 
-	// Pin the signer key under octocompose/signers/<repo>/ -> render succeeds!
-	require.NoError(t, trust.WriteSigner(trust.SignersDir(deployDir, "github.com/octocompose/charts"), "jochumdev/key1.pub", pubLine))
+	// Correct SignersHash -> render succeeds.
+	require.NoError(t, shared.WriteSourcePin(deployDir, "github.com/octocompose/charts", shared.SourcePin{
+		URL:         "https://github.com/octocompose/charts.git",
+		Branch:      "main",
+		Revision:    rev,
+		SignersHash: octogit.Hash(signersHash),
+	}))
 
 	res, err := render.Build(context.Background(), render.Options{
 		Cwd:      deployDir,

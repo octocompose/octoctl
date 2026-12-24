@@ -5,9 +5,10 @@ import (
 	"os"
 	"strings"
 
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/urfave/cli/v3"
 
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/verify"
 )
@@ -51,7 +52,7 @@ func resolveCacheDir(cmd *cli.Command) (string, error) {
 	}
 	if cacheDir == "" {
 		var err error
-		cacheDir, err = git.DefaultCacheDir()
+		cacheDir, err = octogit.DefaultCacheDir()
 		if err != nil {
 			return "", err
 		}

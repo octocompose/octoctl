@@ -5,9 +5,12 @@ import (
 	"os"
 	"strings"
 
+	octogit "github.com/octocompose/octo/git"
+
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"github.com/urfave/cli/v3"
 
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/upgrade"
 )
@@ -71,16 +74,16 @@ func upgradeCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				cacheDir = strings.TrimSpace(envCacheDir)
 			}
 			if cacheDir == "" {
-				cacheDir, err = git.DefaultCacheDir()
+				cacheDir, err = octogit.DefaultCacheDir()
 				if err != nil {
 					return err
 				}
 			}
 
-			var goal git.Version
+			var goal shared.Version
 			rawTo := strings.TrimSpace(cmd.String("to"))
 			if rawTo != "" {
-				goal, err = git.ParseVersion(rawTo)
+				goal, err = shared.ParseVersion(rawTo)
 				if err != nil {
 					return err
 				}

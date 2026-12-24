@@ -16,7 +16,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/octocompose/octoctl/internal/config"
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/shared"
 )
 
@@ -275,7 +274,7 @@ func ResolveFeatureDefinition(name string, charts []Chart) (cue.Value, string, e
 		if ch.Dir == "" {
 			continue
 		}
-		moduleRoot := git.FindChartRepoRoot(ch.Dir)
+		moduleRoot := shared.FindChartRepoRoot(ch.Dir)
 		if moduleRoot == "" {
 			continue
 		}
@@ -287,7 +286,7 @@ func ResolveFeatureDefinition(name string, charts []Chart) (cue.Value, string, e
 	}
 	root := ""
 	if len(charts) > 0 {
-		root = git.FindChartRepoRoot(charts[0].Dir)
+		root = shared.FindChartRepoRoot(charts[0].Dir)
 	}
 	return cue.Value{}, root, fmt.Errorf("%w: no definition in chart repo %s (expected %s/%s/r<N>/feature.cue)",
 		ErrFeatureNotShipped, root, shared.FeaturesDir, name)

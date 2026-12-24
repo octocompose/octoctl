@@ -49,13 +49,14 @@ x-octocompose:
 
 For Git chart references, `octo init`:
 
-1. Syncs the repository into the local blobless sparse cache and verifies the
-   SSH signature on `HEAD` against the repo's `signers/` next to `cue.mod/` (git
-   root for a monorepo, `octo/` for a vendor repo).
-2. Prompts to trust those signers and writes them under
-   `octocompose/signers/<repo>/`.
-3. Pins the repo under `octocompose/sources/<repo>/{url,branch,revision}` and
-   the selected chart version under
+1. Syncs the repository into the local cache (full clone, no checkout) and
+   verifies the SSH signature chain on `HEAD` against the repo's `signing/`
+   store next to `cue.mod/` (git root for a monorepo, `octo/` for a vendor
+   repo).
+2. Prompts to trust those signers and pins the verified `signing/` tree hash as
+   `signers-hash` - no key copies are written.
+3. Pins the repo under `octocompose/sources/<repo>/{url,branch,revision,signers-hash}`
+   and the selected chart version under
    `octocompose/targets/<target>/versions/<repo>/<subpath>`.
 4. Runs the selected operator's `Init` hook (e.g. Incus remote, Podman
    connection, Docker context) and saves target vars under
@@ -106,8 +107,8 @@ directory (or `-P`). It never touches `compose.yaml`/`compose.cue`, `secrets/`,
 
 | Command                                           | Purpose                                                                                                                                                                             |
 | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signers/`, `packages/`, `apps/`)                                                                                            |
-| `octoctl octo chart init --vendor <dir>`          | Scaffold a vendor `octo/` module root inside an existing repo (`octo/cue.mod`, `octo/signers/`, `octo/v1.0.0/r1/`)                                                                  |
+| `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signing/`, `packages/`, `apps/`)                                                                                            |
+| `octoctl octo chart init --vendor <dir>`          | Scaffold a vendor `octo/` module root inside an existing repo (`octo/cue.mod`, `octo/signing/`, `octo/v1.0.0/r1/`)                                                                  |
 | `octoctl octo chart init <dir>`                   | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default/values.yaml`)                                                          |
 | `octoctl octo chart version <from-dir> [new-ver]` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE; without `new-ver`, report findings and prompt |
 | `octoctl octo chart package <dir> [--json]`       | Print a package's tag bindings, versions (with variants), and channels; `--json` for scripts                                                                                        |
@@ -116,7 +117,7 @@ Use `--module <path>` with `octo chart init` to set the CUE module path
 (default: `github.com/octocompose/charts`; with `--vendor`, defaults to
 `<origin host>/<owner>/<repo>/octo`). Local Git config (`user.name`,
 `user.signingkey`) is used to populate maintainer metadata and the initial
-signer key under `signers/` (under `octo/signers/` with `--vendor`).
+signer key under `signing/` (under `octo/signing/` with `--vendor`).
 
 Without `<new-ver>`, `octo chart version` first reports, for the app directory
 containing `<from-dir>`: open pull requests whose head branch publishes that app
@@ -163,9 +164,9 @@ Execution steps:
 4. Aborts if `<version-dir>` already exists on the remote base branch (checked
    via the forge contents API when the remote maps to a forge, else
    `git fetch` + `ls-tree`; hinting `octoctl octo chart version`).
-5. Verifies `git config gpg.format` is `ssh` and that `user.signingkey` matches
-   a public key in the repo's `signers/` next to `cue.mod/` (for vendor `octo/`
-   layouts, the module path must also equal `<host>/<owner>/<repo>/octo`).
+5. Verifies that `user.signingkey` matches an active key in the repo's
+   `signing/` store next to `cue.mod/` (for vendor `octo/` layouts, the module
+   path must also equal `<host>/<owner>/<repo>/octo`).
 6. Unless `--dry-run` is set, stages _only_ `<version-dir>` in a temporary
    detached worktree (your branch and working tree are never touched), creates
    an SSH-signed commit (`git commit -S`), and pushes it to `octo/<version-dir>`
@@ -190,12 +191,12 @@ octoctl octo chart push --draft apps/penpot  # only pending changes under one ap
 A partitioned push collects every pending change under `<dir>` - `git diff`
 against the remote base branch, uncommitted edits, and untracked files - and
 splits it by ownership: a path under `apps/<name>/` belongs to that app, every
-other path (`signers/`, `packages/`, `apps/` itself) to one repo-wide bucket. It
+other path (`signing/`, `packages/`, `apps/` itself) to one repo-wide bucket. It
 is monorepo-only: a vendor `octo/` module root is refused.
 
 Validation runs once, before anything is committed: the whole module is vetted,
 every `<semver>/r<N>` chart version on disk is validated, the local signing key
-is checked against `signers/`, and an added app version directory that already
+is checked against `signing/`, and an added app version directory that already
 exists on the remote base is rejected (removals are allowed, since immutability
 covers additions). `--remote`, `--base`, and `--draft` apply to every bucket.
 
@@ -225,15 +226,15 @@ Fetches a pull request (`42`, `#42`, or a full PR URL such as
 `https://github.com/octocompose/charts/pull/42`) into an isolated temporary
 worktree (never mutating your current branch or dirty working tree), validates
 immutability, CUE packages, examples, and SSH signing keys, creates an
-SSH-signed commit locally, self-verifies it against root `signers/`, and pushes
-to the target base branch.
+SSH-signed commit locally, self-verifies it against the root `signing/` store,
+and pushes to the target base branch.
 
 | Flag                             | Default                    | Description                                                                                                                                   |
 | -------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--repo <host>/<owner>/<repo>`   | _(current repo)_           | Target chart repository when running outside a local checkout (honors `octoctl.repos.rewrite`)                                                |
 | `--remote <name>`                | `origin`                   | Git remote name when running inside a local checkout                                                                                          |
 | `--base <branch>`                | _(PR base or remote HEAD)_ | Target branch to merge into                                                                                                                   |
-| `--strategy <squash\|merge\|ff>` | `squash`                   | Merge strategy (`squash`: single signed commit; `merge`: `--no-ff -S`; `ff`: `--ff-only` requiring all PR commits to be signed by `signers/`) |
+| `--strategy <squash\|merge\|ff>` | `squash`                   | Merge strategy (`squash`: single signed commit; `merge`: `--no-ff -S`; `ff`: `--ff-only` requiring all PR commits to be signed by `signing/` keys) |
 | `-m`, `--message <msg>`          | _(PR title + `(#<id>)`)_   | Custom commit message for `squash` or `merge`                                                                                                 |
 | `--dry-run`                      | `false`                    | Run fetch, merge, immutability, CUE, and signer checks without pushing                                                                        |
 | `-y`, `--yes`                    | `false`                    | Skip interactive summary confirmation prompt                                                                                                  |
@@ -245,5 +246,5 @@ instance so every tag binding resolves, and any other entry must be a version
 dir, `package.cue`, or an allowlisted non-CUE file. Version dirs are immutable
 like app releases; only `package.cue` (and friends) may be edited. All `apps/`
 charts are re-validated, so a binding that breaks an importer is rejected before
-signing and pushing. If the PR touches `signers/`, affected paths and SSH key
+signing and pushing. If the PR touches `signing/`, affected paths and SSH key
 SHA-256 fingerprints are highlighted in the confirmation summary.

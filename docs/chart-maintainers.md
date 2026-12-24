@@ -6,7 +6,7 @@ CUE charts in an OctoCompose charts repository (monorepo or standalone).
 ## Prerequisites: Git SSH signing
 
 Every commit on `main` must be SSH-signed by a key listed in the repository's
-root `signers/` directory. Configure Git SSH signing locally:
+`signing/` store (next to `cue.mod/`). Configure Git SSH signing locally:
 
 ```bash
 git config --global gpg.format ssh
@@ -20,7 +20,7 @@ None of GitHub's web-UI merge buttons preserve a maintainer's SSH signature on
 `main`:
 
 - **Merge commit** and **Squash and merge** sign the new commit with GitHub's
-  web-flow GPG key (`web-flow@github.com`) rather than a key in `signers/`.
+  web-flow GPG key (`web-flow@github.com`) rather than a key in `signing/`.
 - **Rebase and merge** replays commits with new committer metadata and strips
   their original SSH signatures, leaving unsigned commits on `main` even when
   the branch is fast-forwardable.
@@ -59,7 +59,8 @@ This creates:
 
 - `cue.mod/module.cue` - CUE module root so `cue vet`, `cue fmt`, and CUE LSP
   work natively
-- `signers/` - populated with your local Git `user.signingkey` if configured
+- `signing/` - trust store populated with your local Git `user.signingkey` as
+  maintainer and signer (one UUID, both roles) if configured
 - `packages/` - package kinds, one directory per kind (`library/` for reusable
   service packages): `<kind>/<name>/package.cue` (tags + channels) plus
   immutable `<kind>/<name>/<semver>/r<N>/version.cue` (#Service + variants)
@@ -74,7 +75,7 @@ octoctl octo chart init charts/apps/myapp/v1.0.0/r1
 Creates `chart.cue`, `config.cue`, `services.cue`, and
 `examples/default/values.yaml`, then validates the example against the chart. If
 run outside an existing charts repo, it also initializes `cue.mod/module.cue`
-and `signers/`.
+and `signing/`.
 
 All version directory names must be CUE import-path conformant (lowercase
 `[a-z0-9]`, `-`, `.`, `_` only).
@@ -92,14 +93,14 @@ octoctl octo chart init --vendor .                       # module defaults to gi
 
 This creates `octo/cue.mod/module.cue` (module path
 `<host>/<owner>/<repo>/octo`, derived from the `origin` remote or set explicitly
-with `--module`), `octo/signers/`, and a first chart at `octo/v1.0.0/r1/`.
+with `--module`), `octo/signing/`, and a first chart at `octo/v1.0.0/r1/`.
 `.octo/` is accepted as an alias when reading existing repos, but the scaffold
 always creates `octo/`.
 
 Publish rules for the vendor layout are the same as for the monorepo, with all
 paths relative to the `octo/` module root:
 
-- `signers/` lives at `octo/signers/` (next to `cue.mod/`), and every commit on
+- `signing/` lives at `octo/signing/` (next to `cue.mod/`), and every commit on
   the default branch must be SSH-signed by an active key listed there.
 - Chart versions live at `octo/vX/rN/` (single app) or `octo/apps/<app>/vX/rN/`
   (multiple apps) and are strictly immutable once published.
@@ -638,9 +639,9 @@ octoctl octo chart push --dry-run charts/apps/penpot/v2.19.5/r2
    `examples/` (`*/values.yaml`, `*/compose.yaml`).
 2. Fetches `--remote` (default `origin`) and aborts if the version directory
    already exists remotely.
-3. Verifies `git config gpg.format` is `ssh` and that your `user.signingkey` is
-   present in the `signers/` directory next to `cue.mod/` (at the git root for a
-   monorepo, under `octo/` for a vendor repo).
+3. Verifies that your `user.signingkey` is present and active in the `signing/`
+   store next to `cue.mod/` (at the git root for a monorepo, under `octo/` for
+   a vendor repo).
 4. Without `--dry-run`, stages _only_ the new version directory (git-root
    relative, e.g. `octo/v1.1.0/r1` for a vendor repo), creates an SSH-signed
    commit (`git commit -S`), and pushes `HEAD`.
@@ -670,31 +671,36 @@ before any branch is pushed. See
 [the CLI reference](cli-reference/init-and-push.md#pushing-a-whole-monorepo) for
 the bucket and branch rules.
 
-## Managing `signers/`
+## Managing `signing/`
 
-Each authorized release key lives in its own `.pub` file under root `signers/`
-(e.g. `signers/<username>/<date>-<key>.pub`). Never delete `.pub` files so
-historical commits remain verifiable:
+Each authorized key lives at `signing/<role>/<uuid>/<version>/key.pub` under the
+module root, with optional `comment`, `expiry`, and `scopes` files. Roles are
+`signer` (ordinary history commits) and `maintainer` (store edits - changes to
+`signing/` itself). Never delete key entries so historical commits remain
+verifiable:
 
-- **Adding or rotating a key:** Add a new `<date>-<name>.pub` file (for example
-  `signers/jochumdev/2026-12-08-yubikey-2.pub`), commit with an
-  **already-trusted active** key (`git commit -S`), and merge. Downstream
-  deployments walking `<old-revision>..HEAD` on `octo pull` or `octo upgrade`
-  accept the new key and sync `octocompose/signers/` automatically when the
-  `signers/` tree hash changes.
+- **Adding or rotating a key:** Create `signing/<role>/<uuid>/1/key.pub` (generate
+  a fresh UUID, version starts at 1) with the OpenSSH public key line, optionally
+  a `comment` file, then commit with an **already-trusted active maintainer** key
+  (`git commit -S`) and merge. Store edits are maintainer-signed by chain rule.
+  Downstream deployments walking `<old-revision>..HEAD` on `octo pull` or
+  `octo upgrade` accept the new key and update their `signers-hash` pin
+  automatically when the `signing/` tree hash changes - no key copies are made.
 - **Revoking a key:** Use `octoctl octo chart revoke` on a branch and open a PR
-  for 4-eye review. A key cannot sign its own revocation commit; sign with a
-  different active key from `signers/`:
+  for 4-eye review. The target is a `SHA256:<fingerprint>` or a
+  `role/uuid[/version]` path. A key cannot sign its own revocation commit; sign
+  with a different active maintainer key:
 
 ```bash
 git checkout -b revoke/yubikey-1
-octoctl octo chart revoke jochumdev/yubikey-1.pub \
+octoctl octo chart revoke signer/<uuid> \
   --until 2026-12-08T02:00:00Z \
   --reason "rotated yubikey"
 git push -u origin revoke/yubikey-1
 ```
 
-Once revoked, a key fingerprint can never be un-revoked or deleted, and
-`--until` can never be moved past the original revocation commit's timestamp.
-Use `--dry-run` first to inspect valid vs invalidated commits and any affected
-`apps/` releases after `--until`.
+Revocation writes an `expiry` file next to `key.pub` (RFC 3339 UTC cutoff on
+line 1, optional reason on line 2). Once revoked, a key fingerprint can never be
+un-revoked or deleted, and `--until` can never be moved past the original
+revocation commit's timestamp. Use `--dry-run` first to inspect valid vs
+invalidated commits and any affected `apps/` releases after `--until`.

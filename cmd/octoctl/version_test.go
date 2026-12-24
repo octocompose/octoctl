@@ -173,3 +173,52 @@ func TestChartVersionPipedStdinUsesDefaults(t *testing.T) {
 	require.FileExists(t, filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r2", "chart.cue"))
 	_ = runOcto
 }
+
+func TestChartVersionShorthandArgSuffixes(t *testing.T) {
+	runOcto, repoDir := setupVersionForgeTest(t, nil)
+
+	fromDir := filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1")
+	out, err := runOcto(repoDir, "", "chart", "version", fromDir, "v2.20")
+	require.NoError(t, err)
+	require.Contains(t, out, "created chart version v2.20.0/r1")
+
+	dest := filepath.Join(repoDir, "apps", "demo", "v2.20.0", "r1", "chart.cue")
+	require.FileExists(t, dest)
+	data, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `appVersion:  "2.20.0"`)
+	require.NoDirExists(t, filepath.Join(repoDir, "apps", "demo", "v2.20"))
+}
+
+func TestChartVersionInteractiveShorthandSuffixes(t *testing.T) {
+	runOcto, repoDir := setupVersionForgeTest(t, nil)
+
+	fromDir := filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1")
+	out, err := runOcto(repoDir, "v1.1\nr1\n", "chart", "version", fromDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "created chart version v1.1.0/r1")
+	require.FileExists(t, filepath.Join(repoDir, "apps", "demo", "v1.1.0", "r1", "chart.cue"))
+}
+
+func TestChartVersionUpstreamShorthandTagSetsCanonicalDefault(t *testing.T) {
+	// Fake OCI registry serving a shorthand semver tag newer than v1.0.0.
+	regSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/v2/library/demo/tags/list", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"name": "library/demo", "tags": []string{"latest", "v2.1"}})
+	}))
+	t.Cleanup(regSrv.Close)
+
+	runOcto, repoDir := setupVersionForgeTest(t, nil)
+
+	fromDir := filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1")
+	services := "package demo\n\nservices: {\n\tapp: {\n\t\timage:   *\"" + regSrv.Listener.Addr().String() + "/library/demo:v1.0.0\" | string\n\t\trestart: *\"always\" | string\n\t\tports:   [\"\\\\(values.port):80\"]\n\t}\n}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(fromDir, "services.cue"), []byte(services), 0o600))
+
+	out, err := runOcto(repoDir, "\n\n", "chart", "version", fromDir)
+	require.NoError(t, err)
+	require.Contains(t, out, "upstream image tag: v2.1")
+	require.Contains(t, out, "New version (semver) [v2.1.0]:")
+	require.FileExists(t, filepath.Join(repoDir, "apps", "demo", "v2.1.0", "r1", "chart.cue"))
+	require.NoDirExists(t, filepath.Join(repoDir, "apps", "demo", "v2.1"))
+}

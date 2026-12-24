@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/ast"
 	"cuelang.org/go/cue/cuecontext"
@@ -22,12 +24,12 @@ import (
 	"filippo.io/age"
 	"go.yaml.in/yaml/v3"
 
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/builds"
 	"github.com/octocompose/octoctl/internal/config"
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/schema"
 	"github.com/octocompose/octoctl/internal/secrets"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 // ErrInvalidTarget reports a target string not in "<name>@<operator>" format.
@@ -579,7 +581,7 @@ type loadedChart struct {
 
 // loadCharts evaluates every chart instance in declaration order. Local refs
 // and ChartDirs overrides load directly; remote refs are grouped by repo so
-// git.Sync, trust.VerifyCommit, and git.Checkout each run once per repo.
+// octogit.Sync, octogit.Verify, and octogit.Checkout each run once per repo.
 func loadCharts(
 	ctx context.Context,
 	cueCtx *cue.Context,
@@ -596,8 +598,8 @@ func loadCharts(
 
 	type remoteSpec struct {
 		idx      int
-		ref      git.Ref
-		ver      git.Version
+		ref      shared.Ref
+		ver      shared.Version
 		chartRel string
 	}
 	byRepo := make(map[string][]remoteSpec)
@@ -628,7 +630,7 @@ func loadCharts(
 			continue
 		}
 
-		ref, err := git.ResolveRef(ctx, spec.Ref, repoRewrites)
+		ref, err := shared.ResolveRef(ctx, spec.Ref, repoRewrites)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrRemoteChart, err)
 		}
@@ -642,7 +644,7 @@ func loadCharts(
 	if len(repoOrder) > 0 {
 		var err error
 		if cacheDir == "" {
-			cacheDir, err = git.DefaultCacheDir()
+			cacheDir, err = octogit.DefaultCacheDir()
 			if err != nil {
 				return nil, err
 			}
@@ -651,9 +653,9 @@ func loadCharts(
 		for _, repo := range repoOrder {
 			group := byRepo[repo]
 
-			pin, err := git.ReadSourcePin(cwd, repo)
+			pin, err := shared.ReadSourcePin(cwd, repo)
 			if err != nil {
-				if errors.Is(err, git.ErrNotFound) {
+				if errors.Is(err, shared.ErrNotFound) {
 					return nil, fmt.Errorf("%w: %s (not pinned under octocompose/sources/)", ErrRemoteChart, group[0].ref.Repo)
 				}
 				return nil, err
@@ -663,13 +665,13 @@ func loadCharts(
 				// A bare ref (empty subpath) resolves into the vendor namespace octo/.
 				subpath := rs.ref.Subpath
 				if subpath == "" {
-					subpath = git.ModuleRootPrefix
+					subpath = shared.ModuleRootPrefix
 				}
 				ver := rs.ref.Version
 				if ver.Semver == "" || ver.Revision < 1 {
-					ver, err = git.ReadTargetVersion(cwd, target, repo, subpath)
+					ver, err = shared.ReadTargetVersion(cwd, target, repo, subpath)
 					if err != nil {
-						if errors.Is(err, git.ErrNotFound) {
+						if errors.Is(err, shared.ErrNotFound) {
 							return nil, fmt.Errorf("%w: %s (no pinned version for target %s)", ErrRemoteChart, specs[rs.idx].Ref, target)
 						}
 						return nil, err
@@ -681,34 +683,36 @@ func loadCharts(
 				group[j] = rs
 			}
 
-			repoDir := git.RepoCacheDir(cacheDir, repo)
-			if !git.HasCommit(ctx, repoDir, pin.Revision) {
+			repoDir := octogit.RepoCacheDir(cacheDir, repo)
+			if !octogit.HasCommit(ctx, repoDir, pin.Revision) {
 				cloneURL := pin.URL
-				rewritten := config.RewriteRepo(repo, repoRewrites)
+				rewritten := shared.RewriteRepo(repo, repoRewrites)
 				if rewritten != repo {
-					cloneURL = git.ResolveCloneURL(repo, repoRewrites)
+					cloneURL = shared.ResolveCloneURL(repo, repoRewrites)
 				}
-				repoDir, _, _, err = git.Sync(ctx, cacheDir, repo, cloneURL, pin.Branch)
+				repoDir, _, _, err = octogit.Sync(ctx, cacheDir, repo, cloneURL, pin.Branch)
 				if err != nil {
 					return nil, err
 				}
 			}
 
-			modPrefix, err := git.DetectModuleRoot(ctx, repoDir, pin.Revision)
+			modPrefix, err := shared.DetectModuleRoot(ctx, repoDir, pin.Revision)
 			if err != nil {
 				return nil, fmt.Errorf("detecting module root in %s: %w", repo, err)
 			}
 
-			signers, err := trust.LoadSigners(trust.SignersDir(cwd, repo))
-			if err != nil {
-				return nil, err
-			}
-			_, err = trust.VerifyCommit(ctx, repoDir, pin.Revision, signers, modPrefix)
+			cfg := octogit.Config{Dir: repoDir, Prefix: modPrefix}
+			res, err := octogit.Verify(ctx, cfg, "", pin.Revision)
 			if err != nil {
 				return nil, fmt.Errorf("verifying pinned chart repo %s: %w", repo, err)
 			}
+			if res.Commit.SHA != pin.Revision || res.Pin != pin.SignersHash {
+				return nil, fmt.Errorf("pin mismatch for %s@%s: got (%s, %s), want (%s, %s)",
+					repo, shared.ShortRev(pin.Revision), shared.ShortRev(res.Commit.SHA), res.Pin,
+					shared.ShortRev(pin.Revision), pin.SignersHash)
+			}
 
-			err = git.Checkout(ctx, repoDir, pin.Revision)
+			err = octogit.Checkout(ctx, repoDir, pin.Revision)
 			if err != nil {
 				return nil, err
 			}

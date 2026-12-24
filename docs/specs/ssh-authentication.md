@@ -53,16 +53,16 @@ grant or revoke, reusable by TUIs and nodes alike.
 **The trust model is the charts model, already implemented in octoctl, being
 extracted into `octocompose/octo/git`.** The `signing/` hierarchy (keys, roles,
 and each accessor entry's `scopes`) and the CA both chain the same way the
-charts implementation chains chart-repo signers (see the separate "Charts and
-Trust" note); the chaining policy (`signers-hash` pin, first-parent walk,
+charts implementation chains chart-repo `signing/` stores (see the separate
+"Charts and Trust" note); the chaining policy (`signers-hash` pin, first-parent walk,
 handoff and monotonicity rules, add/revoke-key operations) lives in that one
 library, not in each tool. The projects repo carries the unified key hierarchy
 **`signing/<role>/<uuid>/<n>/{key.pub,expiry,comment}`** (one version dir per
 key version; `key.pub` is the OpenSSH public key): rotation = committing the
 next `<n>`; revocation = an `expiry` timestamp in the past (RFC 3339 UTC, so
 history signed before the expiry stays valid while later commits are rejected)
-or removing the version dir - the `signing/`-layout successor of the charts'
-`.pub.revoked` cutoff sidecar. (Timestamp trustworthiness is inherited from the
+or removing the version dir - the same expiry-file model the charts
+implementation uses. (Timestamp trustworthiness is inherited from the
 octoctl charts implementation, not re-invented here: a key's validity is
 evaluated against the **parent commit's** `signing/` tree, so once revoked in a
 parent, no descendant commit signed by that key is valid regardless of its
@@ -72,7 +72,7 @@ octogit implements exactly this policy.) Deployments pin the `signing/` tree
 hash (`signers-hash`); every pull/verify walks the first-parent chain between
 the old and new revision enforcing signer handoffs and revocation monotonicity;
 and bootstrap is TOFU-once, done interactively at first use
-(`octo trust add`-style confirmation) rather than silently. Human-gated key
+(the `octo init` trust confirmation) rather than silently. Human-gated key
 authorization and the signer set are therefore the same governance applied at
 two layers: who may sign store edits, and what a key may do.
 

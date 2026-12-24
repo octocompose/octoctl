@@ -1,4 +1,4 @@
-package git
+package shared
 
 import (
 	"context"
@@ -10,8 +10,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/octocompose/octoctl/internal/shared"
+	octogit "github.com/octocompose/octo/git"
 )
+
+// ModuleRootPrefixes lists the accepted module-root subdirectory names in
+// detection order.
+var ModuleRootPrefixes = []string{ModuleRootPrefix, ModuleRootPrefixAlt}
 
 // ParseTrailingVersion reports whether dir ends in <semver>/r<N>, returning the version.
 func ParseTrailingVersion(dir string) (Version, bool) {
@@ -32,12 +36,12 @@ func ParseTrailingVersion(dir string) (Version, bool) {
 func FindChartRepoRoot(dir string) string {
 	cur := filepath.Clean(dir)
 	for {
-		_, err := os.Stat(filepath.Join(cur, shared.CueModDir, "module.cue")) //nolint:gosec // walking up from user cwd to locate module root
+		_, err := os.Stat(filepath.Join(cur, CueModDir, "module.cue")) //nolint:gosec // walking up from user cwd to locate module root
 		if err == nil {
 			return cur
 		}
 		for _, prefix := range ModuleRootPrefixes {
-			_, err = os.Stat(filepath.Join(cur, filepath.FromSlash(prefix), shared.CueModDir, "module.cue")) //nolint:gosec // walking up from user cwd to locate module root
+			_, err = os.Stat(filepath.Join(cur, filepath.FromSlash(prefix), CueModDir, "module.cue")) //nolint:gosec // walking up from user cwd to locate module root
 			if err == nil {
 				return filepath.Join(cur, filepath.FromSlash(prefix))
 			}
@@ -48,16 +52,6 @@ func FindChartRepoRoot(dir string) string {
 		}
 		cur = parent
 	}
-}
-
-// ConfigValue returns a git config value for dir ("" when unset or git fails).
-func ConfigValue(ctx context.Context, dir string, key string) string {
-	return configValue(dir, key)
-}
-
-// ShowToplevel returns the absolute git root of the repository containing dir.
-func ShowToplevel(ctx context.Context, dir string) (string, error) {
-	return showToplevel(dir)
 }
 
 // ShortRev truncates a revision for display.
@@ -91,25 +85,10 @@ func ParseRepoFromURL(rawURL string) (string, string) {
 	return "", ""
 }
 
-// ResolveMergeBaseBranch picks the merge/publish base branch: the explicit
-// base, the PR base, or the remote's HEAD branch, defaulting to main.
-func ResolveMergeBaseBranch(ctx context.Context, repoDir string, remote string, explicitBase string, prBase string) string {
-	b := strings.TrimSpace(explicitBase)
-	if b != "" {
-		return b
-	}
-	b = strings.TrimSpace(prBase)
-	if b != "" {
-		return b
-	}
-
-	return defaultBranchOf(repoDir, remote)
-}
-
 // ChartVersionDirs lists every apps/<name>/<semver>/r<N> dir under moduleRoot
 // on disk (vendor module roots keep versions directly under the module root).
 func ChartVersionDirs(moduleRoot string) ([]string, error) {
-	appsDir := filepath.Join(moduleRoot, shared.AppsDir)
+	appsDir := filepath.Join(moduleRoot, AppsDir)
 	if _, err := os.Stat(appsDir); err != nil {
 		appsDir = moduleRoot
 	}
@@ -139,4 +118,53 @@ func ChartVersionDirs(moduleRoot string) ([]string, error) {
 	}
 	slices.Sort(dirs)
 	return dirs, nil
+}
+
+// DetectModuleRoot returns the git-root-relative module-root prefix at rev
+// ("" or an entry of ModuleRootPrefixes).
+func DetectModuleRoot(ctx context.Context, repoDir string, rev string) (string, error) {
+	ok, err := octogit.PathExists(ctx, repoDir, rev, CueModDir+"/module.cue")
+	if err != nil {
+		return "", err
+	}
+	if ok {
+		return "", nil
+	}
+	for _, prefix := range ModuleRootPrefixes {
+		ok, err = octogit.PathExists(ctx, repoDir, rev, prefix+"/"+CueModDir+"/module.cue")
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return prefix, nil
+		}
+	}
+	return "", fmt.Errorf("%w: no cue.mod/module.cue at git root or under %s/ at %s",
+		ErrNotFound, strings.Join(ModuleRootPrefixes, "/ or "), rev)
+}
+
+// DiscoverVersionsAt lists <semver>/r<N> directories under subpath in revision.
+func DiscoverVersionsAt(ctx context.Context, repoDir string, revision string, subpath string) ([]Version, error) {
+	semvers, err := octogit.ListDirs(ctx, repoDir, revision, subpath)
+	if err != nil {
+		return nil, fmt.Errorf("listing versions at %s (%s): %w", revision, subpath, err)
+	}
+
+	var versions []Version
+	for _, sem := range semvers {
+		revs, err := octogit.ListDirs(ctx, repoDir, revision, PrefixPath(subpath, sem))
+		if err != nil {
+			return nil, err
+		}
+		for _, rev := range revs {
+			ver, parseErr := ParseVersion(sem + "/" + rev)
+			if parseErr != nil || ver.Revision < 1 {
+				continue
+			}
+			versions = append(versions, ver)
+		}
+	}
+
+	slices.SortFunc(versions, CompareVersion)
+	return versions, nil
 }

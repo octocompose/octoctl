@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/testutil"
+
 	"filippo.io/age"
 	"github.com/stretchr/testify/require"
 
@@ -48,6 +50,8 @@ func editTestDeploy(t *testing.T, composeName string, composeContent string) (st
 	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "octocompose", "recipients", "ops"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "octocompose", "recipients", "ops", "key.pub"),
 		[]byte(id.Recipient().String()+"\n"), 0o644))
+	testutil.DeploymentRepo(t, cwd)
+
 	return cwd, id
 }
 

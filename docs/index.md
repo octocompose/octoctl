@@ -11,7 +11,7 @@ signatures, prompts for the chart's `values:`, writes the secrets, and lays out
 the deployment:
 
 ```bash
-octoctl octo init octocompose.dev/v1/apps/penpot@v2.19.5/r2 ./my-penpot --yes
+octoctl octo init octocompose.dev/v1/apps/penpot ./my-penpot --yes
 cd my-penpot && octoctl up -d
 ```
 
@@ -122,10 +122,10 @@ octoctl down
 
 ## Documentation map
 
-| Section                                         | What it covers                                                               |
-| ----------------------------------------------- | ---------------------------------------------------------------------------- |
+| Section                                           | What it covers                                                               |
+| ------------------------------------------------- | ---------------------------------------------------------------------------- |
 | [Getting Started](getting-started.md)             | Building `octoctl`, chart-backed and standalone walkthroughs                 |
-| [CLI Reference](cli-reference/index.md)                 | Command routing, global flags, and every `octoctl octo` command              |
+| [CLI Reference](cli-reference/index.md)           | Command routing, global flags, and every `octoctl octo` command              |
 | [Configuration](configuration.md)                 | File discovery, `x-octocompose`, overlays, `compose.cue`, and rewrites       |
 | [Operators and Targets](operators-and-targets.md) | Engine drivers, 5-step resolution, target vars, and remote engines           |
 | [Features](features.md)                           | Reusable CUE feature packages applied as Compose overlays                    |
@@ -134,7 +134,7 @@ octoctl down
 | [Chart Maintainers](chart-maintainers.md)         | Authoring, `@init(...)` defaults, versioning, signing, and publishing charts |
 | [Environment Variables](environment-variables.md) | Complete reference of `OCTOCOMPOSE_*` and engine env vars                    |
 | [FAQ](faq.md)                                     | Engine differences: healthchecks, `service_healthy`, init prompts            |
-| [Specs](specs/index.md)                                 | Specs in development: the control-plane stack, SSH auth, and the Git tree    |
+| [Specs](specs/index.md)                           | Specs in development: the control-plane stack, SSH auth, and the Git tree    |
 
 ## Contributing
 

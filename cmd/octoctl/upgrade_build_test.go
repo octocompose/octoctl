@@ -8,12 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/internal/git"
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 // setupDemoUpgrade pins the demo chart at v1.0.0/r1 - planning the two steps
@@ -44,19 +46,17 @@ x-octocompose:
       rewrite:
         example.com/team/charts: `+repoDir+`
 `), 0o600))
-	require.NoError(t, git.WriteSourcePin(deployDir, "example.com/team/charts", git.SourcePin{
-		URL:      "https://example.com/team/charts.git",
-		Branch:   "main",
-		Revision: headRev,
+	require.NoError(t, shared.WriteSourcePin(deployDir, "example.com/team/charts", shared.SourcePin{
+		URL:         "https://example.com/team/charts.git",
+		Branch:      "main",
+		Revision:    headRev,
+		SignersHash: octogit.Hash(testutil.SigningHash(t, repoDir, headRev)),
 	}))
-	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo",
-		git.Version{Semver: "v1.0.0", Revision: 1}))
-	signers, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
-	require.NoError(t, err)
-	require.NoError(t, trust.ReplaceSigners(trust.SignersDir(deployDir, "example.com/team/charts"), signers))
+	require.NoError(t, shared.WriteTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo",
+		shared.Version{Semver: "v1.0.0", Revision: 1}))
 
 	cacheDir = t.TempDir()
-	callLog = filepath.Join(deployDir, "engine.log")
+	callLog = filepath.Join(t.TempDir(), "engine.log")
 
 	binDir := t.TempDir()
 	writeFakeBin(t, binDir, "incus-compose", `
@@ -79,6 +79,8 @@ esac
 `)
 	path, _ := os.LookupEnv("PATH")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+path)
+
+	testutil.DeploymentRepo(t, deployDir)
 
 	return deployDir, cacheDir, callLog
 }
@@ -127,9 +129,13 @@ func TestOctoUpgradeSwapsTheStagedBuildIn(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(data), "nginx:2.0.0-r3")
 
-	version, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+	version, err := shared.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
 	require.NoError(t, err)
 	require.Equal(t, "v2.0.0/r3", version.String())
+
+	log := testutil.RunGit(t, deployDir, "log", "--format=%s")
+	require.Contains(t, log, "upgrade: default@incus")
+	require.Empty(t, testutil.RunGit(t, deployDir, "status", "--porcelain"))
 }
 
 func TestOctoUpgradeFirstStepFailureRedeploysTheRestoredBuild(t *testing.T) {
@@ -154,7 +160,7 @@ func TestOctoUpgradeFirstStepFailureRedeploysTheRestoredBuild(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(before), string(after))
 
-	version, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+	version, err := shared.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
 	require.NoError(t, err)
 	require.Equal(t, "v1.0.0/r1", version.String())
 
@@ -188,7 +194,7 @@ func TestOctoUpgradeSecondStepFailureRestoresTheOriginalPin(t *testing.T) {
 	require.Equal(t, string(before), string(live))
 	require.NotContains(t, string(live), "nginx:1.27.10")
 
-	version, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+	version, err := shared.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
 	require.NoError(t, err)
 	require.Equal(t, "v1.0.0/r1", version.String())
 

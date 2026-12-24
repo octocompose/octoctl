@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/octocompose/octoctl/internal/git"
+	"github.com/google/uuid"
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/shared"
@@ -15,11 +17,11 @@ import (
 )
 
 // VendorModule scaffolds the octo/ module root inside a vendor repository:
-// octo/{cue.mod,signers} plus a first chart at octo/v1.0.0/r1. The module path
+// octo/{cue.mod,signing} plus a first chart at octo/v1.0.0/r1. The module path
 // defaults to <origin host>/<owner>/<repo>/octo derived from the repo's origin
 // remote. Only the octo/ subdirectory is touched, never the vendor's own tree.
 func VendorModule(ctx context.Context, eng *octo.Engine, dir string, module string, moduleSet bool, force bool, dryRun bool) error {
-	octoDir := filepath.Join(dir, filepath.FromSlash(git.ModuleRootPrefix))
+	octoDir := filepath.Join(dir, filepath.FromSlash(shared.ModuleRootPrefix))
 
 	info, statErr := os.Stat(octoDir)
 	if statErr == nil && info.IsDir() {
@@ -33,16 +35,16 @@ func VendorModule(ctx context.Context, eng *octo.Engine, dir string, module stri
 	}
 
 	if !moduleSet {
-		url := git.RemoteURLRaw(ctx, dir, "origin")
+		url := octogit.RemoteURLRaw(dir, "origin")
 		if url == "" {
 			return fmt.Errorf("deriving module path from the origin remote of %s (pass --module to set it explicitly): no origin URL configured", dir)
 		}
-		host, ownerRepo := git.ParseRepoFromURL(url)
+		host, ownerRepo := shared.ParseRepoFromURL(url)
 		if host == "" || ownerRepo == "" {
 			return fmt.Errorf("cannot derive module path from origin URL %q (pass --module <host>/<owner>/<repo>/%s)",
-				url, git.ModuleRootPrefix)
+				url, shared.ModuleRootPrefix)
 		}
-		module = host + "/" + ownerRepo + "/" + git.ModuleRootPrefix
+		module = host + "/" + ownerRepo + "/" + shared.ModuleRootPrefix
 	}
 
 	if dryRun {
@@ -57,7 +59,7 @@ func VendorModule(ctx context.Context, eng *octo.Engine, dir string, module stri
 		}
 	}
 
-	err := initChartModuleRoot(ctx, octoDir, module)
+	err := initChartModuleRoot(octoDir, module)
 	if err != nil {
 		return err
 	}
@@ -76,7 +78,7 @@ func ChartsRepo(ctx context.Context, eng *octo.Engine, dir string, module string
 		return err
 	}
 
-	err = initChartModuleRoot(ctx, dir, module)
+	err = initChartModuleRoot(dir, module)
 	if err != nil {
 		return err
 	}
@@ -91,8 +93,8 @@ func ChartsRepo(ctx context.Context, eng *octo.Engine, dir string, module string
 	return err
 }
 
-func initChartModuleRoot(ctx context.Context, dir string, module string) error {
-	for _, sub := range []string{shared.CueModDir, shared.SignersDir} {
+func initChartModuleRoot(dir string, module string) error {
+	for _, sub := range []string{shared.CueModDir, shared.SigningDir} {
 		err := os.MkdirAll(filepath.Join(dir, sub), 0o750)
 		if err != nil {
 			return fmt.Errorf("creating %s: %w", sub, err)
@@ -105,15 +107,14 @@ func initChartModuleRoot(ctx context.Context, dir string, module string) error {
 		return fmt.Errorf("writing cue.mod/module.cue: %w", err)
 	}
 
-	populateGitSigner(ctx, dir)
-	return nil
+	return populateGitSigner(dir)
 }
 
 // Chart scaffolds a new chart version directory at dir.
 func Chart(ctx context.Context, eng *octo.Engine, dir string, module string, force bool, dryRun bool) error {
-	ver, hasVer := git.ParseTrailingVersion(dir)
+	ver, hasVer := shared.ParseTrailingVersion(dir)
 	if !hasVer {
-		return fmt.Errorf("%w: chart directory %s must end in <semver>/r<N> (e.g. apps/myapp/v0.1.0/r1)", git.ErrInvalidVersion, dir)
+		return fmt.Errorf("%w: chart directory %s must end in <semver>/r<N> (e.g. apps/myapp/v0.1.0/r1)", shared.ErrInvalidVersion, dir)
 	}
 
 	err := shared.PrepareInitDir(eng.Out, eng.Cwd, dir, force, dryRun)
@@ -122,7 +123,7 @@ func Chart(ctx context.Context, eng *octo.Engine, dir string, module string, for
 	}
 
 	appDir := filepath.Dir(filepath.Dir(dir))
-	repoRoot := git.FindChartRepoRoot(dir)
+	repoRoot := shared.FindChartRepoRoot(dir)
 	foundRoot := repoRoot != ""
 	if !foundRoot {
 		repoRoot = appDir
@@ -140,13 +141,13 @@ func Chart(ctx context.Context, eng *octo.Engine, dir string, module string, for
 		return err
 	}
 
-	maintainer := git.ConfigValue(ctx, "", "user.name")
+	maintainer := octogit.ConfigValue("", "user.name")
 	if maintainer == "" {
 		maintainer = "maintainer"
 	}
 
 	if !foundRoot {
-		err = initChartModuleRoot(ctx, repoRoot, module)
+		err = initChartModuleRoot(repoRoot, module)
 		if err != nil {
 			return err
 		}
@@ -211,17 +212,36 @@ func sanitizeChartName(raw string) string {
 	return out.String()
 }
 
-func populateGitSigner(ctx context.Context, repoRoot string) {
-	signingKey := git.ConfigValue(ctx, repoRoot, "user.signingkey")
+// populateGitSigner registers the repo's user.signingkey as both maintainer
+// and signer under signing/. A no-op when git is not configured yet.
+func populateGitSigner(repoRoot string) error {
+	signingKey := octogit.ConfigValue(repoRoot, "user.signingkey")
 	if signingKey == "" {
-		return
+		return nil
 	}
 
 	pubLine, err := trust.ResolveSigningPublicKey(signingKey)
 	if err != nil {
-		return
+		return fmt.Errorf("resolving signing key: %w", err)
 	}
 
-	userName := sanitizeChartName(git.ConfigValue(ctx, repoRoot, "user.name"))
-	_ = trust.WriteSigner(filepath.Join(repoRoot, shared.SignersDir), userName+"/key1.pub", pubLine)
+	cfg := octogit.Config{Dir: repoRoot}
+	userName := sanitizeChartName(octogit.ConfigValue(repoRoot, "user.name"))
+	keyUUID := uuid.New().String()
+
+	// Same key under both roles: maintainer can edit the store, signer cannot.
+	// Same UUID since it is the same person and key material.
+	for _, role := range []string{"maintainer", "signer"} {
+		err := octogit.AddKey(cfg, octogit.Key{
+			Role:    role,
+			UUID:    keyUUID,
+			Version: 1,
+			Pub:     pubLine,
+			Comment: userName,
+		})
+		if err != nil {
+			return fmt.Errorf("adding %s key: %w", role, err)
+		}
+	}
+	return nil
 }

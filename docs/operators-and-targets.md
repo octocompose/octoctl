@@ -91,9 +91,11 @@ When you run `octoctl` (for target `<name>`, defaulting to `default`):
 
 ## Git policy for `octocompose/`
 
-`octo init` gitignores both `builds/` and `octocompose/` by default. Teams using
-GitOps can un-ignore `octocompose/` with care to share `sources/`, `signers/`,
-`recipients/`, `targets/*/versions/`, and encrypted `targets/*/secrets/*.age` -
-reviewing host-specific target vars like `remote` and ensuring no plaintext
-secrets are placed under `targets/*/secrets/`. Per-host overrides always work
-via engine environment variables.
+Deployments are git repositories from day 0. `octo init` gitignores `builds/`
+and plaintext secrets (`octocompose/secrets/*` and
+`octocompose/targets/*/secrets/*`, with `*.age` re-included) and commits
+everything else - `sources/` pins, `recipients/`, `targets/*/versions/`, and
+encrypted `targets/*/secrets/*.age` - as signed commits on the deployment
+chain. Review host-specific target vars like `remote` before sharing a
+deployment repo, and never place plaintext secrets under `secrets/` directories.
+Per-host overrides always work via engine environment variables.

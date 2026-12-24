@@ -8,15 +8,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/internal/git"
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func TestOctoInitSemverSubReleaseResolution(t *testing.T) {
+	testutil.GitIdentity(t)
 	t.Setenv("OCTOCOMPOSE_TARGET", "")
 	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
 
@@ -65,7 +68,7 @@ func TestOctoInitSemverSubReleaseResolution(t *testing.T) {
 		{
 			name:     "missing semver returns ErrNotFound",
 			chartRef: "example.com/team/charts/apps/demo@v9.0.0",
-			wantErr:  git.ErrNotFound,
+			wantErr:  shared.ErrNotFound,
 		},
 	}
 
@@ -95,7 +98,7 @@ func TestOctoInitSemverSubReleaseResolution(t *testing.T) {
 			}
 			require.NoError(t, err, "stderr: %s", errBuf.String())
 
-			pinnedVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+			pinnedVer, err := shared.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
 			require.NoError(t, err)
 			require.Equal(t, tc.wantVer, pinnedVer.String())
 
@@ -133,20 +136,19 @@ x-octocompose:
       rewrite:
         example.com/team/charts: `+repoDir+`
 `), 0o600))
-	require.NoError(t, git.WriteSourcePin(deployDir, "example.com/team/charts", git.SourcePin{
-		URL:      "https://example.com/team/charts.git",
-		Branch:   "main",
-		Revision: headRev,
+	require.NoError(t, shared.WriteSourcePin(deployDir, "example.com/team/charts", shared.SourcePin{
+		URL:         "https://example.com/team/charts.git",
+		Branch:      "main",
+		Revision:    headRev,
+		SignersHash: octogit.Hash(testutil.SigningHash(t, repoDir, headRev)),
 	}))
-	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo",
-		git.Version{Semver: "v1.0.0", Revision: 1}))
+	require.NoError(t, shared.WriteTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo",
+		shared.Version{Semver: "v1.0.0", Revision: 1}))
 
-	signers, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
-	require.NoError(t, err)
-	require.NoError(t, trust.ReplaceSigners(trust.SignersDir(deployDir, "example.com/team/charts"), signers))
+	testutil.DeploymentRepo(t, deployDir)
 
 	binDir := t.TempDir()
-	callLog := filepath.Join(deployDir, "engine.log")
+	callLog := filepath.Join(t.TempDir(), "engine.log")
 	writeFakeBin(t, binDir, "incus-compose", `
 if [ "$1" = "ls" ] && [ "$2" = "-q" ]; then exit 0; fi
 if [ "$1" = "ls" ] && [ "$2" = "--all" ]; then echo '[]'; exit 0; fi
@@ -192,8 +194,8 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 
 	// Downgrade within same semver (r3 -> r2) is rejected and leaves pin at r3.
 	_, err = runUpgrade("--to", "v1.0.0/r2")
-	require.ErrorIs(t, err, git.ErrInvalidVersion)
-	pinnedVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+	require.ErrorIs(t, err, shared.ErrInvalidVersion)
+	pinnedVer, err := shared.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
 	require.NoError(t, err)
 	require.Equal(t, "v1.0.0/r3", pinnedVer.String())
 

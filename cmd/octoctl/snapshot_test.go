@@ -7,13 +7,15 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"github.com/bradleyjkemp/cupaloy/v2"
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/internal/git"
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 var cliSnapshotter = cupaloy.New(cupaloy.SnapshotSubdirectory(filepath.Join("..", "..", "test", "snapshots", "cmd")))
@@ -114,16 +116,15 @@ func TestSnapshotConfigShowChartBacked(t *testing.T) {
 	data, err := os.ReadFile(testutil.Fixture(t, "deployments", "chart-backed", "compose.yaml"))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yaml"), data, 0o600))
-	require.NoError(t, git.WriteSourcePin(cwd, "example.com/team/charts", git.SourcePin{
-		URL:      "https://example.com/team/charts.git",
-		Branch:   "main",
-		Revision: headRev,
+	require.NoError(t, shared.WriteSourcePin(cwd, "example.com/team/charts", shared.SourcePin{
+		URL:         "https://example.com/team/charts.git",
+		Branch:      "main",
+		Revision:    headRev,
+		SignersHash: octogit.Hash(testutil.SigningHash(t, repoDir, headRev)),
 	}))
-	signers, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
-	require.NoError(t, err)
-	require.NoError(t, trust.ReplaceSigners(trust.SignersDir(cwd, "example.com/team/charts"), signers))
-	require.NoError(t, git.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/demo",
-		git.Version{Semver: "v1.0.0", Revision: 1}))
+
+	require.NoError(t, shared.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/demo",
+		shared.Version{Semver: "v1.0.0", Revision: 1}))
 
 	t.Setenv("XDG_CACHE_HOME", cacheDir) // config show resolves the chart via the default cache dir
 	var outBuf, errBuf bytes.Buffer
@@ -158,18 +159,17 @@ func TestSnapshotConfigShowChartBackedMulti(t *testing.T) {
 	data, err := os.ReadFile(testutil.Fixture(t, "deployments", "chart-backed-multi", "compose.yaml"))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yaml"), data, 0o600))
-	require.NoError(t, git.WriteSourcePin(cwd, "example.com/team/charts", git.SourcePin{
-		URL:      "https://example.com/team/charts.git",
-		Branch:   "main",
-		Revision: headRev,
+	require.NoError(t, shared.WriteSourcePin(cwd, "example.com/team/charts", shared.SourcePin{
+		URL:         "https://example.com/team/charts.git",
+		Branch:      "main",
+		Revision:    headRev,
+		SignersHash: octogit.Hash(testutil.SigningHash(t, repoDir, headRev)),
 	}))
-	signers, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
-	require.NoError(t, err)
-	require.NoError(t, trust.ReplaceSigners(trust.SignersDir(cwd, "example.com/team/charts"), signers))
-	require.NoError(t, git.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/demo",
-		git.Version{Semver: "v1.0.0", Revision: 1}))
-	require.NoError(t, git.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/second",
-		git.Version{Semver: "v1.0.0", Revision: 1}))
+
+	require.NoError(t, shared.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/demo",
+		shared.Version{Semver: "v1.0.0", Revision: 1}))
+	require.NoError(t, shared.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/second",
+		shared.Version{Semver: "v1.0.0", Revision: 1}))
 
 	t.Setenv("XDG_CACHE_HOME", cacheDir)
 	var outBuf, errBuf bytes.Buffer

@@ -1,4 +1,4 @@
-package git
+package shared
 
 import (
 	"errors"
@@ -9,8 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/lock"
-	"github.com/octocompose/octoctl/internal/shared"
 )
 
 // SourcePin records a pinned Git repository under octocompose/sources/<repo>/; Aliases lists vanity prefixes resolving to it.
@@ -18,13 +19,13 @@ type SourcePin struct {
 	URL         string
 	Branch      string
 	Revision    string
-	SignersHash string
+	SignersHash octogit.Hash
 	Aliases     []string
 }
 
 // ReadSourcePin reads octocompose/sources/<repo>/{url,branch,revision,signers-hash} under cwd.
 func ReadSourcePin(cwd string, repo string) (SourcePin, error) {
-	dir := filepath.Join(cwd, shared.DeploymentDir, shared.SourcesDir, filepath.FromSlash(repo))
+	dir := filepath.Join(cwd, DeploymentDir, SourcesDir, filepath.FromSlash(repo))
 
 	urlVal, err := readPinFile(filepath.Join(dir, "url"))
 	if err != nil {
@@ -51,14 +52,14 @@ func ReadSourcePin(cwd string, repo string) (SourcePin, error) {
 		URL:         urlVal,
 		Branch:      branchVal,
 		Revision:    revVal,
-		SignersHash: signersHash,
+		SignersHash: octogit.Hash(signersHash),
 		Aliases:     aliases,
 	}, nil
 }
 
 // deploymentLock serializes the writers of one deployment's octocompose/ tree.
 func deploymentLock(cwd string) (*lock.Lock, error) {
-	dir := filepath.Join(cwd, shared.DeploymentDir)
+	dir := filepath.Join(cwd, DeploymentDir)
 	err := os.MkdirAll(dir, 0o750)
 	if err != nil {
 		return nil, fmt.Errorf("creating deployment dir %s: %w", dir, err)
@@ -79,7 +80,7 @@ func WriteSourcePin(cwd string, repo string, pin SourcePin) error {
 	}
 	defer func() { _ = l.Release() }()
 
-	dir := filepath.Join(cwd, shared.DeploymentDir, shared.SourcesDir, filepath.FromSlash(repo))
+	dir := filepath.Join(cwd, DeploymentDir, SourcesDir, filepath.FromSlash(repo))
 	err = os.MkdirAll(dir, 0o750)
 	if err != nil {
 		return fmt.Errorf("creating source pin dir %s: %w", dir, err)
@@ -97,8 +98,8 @@ func WriteSourcePin(cwd string, repo string, pin SourcePin) error {
 	}
 
 	hashPath := filepath.Join(dir, "signers-hash")
-	if strings.TrimSpace(pin.SignersHash) != "" {
-		err = writePinFile(hashPath, pin.SignersHash)
+	if strings.TrimSpace(string(pin.SignersHash)) != "" {
+		err = writePinFile(hashPath, string(pin.SignersHash))
 		if err != nil {
 			return err
 		}
@@ -127,7 +128,7 @@ func WriteSourcePin(cwd string, repo string, pin SourcePin) error {
 
 // ListSourcePins returns all pinned chart sources under octocompose/sources/, keyed by slash-separated repo path.
 func ListSourcePins(cwd string) (map[string]SourcePin, error) {
-	sourcesPath := filepath.Join(cwd, shared.DeploymentDir, shared.SourcesDir)
+	sourcesPath := filepath.Join(cwd, DeploymentDir, SourcesDir)
 	pins := map[string]SourcePin{}
 
 	err := filepath.WalkDir(sourcesPath, func(p string, d fs.DirEntry, walkErr error) error {
@@ -173,7 +174,7 @@ func ListSourcePins(cwd string) (map[string]SourcePin, error) {
 			URL:         urlVal,
 			Branch:      branchVal,
 			Revision:    revVal,
-			SignersHash: signersHash,
+			SignersHash: octogit.Hash(signersHash),
 			Aliases:     aliases,
 		}
 		return nil
@@ -194,7 +195,7 @@ type TargetVersion struct {
 
 // ListTargetVersions returns all pinned chart versions for repo across octocompose/targets/*/versions/<repo>/.
 func ListTargetVersions(cwd string, repo string) ([]TargetVersion, error) {
-	targetsPath := filepath.Join(cwd, shared.DeploymentDir, shared.TargetsDir)
+	targetsPath := filepath.Join(cwd, DeploymentDir, TargetsDir)
 	entries, err := os.ReadDir(targetsPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -293,7 +294,7 @@ func WriteTargetVersion(cwd string, target string, repo string, subpath string, 
 }
 
 func targetVersionPath(cwd string, target string, repo string, subpath string) string {
-	base := filepath.Join(cwd, shared.DeploymentDir, shared.TargetsDir, target, "versions", filepath.FromSlash(repo))
+	base := filepath.Join(cwd, DeploymentDir, TargetsDir, target, "versions", filepath.FromSlash(repo))
 	if subpath == "" {
 		return filepath.Join(base, "version")
 	}

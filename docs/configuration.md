@@ -185,8 +185,8 @@ registries:
 
 Redirects Git chart fetches to an internal mirror (for example
 `git.internal/mirrors/octocompose-charts.git`) without altering commits, so
-upstream SSH commit signatures still verify against pinned
-`octocompose/signers/<repo>/` keys.
+upstream SSH commit signatures still verify against the chart's `signing/`
+tree pinned by `signers-hash`.
 
 ## Render pipeline and build output
 

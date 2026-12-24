@@ -4,14 +4,16 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/octocompose/octoctl/internal/git"
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/shared"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 // RevokeOptions carries what the chart signers revoke command reads.
@@ -25,16 +27,16 @@ type RevokeOptions struct {
 }
 
 // SignersRevoke revokes an SSH signer key with a time-bounded cutoff
-// (.pub.revoked), optionally staging and signing the revocation commit.
+// (expiry file), optionally staging and signing the revocation commit.
 func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error {
 	// opts.RepoRoot may be the git root of a vendor repo; the module root
-	// (holding cue.mod/ and signers/) can sit under octo/ or .octo/.
-	modRoot := git.FindChartRepoRoot(opts.RepoRoot)
+	// (holding cue.mod/ and signing/) can sit under octo/ or .octo/.
+	modRoot := shared.FindChartRepoRoot(opts.RepoRoot)
 	if modRoot == "" {
 		modRoot = opts.RepoRoot
 	}
 	gitRoot := modRoot
-	top, topErr := git.ShowToplevel(ctx, modRoot)
+	top, topErr := octogit.ShowToplevel(modRoot)
 	if topErr == nil {
 		gitRoot = top
 	}
@@ -46,82 +48,88 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 			modPrefix = ""
 		}
 	}
-	signersGitPath := git.PrefixPath(modPrefix, shared.SignersDir)
 
-	signersDir := filepath.Join(modRoot, shared.SignersDir)
-	signers, err := trust.LoadSigners(signersDir)
+	cfg := octogit.Config{Dir: gitRoot, Prefix: modPrefix}
+
+	keys, err := octogit.LoadKeys(ctx, cfg, "HEAD")
 	if err != nil {
 		return err
 	}
-	if len(signers) == 0 {
-		return fmt.Errorf("%w in %s", trust.ErrNoSigners, signersDir)
+	if len(keys) == 0 {
+		return fmt.Errorf("%w in %s", octogit.ErrNoKeys, filepath.Join(modRoot, shared.SigningDir))
 	}
 
-	targetFP, err := resolveSignerFingerprint(signers, opts.Target)
+	targetFP, targetRef, err := resolveKeyFingerprint(keys, opts.Target)
 	if err != nil {
 		return err
 	}
 
-	var matched []trust.Signer
+	var matched []octogit.Key
 	activeRemaining := 0
-	for _, s := range signers {
-		if s.Fingerprint == targetFP {
-			matched = append(matched, s)
+	for _, k := range keys {
+		if k.Fingerprint == targetFP {
+			matched = append(matched, k)
 			continue
 		}
-		if !s.Revoked() {
+		if !k.Revoked(time.Now()) {
 			activeRemaining++
 		}
 	}
-	existingUntil := matched[0].RevokedAt
+
+	var existingUntil time.Time
+	if len(matched) > 0 {
+		existingUntil = matched[0].Expiry
+	}
 
 	now := time.Now().UTC().Truncate(time.Second)
 	until := now
 	if opts.UntilRaw != "" {
 		parsed, parseErr := time.Parse(time.RFC3339, opts.UntilRaw)
 		if parseErr != nil {
-			return fmt.Errorf("%w: invalid --until timestamp %q: %w", trust.ErrInvalidRevocation, opts.UntilRaw, parseErr)
+			return fmt.Errorf("%w: invalid --until timestamp %q: %w", octogit.ErrInvalidRevocation, opts.UntilRaw, parseErr)
 		}
 		until = parsed.UTC().Truncate(time.Second)
 	}
 	if until.After(now) {
 		return fmt.Errorf("%w: --until %s is in the future (now is %s)",
-			trust.ErrInvalidRevocation, until.Format(time.RFC3339), now.Format(time.RFC3339))
+			octogit.ErrInvalidRevocation, until.Format(time.RFC3339), now.Format(time.RFC3339))
 	}
 
 	if !existingUntil.IsZero() && until.After(existingUntil) {
-		firstRevokeTime, revErr := trust.FirstRevokeCommitTime(ctx, gitRoot, "HEAD", targetFP, modPrefix)
+		firstRevokeTime, revErr := octogit.FirstRevoke(ctx, cfg, "HEAD", targetFP)
 		if revErr != nil {
 			return revErr
 		}
 		if until.After(firstRevokeTime) {
 			return fmt.Errorf("%w: --until %s exceeds original revocation commit time %s",
-				trust.ErrInvalidRevocation, until.Format(time.RFC3339), firstRevokeTime.Format(time.RFC3339))
+				octogit.ErrInvalidRevocation, until.Format(time.RFC3339), firstRevokeTime.Format(time.RFC3339))
 		}
 	}
 
 	if activeRemaining == 0 {
-		return fmt.Errorf("%w: revoking %s would leave no active signers", trust.ErrNoSigners, targetFP)
+		return fmt.Errorf("%w: revoking %s would leave no active signers", octogit.ErrNoKeys, targetFP)
 	}
 
 	if !opts.NoCommit {
-		localFP, keyErr := verifyLocalSigningKeyTrusted(ctx, modRoot)
+		localFP, keyErr := verifyLocalSigningKeyTrusted(modRoot)
 		if keyErr != nil {
 			return keyErr
 		}
 		if localFP == targetFP {
-			return fmt.Errorf("%w: cannot revoke your own signing key %s", trust.ErrRevokedSigner, targetFP)
+			return fmt.Errorf("%w: cannot revoke your own signing key %s", octogit.ErrRevokedSigner, targetFP)
 		}
 	}
 
-	_, _, err = trust.VerifyRepoAt(ctx, gitRoot, "HEAD", modPrefix)
+	_, err = octogit.Verify(ctx, cfg, "", "HEAD")
 	if err != nil {
 		return fmt.Errorf("preflight trust chain check failed: %w", err)
 	}
 
-	signersOut, err := git.RevList(ctx, gitRoot, git.RevListOptions{From: "HEAD", FirstParent: true, Path: signersGitPath})
+	// Walk signing/ history to find handoff commits by the target key.
+	signingPath := shared.PrefixPath(modPrefix, shared.SigningDir)
+	signersOut, err := octogit.RevList(ctx, gitRoot, octogit.RevListOptions{From: "HEAD", FirstParent: true, Path: signingPath})
 	if err != nil {
-		return fmt.Errorf("walking signers history: %w", err)
+		return fmt.Errorf("walking signing history: %w", err)
 	}
 
 	var latestHandoffSHA string
@@ -130,9 +138,9 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		if sha == "" {
 			continue
 		}
-		inspected, inspectErr := trust.InspectCommitSignature(ctx, gitRoot, sha)
+		inspected, inspectErr := octogit.VerifySignature(ctx, cfg, sha)
 		if inspectErr != nil {
-			return fmt.Errorf("inspecting signers handoff %s: %w", sha, inspectErr)
+			return fmt.Errorf("inspecting signing handoff %s: %w", sha, inspectErr)
 		}
 		if inspected.Fingerprint != targetFP {
 			continue
@@ -143,8 +151,8 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		}
 	}
 	if latestHandoffSHA != "" && until.Before(latestHandoffTime) {
-		return fmt.Errorf("%w: --until %s is earlier than signers/ handoff commit %s (%s); minimum safe --until is %s",
-			trust.ErrInvalidRevocation,
+		return fmt.Errorf("%w: --until %s is earlier than signing/ handoff commit %s (%s); minimum safe --until is %s",
+			octogit.ErrInvalidRevocation,
 			until.Format(time.RFC3339),
 			latestHandoffSHA,
 			latestHandoffTime.Format(time.RFC3339),
@@ -152,7 +160,7 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		)
 	}
 
-	allCommitsOut, err := git.RevList(ctx, gitRoot, git.RevListOptions{From: "HEAD", FirstParent: true})
+	allCommitsOut, err := octogit.RevList(ctx, gitRoot, octogit.RevListOptions{From: "HEAD", FirstParent: true})
 	if err != nil {
 		return fmt.Errorf("listing commits: %w", err)
 	}
@@ -164,7 +172,7 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		if sha == "" {
 			continue
 		}
-		inspected, inspectErr := trust.InspectCommitSignature(ctx, gitRoot, sha)
+		inspected, inspectErr := octogit.VerifySignature(ctx, cfg, sha)
 		if inspectErr != nil || inspected.Fingerprint != targetFP {
 			continue
 		}
@@ -174,7 +182,7 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		}
 
 		invalidatedSHAs = append(invalidatedSHAs, sha)
-		diffOut, diffErr := git.DiffTreeRoot(ctx, gitRoot, sha)
+		diffOut, diffErr := octogit.DiffTreeRoot(ctx, gitRoot, sha)
 		if diffErr != nil {
 			return fmt.Errorf("listing files in %s: %w", sha, diffErr)
 		}
@@ -193,8 +201,8 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 	slices.Sort(releaseList)
 
 	names := make([]string, 0, len(matched))
-	for _, s := range matched {
-		names = append(names, s.Name)
+	for _, k := range matched {
+		names = append(names, k.Role+"/"+k.UUID)
 	}
 	_, err = fmt.Fprintf(out, "Revoking %s (%s) until %s\n", strings.Join(names, ", "), targetFP, until.Format(time.RFC3339))
 	if err != nil {
@@ -225,26 +233,28 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		return nil
 	}
 
-	stagePaths := make([]string, 0, len(matched))
-	for _, s := range matched {
-		err = trust.WriteRevocation(signersDir, s.Name, until, opts.Reason)
+	var stagePaths []string
+	for _, k := range matched {
+		err = octogit.RevokeKey(cfg, k.Ref(), until, opts.Reason)
 		if err != nil {
 			return err
 		}
-		stagePaths = append(stagePaths, git.PrefixPath(modPrefix, "signers/"+s.Name+".revoked"))
+		ref := k.Ref()
+		stagePaths = append(stagePaths, shared.PrefixPath(modPrefix,
+			path.Join(shared.SigningDir, ref.Role, ref.UUID, strconv.Itoa(ref.Version), "expiry")))
 	}
 
 	if opts.NoCommit {
 		return nil
 	}
 
-	err = git.StagePaths(ctx, gitRoot, stagePaths...)
+	err = octogit.Stage(ctx, gitRoot, stagePaths...)
 	if err != nil {
 		return fmt.Errorf("staging revocation files: %w", err)
 	}
 
-	msg := fmt.Sprintf("chore(signers): revoke %s until %s", matched[0].Name, until.Format(time.RFC3339))
-	_, err = git.CommitSigned(ctx, gitRoot, msg)
+	msg := fmt.Sprintf("chore(signing): revoke %s until %s", targetRef, until.Format(time.RFC3339))
+	_, err = octogit.CommitSigned(ctx, gitRoot, msg)
 	if err != nil {
 		return fmt.Errorf("creating signed revocation commit: %w", err)
 	}
@@ -253,28 +263,34 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 	return err
 }
 
-func resolveSignerFingerprint(signers []trust.Signer, target string) (string, error) {
+func resolveKeyFingerprint(keys []octogit.Key, target string) (string, string, error) {
 	if strings.HasPrefix(target, "SHA256:") {
-		for _, s := range signers {
-			if s.Fingerprint == target {
-				return s.Fingerprint, nil
+		for _, k := range keys {
+			if k.Fingerprint == target {
+				return k.Fingerprint, k.Role + "/" + k.UUID, nil
 			}
 		}
-		return "", fmt.Errorf("signer fingerprint %s not found in signers/", target)
+		return "", "", fmt.Errorf("key fingerprint %s not found in signing/", target)
 	}
 
-	withPub := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(target)), "signers/")
-	if !strings.HasSuffix(withPub, ".pub") {
-		withPub += ".pub"
-	}
-
-	for _, s := range signers {
-		if s.Name == withPub {
-			return s.Fingerprint, nil
+	// Match by role/uuid or role/uuid/version path.
+	cleaned := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(target)), "signing/")
+	parts := strings.Split(cleaned, "/")
+	if len(parts) >= 2 {
+		for _, k := range keys {
+			if k.Role == parts[0] && k.UUID == parts[1] {
+				if len(parts) >= 3 {
+					if fmt.Sprintf("v%d", k.Version) == parts[2] || fmt.Sprintf("%d", k.Version) == parts[2] {
+						return k.Fingerprint, k.Role + "/" + k.UUID, nil
+					}
+					continue
+				}
+				return k.Fingerprint, k.Role + "/" + k.UUID, nil
+			}
 		}
 	}
 
-	return "", fmt.Errorf("signer %q not found in signers/", target)
+	return "", "", fmt.Errorf("key %q not found in signing/", target)
 }
 
 // extractReleaseDir returns the <...>/vX/rN release dir containing path, or "".
@@ -286,7 +302,7 @@ func extractReleaseDir(path string, modPrefix string) string {
 		if len(parts) < 4 || parts[0] != shared.AppsDir {
 			return ""
 		}
-		_, err := git.ParseVersion(parts[2] + "/" + parts[3])
+		_, err := shared.ParseVersion(parts[2] + "/" + parts[3])
 		if err != nil {
 			return ""
 		}
@@ -295,7 +311,7 @@ func extractReleaseDir(path string, modPrefix string) string {
 	if len(parts) < 3 || parts[0] != modPrefix {
 		return ""
 	}
-	_, err := git.ParseVersion(parts[1] + "/" + parts[2])
+	_, err := shared.ParseVersion(parts[1] + "/" + parts[2])
 	if err != nil {
 		return ""
 	}

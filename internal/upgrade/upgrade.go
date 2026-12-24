@@ -1,5 +1,5 @@
 // Package upgrade steps a deployment across chart versions with per-step
-// preflight rendering and rollback of pins, signers, and builds.
+// preflight rendering and rollback of pins and builds.
 package upgrade
 
 import (
@@ -11,16 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
+	octogit "github.com/octocompose/octo/git"
 	"github.com/octocompose/octo/progress"
 
 	"github.com/octocompose/octoctl/internal/builds"
-	"github.com/octocompose/octoctl/internal/config"
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/lock"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/operator"
 	"github.com/octocompose/octoctl/internal/render"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 // Options carries what the upgrade command reads.
@@ -28,7 +28,7 @@ type Options struct {
 	Target          string
 	OpName          string
 	CacheDir        string
-	Goal            git.Version
+	Goal            shared.Version
 	ChartSel        string
 	DryRun          bool
 	KeepFailed      bool
@@ -40,7 +40,7 @@ type Options struct {
 // last completed version for rollback. subpath is the effective chart
 // subpath (the ref's subpath, or the vendor namespace octo/ for bare refs).
 type upgradeStep struct {
-	ver          git.Version
+	ver          shared.Version
 	warnings     []string
 	deprecations []string
 	info         []string
@@ -48,16 +48,16 @@ type upgradeStep struct {
 
 type chartPlan struct {
 	chart         render.Chart
-	ref           git.Ref
+	ref           shared.Ref
 	subpath       string
-	curVer        git.Version
+	curVer        shared.Version
 	steps         []upgradeStep
-	lastCompleted git.Version
+	lastCompleted shared.Version
 }
 
 // Run applies the upgrade plan for the deployment in eng.Cwd, one preflight-rendered
 // step per chart, each rendered into a staging dir and swapped in only once its
-// up succeeds. Any failure restores pins and signers and redeploys the restored build.
+// up succeeds. Any failure restores pins and redeploys the restored build.
 func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	prog := eng.Progress
 	if prog == nil {
@@ -90,7 +90,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	var plans []*chartPlan
 	seen := make(map[string]bool)
 	for _, ch := range curRes.Charts {
-		ref, err := git.ResolveRef(ctx, ch.Ref, curRes.Octoctl.Repos.Rewrite)
+		ref, err := shared.ResolveRef(ctx, ch.Ref, curRes.Octoctl.Repos.Rewrite)
 		if err != nil {
 			return fmt.Errorf("upgrade requires a Git chart reference: %w", err)
 		}
@@ -131,63 +131,56 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 
 	// Per repo: one source pin, one sync, one trust-chain verification.
 	type repoPlan struct {
-		repo           string
-		pin            git.SourcePin
-		repoDir        string
-		branch         string
-		newRev         string
-		modPrefix      string
-		signersDir     string
-		trustedSigners []trust.Signer
-		signersSynced  bool
-		charts         []*chartPlan
+		repo      string
+		pin       shared.SourcePin
+		repoDir   string
+		branch    string
+		newRev    string
+		modPrefix string
+		result    octogit.Result
+		charts    []*chartPlan
 	}
 	repos := make(map[string]*repoPlan)
 	var repoOrder []string
 	for _, p := range plans {
 		rp, ok := repos[p.ref.Repo]
 		if !ok {
-			oldPin, err := git.ReadSourcePin(eng.Cwd, p.ref.Repo)
+			oldPin, err := shared.ReadSourcePin(eng.Cwd, p.ref.Repo)
 			if err != nil {
 				return err
 			}
 			cloneURL := oldPin.URL
-			rewritten := config.RewriteRepo(p.ref.Repo, curRes.Octoctl.Repos.Rewrite)
+			rewritten := shared.RewriteRepo(p.ref.Repo, curRes.Octoctl.Repos.Rewrite)
 			if rewritten != p.ref.Repo {
-				cloneURL = git.ResolveCloneURL(p.ref.Repo, curRes.Octoctl.Repos.Rewrite)
+				cloneURL = shared.ResolveCloneURL(p.ref.Repo, curRes.Octoctl.Repos.Rewrite)
 			}
 			prog.On(progress.Event{ID: p.ref.Repo, Text: "Syncing", Status: progress.Working})
-			repoDir, branch, newRev, err := git.Sync(ctx, opts.CacheDir, p.ref.Repo, cloneURL, oldPin.Branch)
+			repoDir, branch, newRev, err := octogit.Sync(ctx, opts.CacheDir, p.ref.Repo, cloneURL, oldPin.Branch)
 			if err != nil {
 				prog.On(progress.Event{ID: p.ref.Repo, Text: "Sync failed", Status: progress.Error})
 				return err
 			}
-			modPrefix, err := git.DetectModuleRoot(ctx, repoDir, newRev)
+			modPrefix, err := shared.DetectModuleRoot(ctx, repoDir, newRev)
 			if err != nil {
 				prog.On(progress.Event{ID: p.ref.Repo, Text: "Module root failed", Status: progress.Error})
 				return fmt.Errorf("detecting module root in %s: %w", p.ref.Repo, err)
 			}
-			trustedSigners, err := trust.LoadSigners(trust.SignersDir(eng.Cwd, p.ref.Repo))
-			if err != nil {
-				prog.On(progress.Event{ID: p.ref.Repo, Text: "Load signers failed", Status: progress.Error})
-				return err
-			}
 			prog.On(progress.Event{ID: p.ref.Repo, Text: "Verifying trust chain", Status: progress.Working})
-			_, _, err = trust.VerifyChain(ctx, repoDir, oldPin.Revision, newRev, trustedSigners, modPrefix)
+			cfg := octogit.Config{Dir: repoDir, Prefix: modPrefix, Pin: oldPin.SignersHash}
+			res, err := octogit.Verify(ctx, cfg, oldPin.Revision, newRev)
 			if err != nil {
 				prog.On(progress.Event{ID: p.ref.Repo, Text: "Trust chain failed", Status: progress.Error})
 				return fmt.Errorf("verifying upgrade trust chain for %s: %w", p.ref.Repo, err)
 			}
 			prog.On(progress.Event{ID: p.ref.Repo, Text: "Verified", Status: progress.Done})
 			rp = &repoPlan{
-				repo:           p.ref.Repo,
-				pin:            oldPin,
-				repoDir:        repoDir,
-				branch:         branch,
-				newRev:         newRev,
-				modPrefix:      modPrefix,
-				signersDir:     trust.SignersDir(eng.Cwd, p.ref.Repo),
-				trustedSigners: trustedSigners,
+				repo:      p.ref.Repo,
+				pin:       oldPin,
+				repoDir:   repoDir,
+				branch:    branch,
+				newRev:    newRev,
+				modPrefix: modPrefix,
+				result:    res,
 			}
 			repos[p.ref.Repo] = rp
 			repoOrder = append(repoOrder, p.ref.Repo)
@@ -196,19 +189,19 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 
 		subpath := p.ref.Subpath
 		if subpath == "" {
-			subpath = git.ModuleRootPrefix
+			subpath = shared.ModuleRootPrefix
 		}
 		p.subpath = subpath
 
-		curVer, err := git.ReadTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath)
+		curVer, err := shared.ReadTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath)
 		if err != nil {
 			return err
 		}
-		available, err := git.DiscoverVersionsAt(ctx, rp.repoDir, rp.newRev, subpath)
+		available, err := shared.DiscoverVersionsAt(ctx, rp.repoDir, rp.newRev, subpath)
 		if err != nil {
 			return err
 		}
-		steps, err := git.PlanUpgrade(curVer, available, opts.Goal)
+		steps, err := PlanUpgrade(curVer, available, opts.Goal)
 		if err != nil {
 			return err
 		}
@@ -243,7 +236,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	}
 
 	// chartDirAt returns the repo working-tree dir for a chart at a version.
-	chartDirAt := func(rp *repoPlan, p *chartPlan, ver git.Version) string {
+	chartDirAt := func(rp *repoPlan, p *chartPlan, ver shared.Version) string {
 		return filepath.Join(rp.repoDir, filepath.FromSlash(p.subpath+"/"+ver.String()))
 	}
 
@@ -251,7 +244,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	checkoutFor := func() error {
 		for _, repo := range repoOrder {
 			rp := repos[repo]
-			err := git.Checkout(ctx, rp.repoDir, rp.newRev)
+			err := octogit.Checkout(ctx, rp.repoDir, rp.newRev)
 			if err != nil {
 				return err
 			}
@@ -301,7 +294,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		}
 		prog.On(progress.Event{ID: preflightID, Text: "Valid", Status: progress.Done})
 	}
-	finalVersions := make(map[*chartPlan]git.Version, len(plans))
+	finalVersions := make(map[*chartPlan]shared.Version, len(plans))
 	for _, p := range plans {
 		if len(p.steps) > 0 {
 			finalVersions[p] = p.steps[len(p.steps)-1].ver
@@ -394,6 +387,11 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		return nil
 	}
 
+	err = shared.VerifyDeployment(ctx, eng.Cwd)
+	if err != nil {
+		return err
+	}
+
 	// One writer per target for the whole run: rollback redeploys the build the
 	// restored pins render, so the lock cannot be per step.
 	lockCtx, cancelLock := context.WithTimeout(ctx, lock.DefaultWait)
@@ -406,7 +404,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 
 	// Apply chart by chart in declaration order. All-or-nothing: any failure
 	// restores every chart's version pin to its pre-upgrade version, every
-	// written repo's source pin and signers to the old state, and redeploys the
+	// written repo's source pin to the old state, and redeploys the
 	// build those restored pins render.
 	var writtenRepos []*repoPlan
 	var deployed bool
@@ -463,21 +461,15 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	restorePinned := func() error {
 		var errs error
 		for _, p := range plans {
-			err := git.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, p.curVer)
+			err := shared.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, p.curVer)
 			if err != nil {
 				errs = errors.Join(errs, fmt.Errorf("restoring version pin for %s: %w", p.chart.Ref, err))
 			}
 		}
 		for _, rp := range writtenRepos {
-			err := git.WriteSourcePin(eng.Cwd, rp.repo, rp.pin)
+			err := shared.WriteSourcePin(eng.Cwd, rp.repo, rp.pin)
 			if err != nil {
 				errs = errors.Join(errs, fmt.Errorf("restoring source pin for %s: %w", rp.repo, err))
-			}
-			if rp.signersSynced {
-				err := trust.ReplaceSigners(rp.signersDir, rp.trustedSigners)
-				if err != nil {
-					errs = errors.Join(errs, fmt.Errorf("restoring signers for %s: %w", rp.repo, err))
-				}
 			}
 		}
 
@@ -495,7 +487,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		if restoreErr != nil {
 			return false, restoreErr
 		}
-		_, _ = fmt.Fprintf(eng.Out, "all version pins, source pins, and signers restored to their pre-upgrade state\n")
+		_, _ = fmt.Fprintf(eng.Out, "all version pins and source pins restored to their pre-upgrade state\n")
 		if !deployed {
 			return true, nil
 		}
@@ -568,17 +560,11 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	for _, p := range plans {
 		rp := repos[p.ref.Repo]
 		if !slices.Contains(writtenRepos, rp) {
-			newSignersHash, signersSynced, err := trust.SyncSignersOnHashChange(ctx, rp.repoDir, rp.newRev, rp.signersDir, rp.pin.SignersHash, rp.modPrefix)
-			if err != nil {
-				return fmt.Errorf("syncing signers for %s@%s: %w", rp.repo, git.ShortRev(rp.newRev), err)
-			}
-			rp.signersSynced = signersSynced
-
-			err = git.WriteSourcePin(eng.Cwd, rp.repo, git.SourcePin{
+			err = shared.WriteSourcePin(eng.Cwd, rp.repo, shared.SourcePin{
 				URL:         rp.pin.URL,
 				Branch:      rp.branch,
 				Revision:    rp.newRev,
-				SignersHash: newSignersHash,
+				SignersHash: rp.result.Pin,
 				Aliases:     rp.pin.Aliases,
 			})
 			if err != nil {
@@ -604,7 +590,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				return errors.Join(err, rollbackErr)
 			}
 
-			err = git.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, step.ver)
+			err = shared.WriteTargetVersion(eng.Cwd, opts.Target, p.ref.Repo, p.subpath, step.ver)
 			if err != nil {
 				_ = builds.Discard(eng.Cwd, opts.Target)
 				_, rollbackErr := rollback()
@@ -622,7 +608,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				restored, rollbackErr := rollback()
 				phaseErr := fmt.Errorf("pre-upgrade for %s failed: %w; nothing deployed, pins restored", step.ver.String(), preErr)
 				if restored {
-					phaseErr = fmt.Errorf("%w; source pins and signers restored", phaseErr)
+					phaseErr = fmt.Errorf("%w; source pins restored", phaseErr)
 				}
 
 				return errors.Join(phaseErr, rollbackErr)
@@ -676,7 +662,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 					stepErr = fmt.Errorf("upgrade step %s of %s failed: %w; live build is %s", step.ver.String(), p.chart.Ref, runErr, live)
 				}
 				if restored {
-					stepErr = fmt.Errorf("%w; all pins and signers restored to their pre-upgrade state", stepErr)
+					stepErr = fmt.Errorf("%w; all pins restored to their pre-upgrade state", stepErr)
 				}
 				if kept != "" {
 					stepErr = fmt.Errorf("%w; kept the failed build at %s", stepErr, kept)
@@ -709,6 +695,11 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	postErr := runPhase(ctx, postEng, "post-upgrade")
 	if postErr != nil {
 		return fmt.Errorf("%w; the upgrade itself completed, live build is %s", postErr, builds.Path(eng.Cwd, opts.Target))
+	}
+
+	_, err = shared.CommitDeployment(ctx, eng.Cwd, "upgrade: "+opts.Target)
+	if err != nil {
+		return err
 	}
 
 	upgradeOK = true

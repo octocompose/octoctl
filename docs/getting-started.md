@@ -35,7 +35,6 @@ just build
 
 Verify the binary and auto-detected engine:
 
-
 ```bash
 octoctl --version
 ```
@@ -57,16 +56,16 @@ versioned stacks, typed values, and managed secrets.
 
 To deploy from a signed Git CUE chart repository:
 
-
 ```bash
-octoctl octo init octocompose.dev/v1/apps/penpot@v2.19.5/r2 ./my-penpot
+octoctl octo init octocompose.dev/v1/apps/penpot ./my-penpot
 ```
 
 `octo init` walks you through:
 
-1. Cloning the chart repo into the local blobless sparse cache and verifying its
-   SSH-signed HEAD commit against the repo's root `signers/`.
-2. Prompting (TOFU) to pin those signers under `octocompose/signers/<repo>/`.
+1. Cloning the chart repo into the local cache and verifying its SSH-signed
+   HEAD commit chain against the repo's root `signing/` store.
+2. Prompting (TOFU) to pin the verified `signing/` tree hash as `signers-hash`
+   under `octocompose/sources/<repo>/` (no key copies).
 3. Choosing `yaml` (`compose.yaml`, default) or `cue` (`compose.cue`), project
    name, and Compose operator (running the operator's `Init` prompt, e.g. Incus
    remote or Docker context).
@@ -79,7 +78,6 @@ octoctl octo init octocompose.dev/v1/apps/penpot@v2.19.5/r2 ./my-penpot
 Pass `--yes` to take every default, or `--values <file>` to answer from a file
 instead of the prompts; the examples on the [home page](index.md) use `--yes`. Then
 validate and start the stack:
-
 
 ```bash
 cd ./my-penpot
@@ -95,9 +93,9 @@ the `octo` subpath in the ref, or a bare ref which resolves into the `octo/`
 namespace automatically:
 
 ```bash
-octoctl octo init github.com/immich-app/immich/octo@v3.4.2/r1 ./my-immich
+octoctl octo init github.com/immich-app/immich/octo ./my-immich
 # equivalent bare form:
-octoctl octo init github.com/immich-app/immich@v3.4.2 ./my-immich
+octoctl octo init github.com/immich-app/immich ./my-immich
 ```
 
 Hosts that are not known forges can advertise a vanity spelling with a
@@ -116,14 +114,12 @@ with `octoctl octo chart init --vendor .` and publish versions with
 You do not need a CUE chart to start using `octoctl`. In any directory with a
 `compose.yaml`, `compose.yml`, `docker-compose.yaml`, or `docker-compose.yml`:
 
-
 ```yaml
 services:
   app:
     image: docker.io/library/alpine:3.20
     command: ["sleep", "infinity"]
 ```
-
 
 ```bash
 # Validate against the embedded Compose Spec schema

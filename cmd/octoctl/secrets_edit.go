@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"filippo.io/age"
 	"github.com/urfave/cli/v3"
 	"golang.org/x/term"
@@ -163,7 +165,14 @@ func secretsEditCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				return fmt.Errorf("--editor requires a terminal stdin; piped input overwrites instead")
 			}
 
-			return editSecret(ctx, eng.In, eng.Out, eng.Err, mode, editArgs{
+			if !cmd.Bool("dry-run") {
+				err = shared.VerifyDeployment(ctx, eng.Cwd)
+				if err != nil {
+					return err
+				}
+			}
+
+			err = editSecret(ctx, eng.In, eng.Out, eng.Err, mode, editArgs{
 				cwd:              eng.Cwd,
 				scopeTarget:      scopeTarget,
 				name:             name,
@@ -179,6 +188,13 @@ func secretsEditCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				identityOptions:  secrets.DefaultIdentityOptions(merged.Age.Identities),
 				extraIdentities:  cmd.StringSlice("identity"),
 			})
+			if err != nil {
+				return err
+			}
+			if !cmd.Bool("dry-run") {
+				_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: edit "+name)
+			}
+			return err
 		},
 	}
 }

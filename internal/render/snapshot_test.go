@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"github.com/bradleyjkemp/cupaloy/v2"
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/internal/git"
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 var renderSnapshotter = cupaloy.New(cupaloy.SnapshotSubdirectory(filepath.Join("..", "..", "test", "snapshots", "render")))
@@ -26,6 +28,14 @@ func copyFixture(t *testing.T, fixture string, dst string) {
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(dst, e.Name()), data, 0o600))
 	}
+}
+
+func signingHash(t *testing.T, repoDir string, rev string) octogit.Hash {
+	t.Helper()
+	cfg := octogit.Config{Dir: repoDir}
+	h, err := octogit.LoadPinHash(t.Context(), cfg, rev)
+	require.NoError(t, err)
+	return h
 }
 
 func TestSnapshotRenderStandalone(t *testing.T) {
@@ -55,16 +65,14 @@ func TestSnapshotRenderChartBacked(t *testing.T) {
 
 	cwd := t.TempDir()
 	copyFixture(t, "chart-backed", cwd)
-	require.NoError(t, git.WriteSourcePin(cwd, "example.com/team/charts", git.SourcePin{
-		URL:      "https://example.com/team/charts.git",
-		Branch:   "main",
-		Revision: headRev,
+	require.NoError(t, shared.WriteSourcePin(cwd, "example.com/team/charts", shared.SourcePin{
+		URL:         "https://example.com/team/charts.git",
+		Branch:      "main",
+		Revision:    headRev,
+		SignersHash: signingHash(t, repoDir, headRev),
 	}))
-	signers, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
-	require.NoError(t, err)
-	require.NoError(t, trust.ReplaceSigners(trust.SignersDir(cwd, "example.com/team/charts"), signers))
-	require.NoError(t, git.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/demo",
-		git.Version{Semver: "v1.0.0", Revision: 1}))
+	require.NoError(t, shared.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/demo",
+		shared.Version{Semver: "v1.0.0", Revision: 1}))
 
 	globalCfg := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      example.com/team/charts: "+repoDir+"\n"), 0o600))
@@ -89,18 +97,16 @@ func TestSnapshotRenderChartBackedMulti(t *testing.T) {
 
 	cwd := t.TempDir()
 	copyFixture(t, "chart-backed-multi", cwd)
-	require.NoError(t, git.WriteSourcePin(cwd, "example.com/team/charts", git.SourcePin{
-		URL:      "https://example.com/team/charts.git",
-		Branch:   "main",
-		Revision: headRev,
+	require.NoError(t, shared.WriteSourcePin(cwd, "example.com/team/charts", shared.SourcePin{
+		URL:         "https://example.com/team/charts.git",
+		Branch:      "main",
+		Revision:    headRev,
+		SignersHash: signingHash(t, repoDir, headRev),
 	}))
-	signers, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
-	require.NoError(t, err)
-	require.NoError(t, trust.ReplaceSigners(trust.SignersDir(cwd, "example.com/team/charts"), signers))
-	require.NoError(t, git.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/demo",
-		git.Version{Semver: "v1.0.0", Revision: 1}))
-	require.NoError(t, git.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/second",
-		git.Version{Semver: "v1.0.0", Revision: 1}))
+	require.NoError(t, shared.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/demo",
+		shared.Version{Semver: "v1.0.0", Revision: 1}))
+	require.NoError(t, shared.WriteTargetVersion(cwd, "default@incus", "example.com/team/charts", "apps/second",
+		shared.Version{Semver: "v1.0.0", Revision: 1}))
 
 	globalCfg := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      example.com/team/charts: "+repoDir+"\n"), 0o600))

@@ -10,8 +10,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
-	"github.com/octocompose/octoctl/internal/git"
+	octoforge "github.com/octocompose/octo/forge"
+
+	octogit "github.com/octocompose/octo/git"
+	"golang.org/x/crypto/ssh"
+
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/shared"
@@ -35,7 +40,7 @@ type PushOptions struct {
 // Push validates, signs, and pushes a chart version dir, or a whole monorepo
 // when the dir does not end in <semver>/r<N>, opening one PR per publish branch.
 func Push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
-	if _, ok := git.ParseTrailingVersion(opts.VersionDir); !ok {
+	if _, ok := shared.ParseTrailingVersion(opts.VersionDir); !ok {
 		return pushAll(ctx, eng, opts)
 	}
 	return push(ctx, eng, opts)
@@ -45,19 +50,19 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 	versionDir := opts.VersionDir
 	remote := opts.Remote
 
-	_, ok := git.ParseTrailingVersion(versionDir)
+	_, ok := shared.ParseTrailingVersion(versionDir)
 	if !ok {
-		return fmt.Errorf("%w: %s must end in <semver>/r<N>", git.ErrInvalidVersion, versionDir)
+		return fmt.Errorf("%w: %s must end in <semver>/r<N>", shared.ErrInvalidVersion, versionDir)
 	}
 
-	repoRoot := git.FindChartRepoRoot(versionDir)
+	repoRoot := shared.FindChartRepoRoot(versionDir)
 	if repoRoot == "" {
 		return fmt.Errorf("no cue.mod/module.cue found above %s", versionDir)
 	}
 
 	// Git ops run at the git root with git-root-relative pathspecs; relDir
 	// stays module-root-relative and is prefixed for pathspecs.
-	gitRoot, err := git.ShowToplevel(ctx, repoRoot)
+	gitRoot, err := octogit.ShowToplevel(repoRoot)
 	if err != nil {
 		return fmt.Errorf("%s is not a Git repository: %w", repoRoot, err)
 	}
@@ -73,14 +78,14 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 	// Read the raw configured URL: the transport URL would apply url.insteadOf
 	// rewrites meant for transport, not for forge resolution. A missing remote
 	// is tolerated here (immutability falls back to git and finds nothing).
-	remoteURL := git.RemoteURLRaw(ctx, gitRoot, remote)
+	remoteURL := octogit.RemoteURLRaw(gitRoot, remote)
 
 	// A vendor module root must declare the module path matching the repo's
 	// host path (<host>/<owner>/<repo>/<modPrefix>); checked before any fetch
 	// so a mismatch fails fast, also in --dry-run.
 	if modPrefix != "" && remoteURL != "" {
 		repoMod := render.ReadCueModulePath(repoRoot)
-		host, ownerRepo := git.ParseRepoFromURL(remoteURL)
+		host, ownerRepo := shared.ParseRepoFromURL(remoteURL)
 		if host != "" && ownerRepo != "" {
 			wantMod := host + "/" + ownerRepo + "/" + modPrefix
 			if repoMod != wantMod {
@@ -94,7 +99,7 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		return err
 	}
 	relDir = filepath.ToSlash(relDir)
-	gitPath := git.PrefixPath(modPrefix, relDir)
+	gitPath := shared.PrefixPath(modPrefix, relDir)
 
 	err = render.ValidateChartDir(versionDir, eng.RuntimeExtensions)
 	if err != nil {
@@ -110,14 +115,14 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		return err
 	}
 
-	baseBranch := git.ResolveMergeBaseBranch(ctx, gitRoot, remote, opts.Base, "")
+	baseBranch := resolveMergeBaseBranch(gitRoot, remote, opts.Base, "")
 
 	err = checkRemoteImmutability(ctx, gitRoot, remoteURL, remote, baseBranch, gitPath)
 	if err != nil {
 		return err
 	}
 
-	fingerprint, err := verifyLocalSigningKeyTrusted(ctx, repoRoot)
+	fingerprint, err := verifyLocalSigningKeyTrusted(repoRoot)
 	if err != nil {
 		return err
 	}
@@ -151,15 +156,15 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 
 	// A local clone stands in for a linked worktree: same isolation guarantee
 	// (the user's branch and working tree are never touched).
-	err = git.CloneLocal(ctx, gitRoot, workDir)
+	err = octogit.CloneLocal(ctx, gitRoot, workDir)
 	if err != nil {
 		return fmt.Errorf("creating temp worktree: %w", err)
 	}
-	headSHA, err := git.ResolveRev(ctx, gitRoot, "HEAD")
+	headSHA, err := octogit.ResolveRevision(ctx, gitRoot, "HEAD")
 	if err != nil {
 		return err
 	}
-	err = git.ResetHardTo(ctx, workDir, headSHA)
+	err = octogit.ResetHardTo(ctx, workDir, headSHA)
 	if err != nil {
 		return fmt.Errorf("checking out HEAD in temp worktree: %w", err)
 	}
@@ -176,18 +181,18 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		return fmt.Errorf("staging %s: %w", gitPath, err)
 	}
 
-	err = git.StagePaths(ctx, workDir, gitPath)
+	err = octogit.Stage(ctx, workDir, gitPath)
 	if err != nil {
 		return fmt.Errorf("staging %s: %w", gitPath, err)
 	}
 
 	msg := fmt.Sprintf("chore(charts): publish %s", gitPath)
-	_, err = git.CommitSigned(ctx, workDir, msg)
+	_, err = octogit.CommitSigned(ctx, workDir, msg)
 	if err != nil {
 		return fmt.Errorf("creating signed commit: %w", err)
 	}
 
-	err = git.PushRef(ctx, workDir, git.TransportURL(ctx, gitRoot, remote), "HEAD", publishBranch, true)
+	err = octogit.PushRef(ctx, workDir, octogit.TransportURL(gitRoot, remote), remote, "HEAD", publishBranch, true)
 	if err != nil {
 		return fmt.Errorf("pushing %s to %s: %w", publishBranch, remote, err)
 	}
@@ -231,9 +236,9 @@ func maybeDeleteLocalChart(eng *octo.Engine, versionDir string, gitPath string) 
 // pushed, so print a manual hint instead. Returns the PR number (0 when no
 // forge was available).
 func openPublishPR(ctx context.Context, eng *octo.Engine, remoteURL string, publishBranch string, baseBranch string, gitPath string, title string, body string, draft bool) (int, error) {
-	target, err := git.ResolveForge(ctx, remoteURL, git.ForgeOpts{RequireAuth: true})
+	target, err := octoforge.Resolve(ctx, remoteURL, octoforge.Opts{RequireAuth: true})
 	if err != nil {
-		if errors.Is(err, git.ErrNoForge) {
+		if errors.Is(err, octoforge.ErrNoForge) {
 			_, hintErr := fmt.Fprintf(eng.Out, "pushed %s (no forge detected for %s; open a PR from it manually)\n", publishBranch, remoteURL)
 			return 0, hintErr
 		}
@@ -260,7 +265,7 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 	// The forge check is best-effort for reads: on any forge error (e.g. a
 	// rejected API token in CI) fall through to the git fetch + ls-tree check,
 	// which uses the same remote via git credentials.
-	target, err := git.ResolveForge(ctx, remoteURL, git.ForgeOpts{RequireAuth: false})
+	target, err := octoforge.Resolve(ctx, remoteURL, octoforge.Opts{RequireAuth: false})
 	if err == nil {
 		exists, checkErr := target.PathExistsOnBranch(ctx, branch, relDir)
 		if checkErr == nil {
@@ -272,17 +277,17 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 		}
 	}
 
-	err = git.FetchRemote(ctx, repoRoot, remote, false, "")
+	err = octogit.Fetch(ctx, repoRoot, octogit.FetchOptions{Remote: remote})
 	if err != nil {
 		return fmt.Errorf("fetching remote %s: %w", remote, err)
 	}
 
 	remoteRef := fmt.Sprintf("refs/remotes/%s/%s", remote, branch)
-	if !git.RefExists(ctx, repoRoot, remoteRef) {
+	if !octogit.RefExists(ctx, repoRoot, remoteRef) {
 		return nil
 	}
 
-	exists, err := git.PathExistsAt(ctx, repoRoot, remoteRef, relDir)
+	exists, err := octogit.PathExists(ctx, repoRoot, remoteRef, relDir)
 	if err != nil {
 		return fmt.Errorf("checking immutability on %s: %w", remoteRef, err)
 	}
@@ -294,45 +299,42 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 	return nil
 }
 
-func verifyLocalSigningKeyTrusted(ctx context.Context, repoRoot string) (string, error) {
-	repoSigners, err := trust.LoadSigners(filepath.Join(repoRoot, shared.SignersDir))
+func verifyLocalSigningKeyTrusted(repoRoot string) (string, error) {
+	cfg := octogit.Config{Dir: repoRoot}
+	keys, err := octogit.LoadKeysWorktree(cfg)
 	if err != nil {
 		return "", err
 	}
-	if len(repoSigners) == 0 {
-		return "", fmt.Errorf("%w in %s/signers", trust.ErrNoSigners, repoRoot)
+	if len(keys) == 0 {
+		return "", fmt.Errorf("%w in %s", octogit.ErrNoKeys, filepath.Join(repoRoot, shared.SigningDir))
 	}
 
-	return verifyLocalSigningKey(ctx, repoRoot, repoSigners)
+	return verifyLocalSigningKey(repoRoot, keys)
 }
 
-func verifyLocalSigningKey(ctx context.Context, repoDir string, trusted []trust.Signer) (string, error) {
-	format := git.ConfigValue(ctx, repoDir, "gpg.format")
-	if format != "ssh" {
-		return "", fmt.Errorf("git gpg.format must be \"ssh\" (got %q)", format)
-	}
-
-	signingKey := git.ConfigValue(ctx, repoDir, "user.signingkey")
+func verifyLocalSigningKey(repoDir string, keys []octogit.Key) (string, error) {
+	signingKey := octogit.ConfigValue(repoDir, "user.signingkey")
 	pubLine, err := trust.ResolveSigningPublicKey(signingKey)
 	if err != nil {
 		return "", err
 	}
 
-	localSigner, err := trust.ParseSigner("local.pub", []byte(pubLine))
+	pubKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pubLine)) //nolint:dogsled // ssh.ParseAuthorizedKey returns 5 values
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("parsing local public key: %w", err)
 	}
+	localFP := ssh.FingerprintSHA256(pubKey)
 
-	for _, s := range trusted {
-		if s.Fingerprint == localSigner.Fingerprint {
-			if s.Revoked() {
-				return "", fmt.Errorf("%w: local signing key %s is revoked", trust.ErrRevokedSigner, localSigner.Fingerprint)
+	for _, k := range keys {
+		if k.Fingerprint == localFP {
+			if k.Revoked(time.Now()) {
+				return "", fmt.Errorf("%w: local signing key %s is revoked", octogit.ErrRevokedSigner, localFP)
 			}
-			return localSigner.Fingerprint, nil
+			return localFP, nil
 		}
 	}
 
-	return "", fmt.Errorf("%w: local signing key %s is not listed in signers/", trust.ErrUntrustedSigner, localSigner.Fingerprint)
+	return "", fmt.Errorf("%w: local signing key %s is not listed in signing/", octogit.ErrUntrustedSigner, localFP)
 }
 
 // pushBucket is one partition of the pending changes: the repo-wide bucket
@@ -352,11 +354,11 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 	dir := opts.VersionDir
 	remote := opts.Remote
 
-	repoRoot := git.FindChartRepoRoot(dir)
+	repoRoot := shared.FindChartRepoRoot(dir)
 	if repoRoot == "" {
 		return fmt.Errorf("no cue.mod/module.cue found above %s", dir)
 	}
-	gitRoot, err := git.ShowToplevel(ctx, repoRoot)
+	gitRoot, err := octogit.ShowToplevel(repoRoot)
 	if err != nil {
 		return fmt.Errorf("%s is not a Git repository: %w", repoRoot, err)
 	}
@@ -372,15 +374,15 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		return fmt.Errorf("partitioned push is monorepo-only; %s is a vendor module root (%s/)", repoRoot, modPrefix)
 	}
 
-	remoteURL := git.RemoteURLRaw(ctx, gitRoot, remote)
+	remoteURL := octogit.RemoteURLRaw(gitRoot, remote)
 
 	if remoteURL != "" {
-		err = git.FetchRemote(ctx, gitRoot, remote, false, "")
+		err = octogit.Fetch(ctx, gitRoot, octogit.FetchOptions{Remote: remote})
 		if err != nil {
 			return fmt.Errorf("fetching remote %s: %w", remote, err)
 		}
 	}
-	baseBranch := git.ResolveMergeBaseBranch(ctx, gitRoot, remote, opts.Base, "")
+	baseBranch := resolveMergeBaseBranch(gitRoot, remote, opts.Base, "")
 
 	scope, err := filepath.Rel(gitRoot, dir)
 	if err != nil {
@@ -393,7 +395,7 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 
 	if remoteURL != "" {
 		baseRef := fmt.Sprintf("refs/remotes/%s/%s", remote, baseBranch)
-		if !git.RefExists(ctx, gitRoot, baseRef) {
+		if !octogit.RefExists(ctx, gitRoot, baseRef) {
 			return fmt.Errorf("cannot resolve remote base %s on %s after fetch (branch %q missing on the remote?)", baseRef, remote, baseBranch)
 		}
 	}
@@ -415,7 +417,7 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 	if err != nil {
 		return fmt.Errorf("vetting module %s: %w", repoRoot, err)
 	}
-	versionDirs, err := git.ChartVersionDirs(repoRoot)
+	versionDirs, err := shared.ChartVersionDirs(repoRoot)
 	if err != nil {
 		return err
 	}
@@ -425,7 +427,7 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 			return fmt.Errorf("validating %s: %w", verDir, err)
 		}
 	}
-	fingerprint, err := verifyLocalSigningKeyTrusted(ctx, repoRoot)
+	fingerprint, err := verifyLocalSigningKeyTrusted(repoRoot)
 	if err != nil {
 		return err
 	}
@@ -435,7 +437,7 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		}
 		checked := map[string]struct{}{}
 		for _, p := range b.paths {
-			_, chartDir, ver, ok := git.ParseChartPath(p)
+			_, chartDir, ver, ok := shared.ParseChartPath(p)
 			if !ok || ver.Revision < 1 {
 				continue
 			}
@@ -495,7 +497,7 @@ func pendingChanges(ctx context.Context, gitRoot string, remote string, remoteUR
 		base = fmt.Sprintf("refs/remotes/%s/%s", remote, baseBranch)
 	}
 
-	changed, err := git.DiffPathsVsBase(ctx, gitRoot, base)
+	changed, err := octogit.DiffPathsVsBase(ctx, gitRoot, base)
 	if err != nil {
 		return nil
 	}
@@ -570,12 +572,12 @@ func bucketBranchAndTitle(b *pushBucket) (string, string, error) {
 	}
 	best := ""
 	for _, p := range b.paths {
-		_, chartDir, ver, ok := git.ParseChartPath(p)
+		_, chartDir, ver, ok := shared.ParseChartPath(p)
 		if !ok || ver.Revision < 1 {
 			continue
 		}
 		verPath := chartDir + "/" + ver.String()
-		if best == "" || git.CompareVersion(verOf(verPath), verOf(best)) > 0 {
+		if best == "" || shared.CompareVersion(verOf(verPath), verOf(best)) > 0 {
 			best = verPath
 		}
 	}
@@ -586,10 +588,10 @@ func bucketBranchAndTitle(b *pushBucket) (string, string, error) {
 	return shared.PublishBranch(gitPath), "chore(charts): publish " + gitPath, nil
 }
 
-func verOf(verPath string) git.Version {
-	_, _, ver, ok := git.ParseChartPath(verPath)
+func verOf(verPath string) shared.Version {
+	_, _, ver, ok := shared.ParseChartPath(verPath)
 	if !ok {
-		return git.Version{}
+		return shared.Version{}
 	}
 	return ver
 }
@@ -631,15 +633,15 @@ func pushBucketFlow(ctx context.Context, eng *octo.Engine, gitRoot string, remot
 		_ = os.RemoveAll(tmpParent)
 	}()
 
-	err = git.CloneLocal(ctx, gitRoot, workDir)
+	err = octogit.CloneLocal(ctx, gitRoot, workDir)
 	if err != nil {
 		return 0, fmt.Errorf("creating temp worktree: %w", err)
 	}
-	headSHA, err := git.ResolveRev(ctx, gitRoot, "HEAD")
+	headSHA, err := octogit.ResolveRevision(ctx, gitRoot, "HEAD")
 	if err != nil {
 		return 0, err
 	}
-	err = git.ResetHardTo(ctx, workDir, headSHA)
+	err = octogit.ResetHardTo(ctx, workDir, headSHA)
 	if err != nil {
 		return 0, fmt.Errorf("checking out HEAD in temp worktree: %w", err)
 	}
@@ -649,17 +651,17 @@ func pushBucketFlow(ctx context.Context, eng *octo.Engine, gitRoot string, remot
 		return 0, err
 	}
 
-	err = git.StageAll(ctx, workDir)
+	err = octogit.StageAll(ctx, workDir)
 	if err != nil {
 		return 0, fmt.Errorf("staging %s: %w", b.name, err)
 	}
 
-	_, err = git.CommitSigned(ctx, workDir, b.title)
+	_, err = octogit.CommitSigned(ctx, workDir, b.title)
 	if err != nil {
 		return 0, fmt.Errorf("creating signed commit for %s: %w", b.name, err)
 	}
 
-	err = git.PushRef(ctx, workDir, git.TransportURL(ctx, gitRoot, remote), "HEAD", b.branch, true)
+	err = octogit.PushRef(ctx, workDir, octogit.TransportURL(gitRoot, remote), remote, "HEAD", b.branch, true)
 	if err != nil {
 		return 0, fmt.Errorf("pushing %s to %s: %w", b.branch, remote, err)
 	}
@@ -714,11 +716,11 @@ func stagePaths(workDir string, srcRoot string, paths []string) error {
 // expectedChartRef computes the remote ref a version directory must be pinned
 // to in its own deployment examples: <module>/<app-path>@<semver>/r<N>.
 func expectedChartRef(versionDir string) (string, error) {
-	ver, ok := git.ParseTrailingVersion(versionDir)
+	ver, ok := shared.ParseTrailingVersion(versionDir)
 	if !ok {
-		return "", fmt.Errorf("%w: %s must end in <semver>/r<N>", git.ErrInvalidVersion, versionDir)
+		return "", fmt.Errorf("%w: %s must end in <semver>/r<N>", shared.ErrInvalidVersion, versionDir)
 	}
-	repoRoot := git.FindChartRepoRoot(versionDir)
+	repoRoot := shared.FindChartRepoRoot(versionDir)
 	if repoRoot == "" {
 		return "", fmt.Errorf("no cue.mod/module.cue found above %s", versionDir)
 	}

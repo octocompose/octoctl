@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"filippo.io/age"
 	"github.com/urfave/cli/v3"
 
@@ -114,6 +116,12 @@ func secretsEncryptCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 			}
 
 			ageRel := plainRel + ".age"
+			if !cmd.Bool("dry-run") {
+				err = shared.VerifyDeployment(ctx, eng.Cwd)
+				if err != nil {
+					return err
+				}
+			}
 			encRes, err := secrets.EncryptPlaintext(secrets.EncryptOptions{
 				Cwd:              eng.Cwd,
 				RelPath:          ageRel,
@@ -126,6 +134,13 @@ func secretsEncryptCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				return err
 			}
 			encRes.Declared = declared
+
+			if !cmd.Bool("dry-run") {
+				_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: encrypt "+name)
+				if err != nil {
+					return err
+				}
+			}
 
 			if cmd.Bool("json") {
 				enc := json.NewEncoder(eng.Out)

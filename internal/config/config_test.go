@@ -427,25 +427,6 @@ func TestRewriteImage(t *testing.T) {
 	}))
 }
 
-func TestRewriteRepo(t *testing.T) {
-	rules := map[string]string{
-		"":                               "ignored",
-		"github.com/octocompose/charts/": "git.internal/mirrors/octocompose-charts.git/",
-		"github.com/octocompose":         "git.internal/org",
-	}
-
-	require.Equal(t, "", config.RewriteRepo("", rules))
-	require.Equal(t, "github.com/octocompose/charts", config.RewriteRepo("github.com/octocompose/charts", nil))
-	require.Equal(t, "git.internal/mirrors/octocompose-charts.git",
-		config.RewriteRepo("github.com/octocompose/charts", rules))
-	require.Equal(t, "git.internal/mirrors/octocompose-charts.git/apps/penpot",
-		config.RewriteRepo("github.com/octocompose/charts/apps/penpot", rules))
-	require.Equal(t, "git.internal/org/other",
-		config.RewriteRepo("github.com/octocompose/other", rules))
-	require.Equal(t, "github.com/octocompose-extra/repo",
-		config.RewriteRepo("github.com/octocompose-extra/repo", rules))
-}
-
 func TestLoadDeploymentOctoctl(t *testing.T) {
 	// Missing compose file returns empty Octoctl without error.
 	empty, err := config.LoadDeploymentOctoctl(t.TempDir(), "")

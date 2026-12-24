@@ -1,4 +1,4 @@
-package git
+package shared
 
 import (
 	"context"
@@ -11,9 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-git/go-git/v6/plumbing"
-
-	"github.com/octocompose/octoctl/internal/config"
+	octogit "github.com/octocompose/octo/git"
 )
 
 // knownForges are hosts whose refs resolve without any vanity lookup.
@@ -59,7 +57,7 @@ func ResolveRef(ctx context.Context, raw string, repoRewrites map[string]string)
 	}
 
 	// A rewrite rule for the ref's own repo takes precedence over discovery.
-	rewritten := config.RewriteRepo(ref.Repo, repoRewrites)
+	rewritten := RewriteRepo(ref.Repo, repoRewrites)
 	if rewritten != ref.Repo {
 		return ref, nil
 	}
@@ -207,7 +205,7 @@ func parseOctoImportMeta(body []byte) (octoImportMeta, bool, error) {
 		}
 		meta := octoImportMeta{prefix: fields[0], vcs: fields[1], repoRoot: fields[2]}
 		if len(fields) == 4 {
-			err := plumbing.ValidateBranchName(fields[3])
+			err := octogit.ValidateBranchName(fields[3])
 			if err != nil {
 				return octoImportMeta{}, false, fmt.Errorf("%w %q: %w", ErrInvalidBranch, fields[3], err)
 			}

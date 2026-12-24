@@ -14,12 +14,15 @@ import (
 	"strconv"
 	"strings"
 
+	octoforge "github.com/octocompose/octo/forge"
+
+	octogit "github.com/octocompose/octo/git"
+	"golang.org/x/crypto/ssh"
+
 	"github.com/octocompose/octoctl/internal/config"
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/shared"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 // ErrImmutabilityViolation reports a merge that modifies already-released files.
@@ -86,31 +89,31 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 			return cfgErr
 		}
 		host, ownerRepo = extractHostAndOwnerRepo(repo)
-		rewritten := config.RewriteRepo(repo, globalCfg.Repos.Rewrite)
+		rewritten := shared.RewriteRepo(repo, globalCfg.Repos.Rewrite)
 		if rewritten != repo {
-			cloneURL = git.ResolveCloneURL(repo, globalCfg.Repos.Rewrite)
+			cloneURL = shared.ResolveCloneURL(repo, globalCfg.Repos.Rewrite)
 		} else if host != "" && ownerRepo != "" {
 			cloneURL = fmt.Sprintf("git@%s:%s.git", host, ownerRepo)
 		} else {
-			cloneURL = git.ResolveCloneURL(repo, nil)
+			cloneURL = shared.ResolveCloneURL(repo, nil)
 		}
 		forgeURL = cloneURL
 	} else {
-		localRoot = git.FindChartRepoRoot(eng.Cwd)
+		localRoot = shared.FindChartRepoRoot(eng.Cwd)
 		if localRoot == "" {
 			return fmt.Errorf("no cue.mod/module.cue found above %s (pass --repo <host>/<owner>/<repo> to merge outside a local checkout)", eng.Cwd)
 		}
-		if _, err := git.ShowToplevel(ctx, localRoot); err != nil {
+		if _, err := octogit.ShowToplevel(localRoot); err != nil {
 			return fmt.Errorf("%s is not a Git repository", localRoot)
 		}
 
 		// Raw configured URL: the transport URL would apply url.insteadOf
 		// rewrites meant for transport, not for forge resolution.
-		forgeURL = git.RemoteURLRaw(ctx, localRoot, remote)
+		forgeURL = octogit.RemoteURLRaw(localRoot, remote)
 		if forgeURL == "" {
 			return fmt.Errorf("resolving remote %s: no URL configured", remote)
 		}
-		_, ownerRepo = git.ParseRepoFromURL(forgeURL)
+		_, ownerRepo = shared.ParseRepoFromURL(forgeURL)
 		if ownerRepo == "" {
 			_, ownerRepo = extractHostAndOwnerRepo(render.ReadCueModulePath(localRoot))
 		}
@@ -118,9 +121,9 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 
 	// Step 1: optional forge metadata check before cloning or creating a
 	// worktree. Remotes without a detectable forge skip it (zero metadata).
-	var prMeta git.PRInfo
+	var prMeta octoforge.PRInfo
 	if ownerRepo != "" && forgeURL != "" && !strings.HasPrefix(forgeURL, "file://") {
-		target, resolveErr := git.ResolveForge(ctx, forgeURL, git.ForgeOpts{RequireAuth: false})
+		target, resolveErr := octoforge.Resolve(ctx, forgeURL, octoforge.Opts{RequireAuth: false})
 		if resolveErr == nil {
 			meta, metaErr := target.GetPR(ctx, prID)
 			if metaErr != nil {
@@ -149,30 +152,30 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 		defer func() { _ = os.RemoveAll(tmpDir) }()
 
-		err = git.Clone(ctx, git.RewriteURL(ctx, eng.Cwd, cloneURL), tmpDir, false)
+		err = octogit.Clone(ctx, octogit.RewriteURL(eng.Cwd, cloneURL), tmpDir, octogit.CloneOptions{})
 		if err != nil {
 			return fmt.Errorf("cloning %s: %w", cloneURL, err)
 		}
 		workDir = tmpDir
 
-		baseBranch = git.ResolveMergeBaseBranch(ctx, workDir, remote, opts.Base, prMeta.BaseRef)
+		baseBranch = resolveMergeBaseBranch(workDir, remote, opts.Base, prMeta.BaseRef)
 		remoteRef := fmt.Sprintf("refs/remotes/%s/%s", remote, baseBranch)
-		if !git.RefExists(ctx, workDir, remoteRef) {
+		if !octogit.RefExists(ctx, workDir, remoteRef) {
 			return fmt.Errorf("base branch %q not found on %s", baseBranch, repo)
 		}
-		err = git.ResetHardTo(ctx, workDir, remoteRef)
+		err = octogit.ResetHardTo(ctx, workDir, remoteRef)
 		if err != nil {
 			return fmt.Errorf("checking out %s: %w", remoteRef, err)
 		}
 	} else {
-		err = git.FetchRemote(ctx, localRoot, remote, false, "")
+		err = octogit.Fetch(ctx, localRoot, octogit.FetchOptions{Remote: remote})
 		if err != nil {
 			return fmt.Errorf("fetching remote %s: %w", remote, err)
 		}
 
-		baseBranch = git.ResolveMergeBaseBranch(ctx, localRoot, remote, opts.Base, prMeta.BaseRef)
+		baseBranch = resolveMergeBaseBranch(localRoot, remote, opts.Base, prMeta.BaseRef)
 		remoteRef := fmt.Sprintf("refs/remotes/%s/%s", remote, baseBranch)
-		if !git.RefExists(ctx, localRoot, remoteRef) {
+		if !octogit.RefExists(ctx, localRoot, remoteRef) {
 			return fmt.Errorf("base branch %q not found on %s", baseBranch, remote)
 		}
 
@@ -185,23 +188,23 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 			_ = os.RemoveAll(tmpParent)
 		}()
 
-		err = git.CloneLocal(ctx, localRoot, workDir)
+		err = octogit.CloneLocal(ctx, localRoot, workDir)
 		if err != nil {
 			return fmt.Errorf("creating detached worktree at %s: %w", remoteRef, err)
 		}
 		// A clone maps the source's local branches, not its remote-tracking
 		// refs: resolve the base SHA in the source repo and reset the clone to it.
-		baseRefSHA, refErr := git.ResolveRev(ctx, localRoot, remoteRef)
+		baseRefSHA, refErr := octogit.ResolveRevision(ctx, localRoot, remoteRef)
 		if refErr != nil {
 			return fmt.Errorf("resolving %s in %s: %w", remoteRef, localRoot, refErr)
 		}
-		err = git.ResetHardTo(ctx, workDir, baseRefSHA)
+		err = octogit.ResetHardTo(ctx, workDir, baseRefSHA)
 		if err != nil {
 			return fmt.Errorf("checking out %s in temp worktree: %w", remoteRef, err)
 		}
 	}
 
-	baseSHA, err := git.ResolveRev(ctx, workDir, "HEAD")
+	baseSHA, err := octogit.ResolveRevision(ctx, workDir, "HEAD")
 	if err != nil {
 		return fmt.Errorf("resolving base SHA: %w", err)
 	}
@@ -209,46 +212,47 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 	// Transport URL for fetch/push: in --repo mode the temp clone's origin is
 	// the clone URL; locally it comes from the source repo's remote config
 	// (insteadOf-rewritten).
-	transportURL := git.RewriteURL(ctx, eng.Cwd, cloneURL)
+	transportURL := octogit.RewriteURL(eng.Cwd, cloneURL)
 	if repo == "" {
-		transportURL = git.TransportURL(ctx, localRoot, remote)
+		transportURL = octogit.TransportURL(localRoot, remote)
 	}
 
-	modPrefix, err := git.DetectModuleRoot(ctx, workDir, baseSHA)
+	modPrefix, err := shared.DetectModuleRoot(ctx, workDir, baseSHA)
 	if err != nil {
 		return fmt.Errorf("detecting module root in %s: %w", repo, err)
 	}
 
-	baseSigners, err := trust.LoadSignersFromGitTree(ctx, workDir, baseSHA, modPrefix)
+	cfg := octogit.Config{Dir: workDir, Prefix: modPrefix}
+	baseKeys, err := octogit.LoadKeys(ctx, cfg, baseSHA)
 	if err != nil {
 		return err
 	}
-	if len(baseSigners) == 0 {
-		return fmt.Errorf("%w in %s", trust.ErrNoSigners, git.PrefixPath(modPrefix, shared.SignersDir))
+	if len(baseKeys) == 0 {
+		return fmt.Errorf("%w in %s", octogit.ErrNoKeys, shared.PrefixPath(modPrefix, shared.SigningDir))
 	}
 
 	// Step 3: fetch PR head ref and verify HeadSHA when known.
 	prRef := fmt.Sprintf("refs/pull/%d/head", prID)
-	fetchHead, err := git.FetchRef(ctx, workDir, transportURL, prRef)
+	fetchHead, err := octogit.FetchRef(ctx, workDir, transportURL, prRef)
 	if err != nil {
 		return fmt.Errorf("fetching PR #%d (%s) from %s: %w", prID, prRef, remote, err)
 	}
 
 	if prMeta.HeadSHA != "" && fetchHead != prMeta.HeadSHA {
 		return fmt.Errorf("PR #%d head SHA mismatch: GitHub reports %s, remote ref has %s (PR may have been force-pushed)",
-			prID, git.ShortRev(prMeta.HeadSHA), git.ShortRev(fetchHead))
+			prID, shared.ShortRev(prMeta.HeadSHA), shared.ShortRev(fetchHead))
 	}
 
 	// Step 4: perform the merge in the isolated worktree.
-	var verifiedFF trust.VerifiedCommit
+	var verifiedFF octogit.Commit
 	switch strategy {
 	case "squash":
 		// Stage the PR tree on top of the base commit (the squash result).
-		err = git.StageTreeAsIndex(ctx, workDir, fetchHead)
+		err = octogit.StageTreeAsIndex(ctx, workDir, fetchHead)
 		if err != nil {
 			return fmt.Errorf("squash-merging PR #%d into %s: %w", prID, baseBranch, err)
 		}
-		differs, diffErr := git.IndexDiffersFromHead(ctx, workDir)
+		differs, diffErr := octogit.IndexDiffersFromHead(ctx, workDir)
 		if diffErr != nil {
 			return diffErr
 		}
@@ -257,11 +261,11 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 	case "merge":
 		// Stage the PR tree; the commit below gets both parents.
-		err = git.StageTreeAsIndex(ctx, workDir, fetchHead)
+		err = octogit.StageTreeAsIndex(ctx, workDir, fetchHead)
 		if err != nil {
 			return fmt.Errorf("merging PR #%d into %s: %w", prID, baseBranch, err)
 		}
-		alreadyMerged, ancErr := git.IsAncestor(ctx, workDir, fetchHead, baseSHA)
+		alreadyMerged, ancErr := octogit.IsAncestor(ctx, workDir, fetchHead, baseSHA)
 		if ancErr != nil {
 			return ancErr
 		}
@@ -269,18 +273,18 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 			return fmt.Errorf("PR #%d is already merged into %s", prID, baseBranch)
 		}
 	case "ff":
-		ffOK, ancErr := git.IsAncestor(ctx, workDir, baseSHA, fetchHead)
+		ffOK, ancErr := octogit.IsAncestor(ctx, workDir, baseSHA, fetchHead)
 		if ancErr != nil {
 			return ancErr
 		}
 		if !ffOK {
 			return fmt.Errorf("fast-forwarding %s to PR #%d: not a fast-forward", baseBranch, prID)
 		}
-		verifiedFF, err = verifyFFCommits(ctx, workDir, baseSHA, fetchHead, baseSigners, modPrefix)
+		verifiedFF, err = verifyFFCommits(ctx, cfg, baseSHA, fetchHead)
 		if err != nil {
 			return err
 		}
-		err = git.ResetHardTo(ctx, workDir, fetchHead)
+		err = octogit.ResetHardTo(ctx, workDir, fetchHead)
 		if err != nil {
 			return fmt.Errorf("fast-forwarding %s to PR #%d: %w", baseBranch, prID, err)
 		}
@@ -288,7 +292,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 
 	// Step 5: pre-push validation (signing key, immutability, CUE, package pointers, signers).
 	if strategy != "ff" {
-		_, err = verifyLocalSigningKey(ctx, workDir, baseSigners)
+		_, err = verifyLocalSigningKey(workDir, baseKeys)
 		if err != nil {
 			return err
 		}
@@ -315,7 +319,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 	}
 
-	pkgChanges, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, strategy == "ff", git.PrefixPath(modPrefix, shared.PackagesDir))
+	pkgChanges, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, strategy == "ff", shared.PrefixPath(modPrefix, shared.PackagesDir))
 	if err != nil {
 		return err
 	}
@@ -336,12 +340,12 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		return err
 	}
 	if len(signerChanges) > 0 {
-		candSigners, loadErr := trust.LoadSigners(filepath.Join(workDir, filepath.FromSlash(git.PrefixPath(modPrefix, shared.SignersDir))))
+		candKeys, loadErr := octogit.LoadKeys(ctx, cfg, "HEAD")
 		if loadErr != nil {
 			return loadErr
 		}
-		if len(candSigners) == 0 {
-			return fmt.Errorf("%w: merge would leave signers/ empty", trust.ErrNoSigners)
+		if len(candKeys) == 0 {
+			return fmt.Errorf("%w: merge would leave signing/ empty", octogit.ErrNoKeys)
 		}
 	}
 
@@ -379,32 +383,36 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 	if strategy != "ff" {
 		commitMsg := buildMergeCommitMessage(ctx, workDir, prID, strategy, opts.Message, prMeta, fetchHead)
 		if strategy == "merge" {
-			_, err = git.CommitSignedParents(ctx, workDir, commitMsg, []string{baseSHA, fetchHead})
+			_, err = octogit.CommitSigned(ctx, workDir, commitMsg, baseSHA, fetchHead)
 		} else {
-			_, err = git.CommitSigned(ctx, workDir, commitMsg)
+			_, err = octogit.CommitSigned(ctx, workDir, commitMsg)
 		}
 		if err != nil {
 			return fmt.Errorf("creating signed commit: %w", err)
 		}
 
-		verified, err = trust.VerifyCommit(ctx, workDir, "HEAD", baseSigners, modPrefix)
+		verified, err = octogit.VerifySignature(ctx, cfg, "HEAD")
 		if err != nil {
 			return fmt.Errorf("self-verifying merge commit: %w", err)
 		}
 	}
 
-	headSHA, err := git.ResolveRev(ctx, workDir, "HEAD")
+	headSHA, err := octogit.ResolveRevision(ctx, workDir, "HEAD")
 	if err != nil {
 		return fmt.Errorf("resolving merged HEAD: %w", err)
 	}
 
-	err = git.PushRef(ctx, workDir, transportURL, "HEAD", baseBranch, false)
+	err = octogit.PushRef(ctx, workDir, transportURL, remote, "HEAD", baseBranch, false)
 	if err != nil {
 		return fmt.Errorf("pushing to %s/%s: %w", targetLabel, baseBranch, err)
 	}
 
+	signer := verified.Role + "/" + verified.UUID
+	if signer == "/" {
+		signer = verified.Fingerprint
+	}
 	_, err = fmt.Fprintf(eng.Out, "merged PR #%d into %s/%s (%s, signed by %s %s)\n",
-		prID, targetLabel, baseBranch, git.ShortRev(headSHA), verified.SignerName, verified.Fingerprint)
+		prID, targetLabel, baseBranch, shared.ShortRev(headSHA), signer, verified.Fingerprint)
 	return err
 }
 
@@ -460,49 +468,20 @@ func extractHostAndOwnerRepo(repo string) (string, string) {
 	return host, rest
 }
 
-func verifyFFCommits(ctx context.Context, workDir string, baseSHA string, fetchHead string, baseSigners []trust.Signer, modPrefix string) (trust.VerifiedCommit, error) {
-	out, err := git.RevList(ctx, workDir, git.RevListOptions{Range: baseSHA + ".." + fetchHead, Reverse: true})
+func verifyFFCommits(ctx context.Context, cfg octogit.Config, baseSHA string, fetchHead string) (octogit.Commit, error) {
+	// Verify the chain from base to fetchHead against the signing tree pinned
+	// at baseSHA.
+	pin, err := octogit.LoadPinHash(ctx, cfg, baseSHA)
 	if err != nil {
-		return trust.VerifiedCommit{}, fmt.Errorf("listing PR commits: %w", err)
+		return octogit.Commit{}, fmt.Errorf("pinning signing tree at %s: %w", shared.ShortRev(baseSHA), err)
 	}
-
-	commits := splitNonEmpty(out)
-	if len(commits) == 0 {
-		return trust.VerifiedCommit{}, fmt.Errorf("PR has no new commits to fast-forward")
-	}
-
-	// Only reload signers/ on commits that actually touch signers/.
-	signersOut, err := git.RevList(ctx, workDir, git.RevListOptions{Range: baseSHA + ".." + fetchHead, Path: git.PrefixPath(modPrefix, shared.SignersDir)})
+	cfg.Pin = pin
+	res, err := octogit.Verify(ctx, cfg, baseSHA, fetchHead)
 	if err != nil {
-		return trust.VerifiedCommit{}, fmt.Errorf("listing signers commits: %w", err)
-	}
-	signersCommits := make(map[string]struct{})
-	for _, line := range splitNonEmpty(signersOut) {
-		signersCommits[line] = struct{}{}
+		return octogit.Commit{}, fmt.Errorf("fast-forward verification failed: %w", err)
 	}
 
-	active := baseSigners
-	var lastVerified trust.VerifiedCommit
-	for _, sha := range commits {
-		lastVerified, err = trust.VerifyCommit(ctx, workDir, sha, active, modPrefix)
-		if err != nil {
-			return trust.VerifiedCommit{}, fmt.Errorf("fast-forward requires all PR commits to be signed by a trusted signer: %w", err)
-		}
-
-		_, touchedSigners := signersCommits[sha]
-		if touchedSigners {
-			updated, loadErr := trust.LoadSignersFromGitTree(ctx, workDir, sha, modPrefix)
-			if loadErr != nil {
-				return trust.VerifiedCommit{}, loadErr
-			}
-			if len(updated) == 0 {
-				return trust.VerifiedCommit{}, fmt.Errorf("%w: commit %s emptied signers/", trust.ErrNoSigners, sha)
-			}
-			active = updated
-		}
-	}
-
-	return lastVerified, nil
+	return res.Commit, nil
 }
 
 // diffMergeEntries lists the name-status changes of the merge: baseSHA against
@@ -512,7 +491,7 @@ func diffMergeEntries(ctx context.Context, workDir string, baseSHA string, fetch
 	if isFF {
 		other = "HEAD"
 	}
-	changes, err := git.DiffNameStatus(ctx, workDir, baseSHA, other, paths...)
+	changes, err := octogit.DiffNameStatus(ctx, workDir, baseSHA, other, paths...)
 	if err != nil {
 		return nil, fmt.Errorf("inspecting merge diff: %w", err)
 	}
@@ -523,20 +502,10 @@ func diffMergeEntries(ctx context.Context, workDir string, baseSHA string, fetch
 	return entries, nil
 }
 
-func splitNonEmpty(in []string) []string {
-	var out []string
-	for _, s := range in {
-		if strings.TrimSpace(s) != "" {
-			out = append(out, strings.TrimSpace(s))
-		}
-	}
-	return out
-}
-
 func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string, fetchHead string, isFF bool, modPrefix string) ([]string, error) {
 	// Monorepos keep chart versions under apps/ and package versions under
 	// packages/<kind>/; vendor repos keep both under the module root itself
-	// (octo/vX/rN), excluding cue.mod/signers.
+	// (octo/vX/rN), excluding cue.mod/signing.
 	pathspec := []string{shared.AppsDir, shared.PackagesDir}
 	if modPrefix != "" {
 		pathspec = []string{modPrefix}
@@ -546,8 +515,8 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 		return nil, err
 	}
 
-	skipPrefixes := []string{shared.CueModDir + "/", shared.SignersDir + "/"}
-	pkgPrefix := git.PrefixPath(modPrefix, shared.PackagesDir) + "/"
+	skipPrefixes := []string{shared.CueModDir + "/", shared.SigningDir + "/"}
+	pkgPrefix := shared.PrefixPath(modPrefix, shared.PackagesDir) + "/"
 	if modPrefix != "" {
 		for i, p := range skipPrefixes {
 			skipPrefixes[i] = modPrefix + "/" + p
@@ -595,7 +564,7 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 
 	newApps := slices.Sorted(maps.Keys(appSet))
 	for _, relDir := range newApps {
-		exists, checkErr := git.PathExistsAt(ctx, workDir, baseSHA, relDir)
+		exists, checkErr := octogit.PathExists(ctx, workDir, baseSHA, relDir)
 		if checkErr != nil {
 			return nil, checkErr
 		}
@@ -606,7 +575,7 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 	}
 
 	for _, relDir := range slices.Sorted(maps.Keys(pkgSet)) {
-		exists, checkErr := git.PathExistsAt(ctx, workDir, baseSHA, relDir)
+		exists, checkErr := octogit.PathExists(ctx, workDir, baseSHA, relDir)
 		if checkErr != nil {
 			return nil, checkErr
 		}
@@ -625,26 +594,26 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 // chart path under the module root, trying ParseChartPath on the
 // prefix-stripped remainder first so a vendored package path is not swallowed
 // as the module root's own version.
-func parseReleaseEntry(path string, modPrefix string) (string, git.Version, bool) {
+func parseReleaseEntry(path string, modPrefix string) (string, shared.Version, bool) {
 	if modPrefix == "" {
-		_, chartDir, ver, ok := git.ParseChartPath(path)
+		_, chartDir, ver, ok := shared.ParseChartPath(path)
 		return chartDir, ver, ok
 	}
 	rest, hasPrefix := strings.CutPrefix(path, modPrefix+"/")
 	if !hasPrefix {
-		return "", git.Version{}, false
+		return "", shared.Version{}, false
 	}
-	_, chartDir, ver, ok := git.ParseChartPath(rest)
+	_, chartDir, ver, ok := shared.ParseChartPath(rest)
 	if ok {
 		return modPrefix + "/" + chartDir, ver, true
 	}
 	parts := strings.Split(rest, "/")
 	if len(parts) < 3 {
-		return "", git.Version{}, false
+		return "", shared.Version{}, false
 	}
-	ver, err := git.ParseVersion(parts[0] + "/" + parts[1])
+	ver, err := shared.ParseVersion(parts[0] + "/" + parts[1])
 	if err != nil || ver.Revision < 1 {
-		return "", git.Version{}, false
+		return "", shared.Version{}, false
 	}
 	return modPrefix, ver, true
 }
@@ -658,7 +627,7 @@ func parseReleaseEntry(path string, modPrefix string) (string, git.Version, bool
 // package.cue is allowed: a retiring package has no manifest left to check,
 // and broken importers are caught by validateAllApps.
 func validatePackageChanges(workDir string, modPrefix string, changes []diffEntry, runtimeExtensions []string) error {
-	packagesRoot := filepath.Join(workDir, filepath.FromSlash(git.PrefixPath(modPrefix, shared.PackagesDir)))
+	packagesRoot := filepath.Join(workDir, filepath.FromSlash(shared.PrefixPath(modPrefix, shared.PackagesDir)))
 	rootRel := func(dir string) string {
 		out, err := filepath.Rel(workDir, dir)
 		if err != nil {
@@ -702,8 +671,8 @@ func validatePackageChanges(workDir string, modPrefix string, changes []diffEntr
 				return fmt.Errorf("validating package %s: %w", rootRel(pkgDir), err)
 			}
 			validated[pkgDir] = struct{}{}
-		case len(segments) >= 2 && git.ValidateVersionSegment(segments[0]) == nil:
-			ver, verErr := git.ParseVersion(segments[0] + "/" + segments[1])
+		case len(segments) >= 2 && shared.ValidateVersionSegment(segments[0]) == nil:
+			ver, verErr := shared.ParseVersion(segments[0] + "/" + segments[1])
 			if verErr != nil || ver.Revision < 1 {
 				return fmt.Errorf("%s: version dir %s has no r<N> revision", e.path, segments[0])
 			}
@@ -727,7 +696,7 @@ func validatePackageChanges(workDir string, modPrefix string, changes []diffEntr
 }
 
 func validateAllApps(repoRoot string, modPrefix string, runtimeExtensions []string) error {
-	appsDir := filepath.Join(repoRoot, filepath.FromSlash(git.PrefixPath(modPrefix, shared.AppsDir)))
+	appsDir := filepath.Join(repoRoot, filepath.FromSlash(shared.PrefixPath(modPrefix, shared.AppsDir)))
 	if modPrefix != "" {
 		// Vendor repos keep versions directly under the module root.
 		appsDir = filepath.Join(repoRoot, filepath.FromSlash(modPrefix))
@@ -743,7 +712,7 @@ func validateAllApps(repoRoot string, modPrefix string, runtimeExtensions []stri
 		if !d.IsDir() {
 			return nil
 		}
-		versions, discErr := git.DiscoverVersions(dir)
+		versions, discErr := shared.DiscoverVersions(dir)
 		if discErr != nil {
 			return discErr
 		}
@@ -764,7 +733,7 @@ func validateAllApps(repoRoot string, modPrefix string, runtimeExtensions []stri
 }
 
 func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, fetchHead string, isFF bool, modPrefix string) ([]signerChange, error) {
-	signersGitPath := git.PrefixPath(modPrefix, shared.SignersDir)
+	signersGitPath := shared.PrefixPath(modPrefix, shared.SigningDir)
 	entries, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, isFF, signersGitPath)
 	if err != nil {
 		return nil, err
@@ -779,18 +748,18 @@ func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, f
 		if strings.HasSuffix(e.path, ".pub") {
 			var raw []byte
 			if e.status == "D" {
-				raw, err = git.CatFileBlob(ctx, workDir, baseSHA, e.path)
+				raw, err = octogit.ReadBlob(ctx, workDir, baseSHA, e.path)
 			} else {
 				raw, err = os.ReadFile(filepath.Join(workDir, filepath.FromSlash(e.path)))
 			}
 			if err != nil {
 				return nil, fmt.Errorf("reading signer %s: %w", e.path, err)
 			}
-			parsed, parseErr := trust.ParseSigner(strings.TrimPrefix(e.path, signersGitPath+"/"), raw)
+			pubKey, _, _, _, parseErr := ssh.ParseAuthorizedKey(raw)
 			if parseErr != nil {
 				return nil, fmt.Errorf("invalid signer key %s: %w", e.path, parseErr)
 			}
-			sc.fingerprint = parsed.Fingerprint
+			sc.fingerprint = ssh.FingerprintSHA256(pubKey)
 		}
 		changes = append(changes, sc)
 	}
@@ -827,7 +796,7 @@ func printMergeSummary(
 	}
 
 	var pkgPaths []string
-	pkgPrefix := git.PrefixPath(modPrefix, shared.PackagesDir) + "/"
+	pkgPrefix := shared.PrefixPath(modPrefix, shared.PackagesDir) + "/"
 	for _, e := range allChanges {
 		if strings.HasPrefix(e.path, pkgPrefix) {
 			pkgPaths = append(pkgPaths, e.path)
@@ -846,7 +815,7 @@ func printMergeSummary(
 	}
 
 	if len(signerChanges) > 0 {
-		_, err = fmt.Fprintf(w, "\nWARNING: this PR modifies signers/:\n")
+		_, err = fmt.Fprintf(w, "\nWARNING: this PR modifies signing/:\n")
 		if err != nil {
 			return err
 		}
@@ -865,7 +834,7 @@ func printMergeSummary(
 	return nil
 }
 
-func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, strategy string, customMsg string, prMeta git.PRInfo, fetchHead string) string {
+func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, strategy string, customMsg string, prMeta octoforge.PRInfo, fetchHead string) string {
 	if strings.TrimSpace(customMsg) != "" {
 		return customMsg
 	}
@@ -881,15 +850,30 @@ func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, stra
 
 	// The forge's normalized user has no numeric ID, so the Co-authored-by
 	// identity comes from the PR head commit's author.
-	authorName, authorEmail, err := git.CommitAuthor(ctx, workDir, fetchHead)
+	authorName, authorEmail, err := octogit.CommitAuthor(ctx, workDir, fetchHead)
 	if err != nil {
 		authorName, authorEmail = "", ""
 	}
 
-	localEmail := git.ConfigValue(ctx, workDir, "user.email")
+	localEmail := octogit.ConfigValue(workDir, "user.email")
 	if authorName != "" && authorEmail != "" && authorEmail != localEmail {
 		return fmt.Sprintf("%s\n\nCo-authored-by: %s <%s>", subject, authorName, authorEmail)
 	}
 
 	return subject
+}
+
+// resolveMergeBaseBranch picks the merge/publish base branch: the explicit
+// base, the PR base, or the remote's HEAD branch, defaulting to main.
+func resolveMergeBaseBranch(repoDir string, remote string, explicitBase string, prBase string) string {
+	b := strings.TrimSpace(explicitBase)
+	if b != "" {
+		return b
+	}
+	b = strings.TrimSpace(prBase)
+	if b != "" {
+		return b
+	}
+
+	return octogit.DefaultBranch(repoDir, remote)
 }

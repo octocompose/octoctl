@@ -3,23 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"filippo.io/age"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/crypto/ssh"
 
 	"github.com/octocompose/octoctl/internal/octo"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func writeFakeBin(t *testing.T, dir string, name string, script string) {
@@ -259,71 +252,6 @@ secrets:
 	require.NoError(t, err)
 	require.Contains(t, diffChanged, "-    image: harbor.example.com/dockerhub/library/nginx:1.26")
 	require.Contains(t, diffChanged, "+    image: harbor.example.com/dockerhub/library/nginx:1.27")
-}
-
-func TestOctoTrustCRUD(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
-	require.NoError(t, err)
-	sshPub, err := ssh.NewPublicKey(pub)
-	require.NoError(t, err)
-	pubLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/users/jochumdev/ssh_signing_keys":
-			_ = json.NewEncoder(w).Encode([]trust.GitHubKey{
-				{ID: 1, Title: "yubikey-1", Key: pubLine},
-			})
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	t.Setenv("OCTOCOMPOSE_GITHUB_API", srv.URL)
-	t.Setenv("GITHUB_TOKEN", "test-token")
-
-	cwd := t.TempDir()
-	runCmd := func(stdin string, args ...string) (string, error) {
-		var out, errBuf bytes.Buffer
-		eng := octo.NewEngine(cwd, args)
-		eng.GlobalConfigPath = ""
-		eng.In = strings.NewReader(stdin)
-		eng.Out = &out
-		eng.Err = &errBuf
-		err := run(context.Background(), eng)
-		return out.String(), err
-	}
-
-	// Prompt declined aborts without writing keys.
-	_, err = runCmd("n\n", "octo", "trust", "add", "github.com/octocompose/charts", "github:jochumdev")
-	require.Error(t, err)
-
-	// Prompt accepted pins key under octocompose/signers/github.com/octocompose/charts/.
-	out, err := runCmd("y\n", "octo", "trust", "add", "github.com/octocompose/charts", "github:jochumdev")
-	require.NoError(t, err)
-	require.Contains(t, out, "pinned 1 key(s)")
-
-	// List displays the pinned key fingerprint and active status.
-	listed, err := runCmd("", "octo", "trust", "list", "github.com/octocompose/charts")
-	require.NoError(t, err)
-	require.Contains(t, listed, "jochumdev/key-1.pub")
-	require.Contains(t, listed, ssh.FingerprintSHA256(sshPub))
-	require.Contains(t, listed, "\tactive")
-
-	// When a revocation sidecar exists, list displays revoked until <RFC3339>.
-	revokedUntil := time.Date(2026, 12, 8, 2, 0, 0, 0, time.UTC)
-	require.NoError(t, trust.WriteRevocation(trust.SignersDir(cwd, "github.com/octocompose/charts"), "jochumdev/key-1.pub", revokedUntil, "rotated"))
-	listedRevoked, err := runCmd("", "octo", "trust", "list", "github.com/octocompose/charts")
-	require.NoError(t, err)
-	require.Contains(t, listedRevoked, "revoked until 2026-12-08T02:00:00Z")
-
-	// Remove deletes both the signer and its .revoked sidecar so no orphan remains.
-	_, err = runCmd("", "octo", "trust", "remove", "github.com/octocompose/charts", "jochumdev/key-1.pub")
-	require.NoError(t, err)
-	listedAfter, err := runCmd("", "octo", "trust", "list", "github.com/octocompose/charts")
-	require.NoError(t, err)
-	require.Empty(t, listedAfter)
 }
 
 func TestSelfUpdateWritableAndRegistration(t *testing.T) {

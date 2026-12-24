@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	octoforge "github.com/octocompose/octo/forge"
+	octogit "github.com/octocompose/octo/git"
+
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/cuecontext"
 	"golang.org/x/mod/semver"
 
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/registry"
 	"github.com/octocompose/octoctl/internal/render"
@@ -31,9 +33,9 @@ type VersionOptions struct {
 // the app, local changes under the app dir, upstream image tag), prints them,
 // and prompts for the new version and revision (defaults when stdin is piped).
 func ChartVersion(ctx context.Context, eng *octo.Engine, opts VersionOptions) error {
-	oldVer, ok := git.ParseTrailingVersion(opts.FromDir)
+	oldVer, ok := shared.ParseTrailingVersion(opts.FromDir)
 	if !ok {
-		return fmt.Errorf("%w: source directory %s must end in <semver>/r<N>", git.ErrInvalidVersion, opts.FromDir)
+		return fmt.Errorf("%w: source directory %s must end in <semver>/r<N>", shared.ErrInvalidVersion, opts.FromDir)
 	}
 
 	if opts.NewVer != "" {
@@ -57,7 +59,7 @@ func ChartVersion(ctx context.Context, eng *octo.Engine, opts VersionOptions) er
 		if err != nil {
 			return err
 		}
-		parsed, err := git.ParseVersion(sem + "/" + rev)
+		parsed, err := shared.ParseVersionArg(sem + "/" + rev)
 		if err != nil {
 			return err
 		}
@@ -79,18 +81,18 @@ func ChartVersion(ctx context.Context, eng *octo.Engine, opts VersionOptions) er
 // parseNewVersionArg resolves the explicit <new-ver> argument: "r<N>" means the
 // same semver with a new revision (sibling dir); anything else is a
 // <semver>[/r<N>] (defaults to r1) under the app dir.
-func parseNewVersionArg(fromDir string, oldVer git.Version, newVerArg string) (git.Version, string, error) {
+func parseNewVersionArg(fromDir string, oldVer shared.Version, newVerArg string) (shared.Version, string, error) {
 	if strings.HasPrefix(newVerArg, "r") && !strings.Contains(newVerArg, "/") {
-		parsed, err := git.ParseVersion(oldVer.Semver + "/" + newVerArg)
+		parsed, err := shared.ParseVersion(oldVer.Semver + "/" + newVerArg)
 		if err != nil {
-			return git.Version{}, "", err
+			return shared.Version{}, "", err
 		}
 		return parsed, filepath.Join(filepath.Dir(fromDir), newVerArg), nil
 	}
 
-	parsed, err := git.ParseVersion(newVerArg)
+	parsed, err := shared.ParseVersionArg(newVerArg)
 	if err != nil {
-		return git.Version{}, "", err
+		return shared.Version{}, "", err
 	}
 	if parsed.Revision < 1 {
 		parsed.Revision = 1
@@ -99,14 +101,14 @@ func parseNewVersionArg(fromDir string, oldVer git.Version, newVerArg string) (g
 }
 
 // chartVersionDestDir returns the destination for a new <semver>/r<N> version.
-func chartVersionDestDir(fromDir string, ver git.Version) string {
+func chartVersionDestDir(fromDir string, ver shared.Version) string {
 	return filepath.Join(filepath.Dir(filepath.Dir(fromDir)), ver.Semver, fmt.Sprintf("r%d", ver.Revision))
 }
 
 // versionFindings collects the report shown before prompting for a new version.
 type versionFindings struct {
 	appPrefix   string // git-root-relative scope, e.g. "apps/myapp" or "octo"
-	openPRs     []git.PRInfo
+	openPRs     []octoforge.PRInfo
 	prNote      string // set when the PR check could not run
 	changes     []string
 	upstream    string
@@ -117,11 +119,11 @@ type versionFindings struct {
 func gatherVersionFindings(ctx context.Context, fromDir string, runtimeExtensions []string) versionFindings {
 	f := versionFindings{}
 
-	repoRoot := git.FindChartRepoRoot(fromDir)
+	repoRoot := shared.FindChartRepoRoot(fromDir)
 	if repoRoot == "" {
 		return f
 	}
-	gitRoot, err := git.ShowToplevel(ctx, repoRoot)
+	gitRoot, err := octogit.ShowToplevel(repoRoot)
 	if err != nil {
 		return f
 	}
@@ -138,8 +140,8 @@ func gatherVersionFindings(ctx context.Context, fromDir string, runtimeExtension
 	if err != nil {
 		return f
 	}
-	gitPath := git.PrefixPath(modPrefix, filepath.ToSlash(relDir))
-	_, chartDir, _, chartOK := git.ParseChartPath(gitPath)
+	gitPath := shared.PrefixPath(modPrefix, filepath.ToSlash(relDir))
+	_, chartDir, _, chartOK := shared.ParseChartPath(gitPath)
 	if chartOK && chartDir != "" {
 		f.appPrefix = chartDir
 	} else {
@@ -148,10 +150,10 @@ func gatherVersionFindings(ctx context.Context, fromDir string, runtimeExtension
 	}
 
 	// Check 1: open PRs whose head branch publishes this app.
-	remoteURL := git.RemoteURLRaw(ctx, gitRoot, "origin")
+	remoteURL := octogit.RemoteURLRaw(gitRoot, "origin")
 	if remoteURL == "" {
 		f.prNote = "no origin remote configured"
-	} else if target, resolveErr := git.ResolveForge(ctx, remoteURL, git.ForgeOpts{RequireAuth: false}); resolveErr != nil {
+	} else if target, resolveErr := octoforge.Resolve(ctx, remoteURL, octoforge.Opts{RequireAuth: false}); resolveErr != nil {
 		f.prNote = resolveErr.Error()
 	} else if prs, listErr := target.ListOpenPRs(ctx); listErr != nil {
 		f.prNote = listErr.Error()
@@ -167,7 +169,7 @@ func gatherVersionFindings(ctx context.Context, fromDir string, runtimeExtension
 	// Check 2: local changes under the app prefix (working tree vs remote base).
 	base := "HEAD"
 	if remoteURL != "" {
-		base = git.ResolveMergeBaseBranch(ctx, gitRoot, "origin", "", "")
+		base = resolveMergeBaseBranch(gitRoot, "origin", "", "")
 	}
 	f.changes = findLocalChanges(ctx, gitRoot, base, f.appPrefix)
 
@@ -210,17 +212,21 @@ func printVersionFindings(eng *octo.Engine, f versionFindings) {
 
 // defaultVersion picks the prompt default: the upstream tag's version with r1
 // when it is newer than the chart's semver, else same semver with r<N+1>.
-func (f versionFindings) defaultVersion(oldVer git.Version) git.Version {
-	if f.upstream != "" && semver.IsValid(f.upstream) && semver.Compare(f.upstream, oldVer.Semver) > 0 {
-		return git.Version{Semver: f.upstream, Revision: 1}
+func (f versionFindings) defaultVersion(oldVer shared.Version) shared.Version {
+	if f.upstream != "" {
+		upstream, err := shared.ParseVersionArg(f.upstream)
+		if err == nil && semver.Compare(upstream.Semver, oldVer.Semver) > 0 {
+			upstream.Revision = 1
+			return upstream
+		}
 	}
-	return git.Version{Semver: oldVer.Semver, Revision: oldVer.Revision + 1}
+	return shared.Version{Semver: oldVer.Semver, Revision: oldVer.Revision + 1}
 }
 
 // findLocalChanges lists changed or untracked paths under prefix, comparing the
 // working tree (including uncommitted changes) against base.
 func findLocalChanges(ctx context.Context, repoDir string, base string, prefix string) []string {
-	changed, err := git.DiffPathsVsBase(ctx, repoDir, base, prefix)
+	changed, err := octogit.DiffPathsVsBase(ctx, repoDir, base, prefix)
 	if err != nil {
 		return nil
 	}
@@ -261,10 +267,10 @@ func chartMainImage(chartDir string, runtimeExtensions []string) (string, error)
 
 // createChartVersion copies fromDir to destDir as newVer, rewriting appVersion
 // when the semver changed, and validates the copy.
-func createChartVersion(eng *octo.Engine, fromDir string, newVer git.Version, destDir string, force bool, dryRun bool) error {
-	oldVer, ok := git.ParseTrailingVersion(fromDir)
+func createChartVersion(eng *octo.Engine, fromDir string, newVer shared.Version, destDir string, force bool, dryRun bool) error {
+	oldVer, ok := shared.ParseTrailingVersion(fromDir)
 	if !ok {
-		return fmt.Errorf("%w: source directory %s must end in <semver>/r<N>", git.ErrInvalidVersion, fromDir)
+		return fmt.Errorf("%w: source directory %s must end in <semver>/r<N>", shared.ErrInvalidVersion, fromDir)
 	}
 
 	err := shared.PrepareInitDir(eng.Out, eng.Cwd, destDir, force, dryRun)

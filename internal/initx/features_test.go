@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/testutil"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
@@ -160,6 +162,7 @@ func featureTestRepo(t *testing.T) string {
 
 func runFeatureInit(t *testing.T, app string, format string, globalConfig string, answers string) (string, string) {
 	t.Helper()
+	testutil.GitIdentity(t)
 	t.Setenv("INCUS_REMOTE", "")
 	t.Setenv("OCTOCOMPOSE_AGE_RECIPIENTS", "")
 	t.Setenv("OCTOCOMPOSE_AGE_KEY", "")

@@ -1,4 +1,4 @@
-package git
+package shared
 
 import (
 	"cmp"
@@ -10,12 +10,7 @@ import (
 	"strings"
 
 	"golang.org/x/mod/semver"
-
-	"github.com/octocompose/octoctl/internal/shared"
 )
-
-// Version identifies an immutable <semver>/r<N> chart directory (Revision 0 means latest r<N>).
-type Version = shared.Version
 
 // ParseVersion parses "<semver>/r<N>" or "<semver>" and enforces CUE import-path conformance.
 func ParseVersion(raw string) (Version, error) {
@@ -40,6 +35,26 @@ func ParseVersion(raw string) (Version, error) {
 	}
 
 	return Version{Semver: semPart, Revision: rev}, nil
+}
+
+// ParseVersionArg parses a user-supplied "<semver>[/r<N>]" argument, suffixing
+// missing minor/patch components first (v2 -> v2.0.0, v2.20 -> v2.20.0).
+// Invalid input, build metadata and already-canonical versions fall through to
+// ParseVersion unchanged, so on-disk state keeps parsing strictly via
+// ParseVersion.
+func ParseVersionArg(raw string) (Version, error) {
+	trimmed := strings.TrimSpace(raw)
+	semPart, revPart, hasSlash := strings.Cut(trimmed, "/")
+	if semver.Build(semPart) == "" {
+		canonical := semver.Canonical(semPart)
+		if canonical != "" && canonical != semPart {
+			if hasSlash {
+				canonical += "/" + revPart
+			}
+			return ParseVersion(canonical)
+		}
+	}
+	return ParseVersion(raw)
 }
 
 // ValidateVersionSegment enforces pure SemVer 2.0 (no build metadata) and CUE import-path conformance.

@@ -15,9 +15,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+	octogit "github.com/octocompose/octo/git"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 var (
@@ -75,6 +80,52 @@ func GenSSHKeyPair(t *testing.T, dir string, name string) (string, string) {
 	return privPath, pubLine
 }
 
+// GitIdentity isolates the process git identity for tests: generates an SSH
+// key pair and points GIT_CONFIG_GLOBAL at a config carrying user.name,
+// user.email, user.signingkey, and gpg.format=ssh, so tests never read the
+// machine's real git config. Returns the public key line.
+func GitIdentity(t *testing.T) string {
+	t.Helper()
+
+	privPath, pubLine := GenSSHKeyPair(t, t.TempDir(), "deploy")
+	cfgPath := filepath.Join(t.TempDir(), "gitconfig")
+	content := "[user]\n\tname = Deployer\n\temail = deploy@example.com\n\tsigningKey = " + privPath + "\n[gpg]\n\tformat = ssh\n"
+	require.NoError(t, os.WriteFile(cfgPath, []byte(content), 0o600))
+	t.Setenv("GIT_CONFIG_GLOBAL", cfgPath)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	return pubLine
+}
+
+// DeploymentRepo turns the hand-assembled deployment at dir into a signed git
+// repository: default .gitignore, git init, the test identity registered as
+// maintainer and signer under one UUID, and a verified genesis commit of the
+// current tree. It returns the test identity's public key line. Tests that
+// mutate a deployment built by hand call this after assembling the directory.
+func DeploymentRepo(t *testing.T, dir string) string {
+	t.Helper()
+
+	pubLine := GitIdentity(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(shared.DefaultGitignore), 0o600))
+	require.NoError(t, octogit.Init(dir))
+
+	keyUUID := uuid.New().String()
+	for _, role := range []string{"maintainer", "signer"} {
+		keyDir := filepath.Join(dir, shared.SigningDir, role, keyUUID, "1")
+		require.NoError(t, os.MkdirAll(keyDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(keyDir, "key.pub"), []byte(pubLine+"\n"), 0o644)) //nolint:gosec // public key, world-readable on purpose
+	}
+
+	ctx := context.Background()
+	require.NoError(t, octogit.StageAll(ctx, dir))
+	_, err := octogit.CommitSigned(ctx, dir, "Initial deployment")
+	require.NoError(t, err)
+	_, err = octogit.Verify(ctx, octogit.Config{Dir: dir}, "", "HEAD")
+	require.NoError(t, err)
+
+	return pubLine
+}
+
 // RunGit runs git in dir and returns trimmed stdout, failing the test on error.
 func RunGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -90,23 +141,22 @@ func RunGit(t *testing.T, dir string, args ...string) string {
 // SignedChartsRepo copies the test/fixtures/<name> charts monorepo into a
 // temp dir, git-inits it with a freshly generated SSH signing key, and makes
 // one signed commit. Returns the repo dir, private key path, and public key
-// line. Use with WriteSigner-equivalent file writes before the first commit
-// if the fixture needs a specific signers/ entry.
+// line. The key is registered as both maintainer and signer under signing/.
 func SignedChartsRepo(t *testing.T, name string) (string, string, string) {
 	t.Helper()
 
-	return signedFixtureRepo(t, name, "signers")
+	return signedFixtureRepo(t, name, "signing")
 }
 
 // SignedVendorRepo is SignedChartsRepo for vendor fixtures whose CUE module
-// root (and signers/) lives under octo/ instead of the git root.
+// root (and signing/) lives under octo/ instead of the git root.
 func SignedVendorRepo(t *testing.T, name string) (string, string, string) {
 	t.Helper()
 
-	return signedFixtureRepo(t, name, "octo/signers")
+	return signedFixtureRepo(t, name, "octo/signing")
 }
 
-func signedFixtureRepo(t *testing.T, name string, signersRel string) (string, string, string) {
+func signedFixtureRepo(t *testing.T, name string, signingRel string) (string, string, string) {
 	t.Helper()
 
 	src := Fixture(t, name)
@@ -114,9 +164,13 @@ func signedFixtureRepo(t *testing.T, name string, signersRel string) (string, st
 	copyDir(t, src, repoDir)
 
 	privPath, pubLine := GenSSHKeyPair(t, t.TempDir(), "maint")
-	signersDir := filepath.Join(repoDir, filepath.FromSlash(signersRel), "maint")
-	require.NoError(t, os.MkdirAll(signersDir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(signersDir, "key1.pub"), []byte(pubLine+"\n"), 0o644)) //nolint:gosec // public key, world-readable on purpose
+	keyUUID := uuid.New().String()
+	for _, role := range []string{"maintainer", "signer"} {
+		keyDir := filepath.Join(repoDir, filepath.FromSlash(signingRel), role, keyUUID, "1")
+		require.NoError(t, os.MkdirAll(keyDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(keyDir, "key.pub"), []byte(pubLine+"\n"), 0o644)) //nolint:gosec // public key, world-readable on purpose
+		require.NoError(t, os.WriteFile(filepath.Join(keyDir, "comment"), []byte("maint\n"), 0o644))    //nolint:gosec // not a secret
+	}
 	RunGit(t, repoDir, "init", "-b", "main")
 	RunGit(t, repoDir, "config", "user.name", "Maintainer")
 	RunGit(t, repoDir, "config", "user.email", "maint@example.com")
@@ -160,4 +214,58 @@ func copyDir(t *testing.T, src string, dst string) {
 		return os.WriteFile(target, data, 0o600) //nolint:gosec // fixture copy from trusted test tree
 	})
 	require.NoError(t, err)
+}
+
+// SigningHash computes the signing/ tree hash at rev in repoDir.
+func SigningHash(t *testing.T, repoDir string, rev string) string {
+	t.Helper()
+	cfg := octogit.Config{Dir: repoDir}
+	h, err := octogit.LoadPinHash(t.Context(), cfg, rev)
+	require.NoError(t, err)
+	return string(h)
+}
+
+// WriteSigningKey writes an SSH public key to the signing/ directory in the
+// new format: signing/<role>/<uuid>/1/key.pub. Returns the key UUID.
+func WriteSigningKey(t *testing.T, repoDir string, role string, pubLine string) string {
+	t.Helper()
+	keyUUID := uuid.New().String()
+	keyDir := filepath.Join(repoDir, "signing", role, keyUUID, "1")
+	require.NoError(t, os.MkdirAll(keyDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(keyDir, "key.pub"), []byte(pubLine+"\n"), 0o644)) //nolint:gosec // public key, world-readable on purpose
+	return keyUUID
+}
+
+// PubKeyFingerprint returns the SHA256 fingerprint of an SSH public key line.
+func PubKeyFingerprint(t *testing.T, pubLine string) string {
+	t.Helper()
+	pubKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pubLine)) //nolint:dogsled // ssh.ParseAuthorizedKey returns 5 values
+	require.NoError(t, err)
+	return ssh.FingerprintSHA256(pubKey)
+}
+
+// VerifySignedBy verifies that rev in repoDir is signed by the key with the
+// given fingerprint. Uses crypto-only verification (no chain walk).
+func VerifySignedBy(t *testing.T, repoDir string, rev string, fingerprint string) {
+	t.Helper()
+	cfg := octogit.Config{Dir: repoDir}
+	commit, err := octogit.VerifySignature(t.Context(), cfg, rev)
+	require.NoError(t, err)
+	require.Equal(t, fingerprint, commit.Fingerprint)
+}
+
+// RevokeKey writes an expiry file for a key identified by fingerprint.
+func RevokeKey(t *testing.T, repoDir string, fingerprint string, until time.Time, reason string) {
+	t.Helper()
+	cfg := octogit.Config{Dir: repoDir}
+	keys, err := octogit.LoadKeys(t.Context(), cfg, "HEAD")
+	require.NoError(t, err)
+	for _, k := range keys {
+		if k.Fingerprint == fingerprint {
+			err := octogit.RevokeKey(cfg, k.Ref(), until, reason)
+			require.NoError(t, err)
+			return
+		}
+	}
+	t.Fatalf("key with fingerprint %s not found", fingerprint)
 }

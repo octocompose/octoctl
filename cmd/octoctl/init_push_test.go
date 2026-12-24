@@ -8,17 +8,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"filippo.io/age"
 	"github.com/stretchr/testify/require"
 
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/config"
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/publish"
 	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/secrets"
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func TestAuthorInitAndPushLifecycle(t *testing.T) {
@@ -55,8 +57,8 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	testutil.RunGit(t, repoDir, "config", "gpg.format", "ssh")
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
 	testutil.RunGit(t, repoDir, "remote", "add", "origin", bareOrigin)
-	require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "maint/key1.pub", pubLine))
-	testutil.RunGit(t, repoDir, "add", "cue.mod", "signers")
+	testutil.WriteSigningKey(t, repoDir, "maintainer", pubLine)
+	testutil.RunGit(t, repoDir, "add", "cue.mod", "signing")
 	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap repo")
 	testutil.RunGit(t, repoDir, "push", "-u", "origin", "main")
 
@@ -96,9 +98,8 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	publishRef := "refs/heads/octo/apps/myapp/v1.0.0/r1"
 	publishHead := testutil.RunGit(t, bareOrigin, "rev-parse", publishRef)
 	require.NotEqual(t, mainHead, publishHead)
-	repoSigners, err := trust.LoadSigners(filepath.Join(repoDir, "signers"))
-	require.NoError(t, err)
-	_, err = trust.VerifyCommit(context.Background(), bareOrigin, publishHead, repoSigners, "")
+	cfg := octogit.Config{Dir: bareOrigin}
+	_, err = octogit.Verify(context.Background(), cfg, "", publishHead)
 	require.NoError(t, err)
 
 	// The local checkout is untouched: still on main, no publish branch, and
@@ -116,14 +117,15 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	_, err = runOcto(repoDir, "chart", "push", v1r1)
 	require.ErrorIs(t, err, publish.ErrAlreadyPublished)
 
-	// 5. Pushing with an untrusted signing key fails with trust.ErrUntrustedSigner.
+	// 5. Pushing with an untrusted signing key fails with octogit.ErrUntrustedSigner.
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", untrustedPriv)
 	_, err = runOcto(repoDir, "chart", "push", "--dry-run", filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r2"))
-	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
+	require.ErrorIs(t, err, octogit.ErrUntrustedSigner)
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
 }
 
 func TestUserInitRemoteSignedChartYAMLAndCUE(t *testing.T) {
+	testutil.GitIdentity(t)
 	keysDir := t.TempDir()
 	privPath, pubLine := testutil.GenSSHKeyPair(t, keysDir, "maint")
 
@@ -144,7 +146,7 @@ func TestUserInitRemoteSignedChartYAMLAndCUE(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
 		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	require.NoError(t, trust.WriteSigner(filepath.Join(mirrorDir, "signers"), "maint/key1.pub", pubLine))
+	testutil.WriteSigningKey(t, mirrorDir, "maintainer", pubLine)
 
 	chartVerDir := filepath.Join(mirrorDir, "apps", "demo", "v1.0.0", "r1")
 	require.NoError(t, os.MkdirAll(chartVerDir, 0o750))
@@ -216,12 +218,12 @@ services: web: {
 	require.Contains(t, out.String(), "initialized deployment in "+deployDir+" (target: default@incus)")
 
 	// Verify pins, signers, operator var, .gitignore, compose.yaml, and encrypted .age secrets.
-	pin, err := git.ReadSourcePin(deployDir, "github.com/octocompose/charts")
+	pin, err := shared.ReadSourcePin(deployDir, "github.com/octocompose/charts")
 	require.NoError(t, err)
 	require.Equal(t, rev, pin.Revision)
 	require.Len(t, pin.SignersHash, 40)
 
-	pinnedVer, err := git.ReadTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo")
+	pinnedVer, err := shared.ReadTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo")
 	require.NoError(t, err)
 	require.Equal(t, "v1.0.0/r1", pinnedVer.String())
 
@@ -301,6 +303,7 @@ services: web: {
 }
 
 func TestOctoInitLocalChartRebasesRelativePath(t *testing.T) {
+	testutil.GitIdentity(t)
 	workDir := t.TempDir()
 	chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
 	require.NoError(t, os.MkdirAll(chartDir, 0o750))
@@ -356,6 +359,7 @@ services: web: {
 }
 
 func TestOctoInitPromptDefaults(t *testing.T) {
+	testutil.GitIdentity(t)
 	workDir := t.TempDir()
 	chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
 	require.NoError(t, os.MkdirAll(chartDir, 0o750))
@@ -425,6 +429,7 @@ services: {
 }
 
 func TestOctoInitPromptOnGate(t *testing.T) {
+	testutil.GitIdentity(t)
 	workDir := t.TempDir()
 	chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
 	require.NoError(t, os.MkdirAll(chartDir, 0o750))
@@ -491,6 +496,7 @@ services: {
 }
 
 func TestOctoInitPromptClearsStringDefault(t *testing.T) {
+	testutil.GitIdentity(t)
 	for _, answer := range []string{"''", `""`} {
 		t.Run(answer, func(t *testing.T) {
 			workDir := t.TempDir()
@@ -544,6 +550,7 @@ services: "\(values.prefix)app": {
 }
 
 func TestOctoInitGuidesOrCreatesAgeIdentity(t *testing.T) {
+	testutil.GitIdentity(t)
 	makeChart := func(t *testing.T) (string, string) {
 		t.Helper()
 		workDir := t.TempDir()
@@ -673,6 +680,7 @@ services: {
 }
 
 func TestOctoInitForceAndDryRun(t *testing.T) {
+	testutil.GitIdentity(t)
 	workDir := t.TempDir()
 	chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
 	require.NoError(t, os.MkdirAll(chartDir, 0o750))
@@ -732,6 +740,7 @@ func TestOctoInitForceAndDryRun(t *testing.T) {
 }
 
 func TestOctoInitTargetOperatorFlags(t *testing.T) {
+	testutil.GitIdentity(t)
 	workDir := t.TempDir()
 	chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
 	require.NoError(t, os.MkdirAll(chartDir, 0o750))
@@ -776,6 +785,7 @@ func TestOctoInitTargetOperatorFlags(t *testing.T) {
 }
 
 func TestOctoInitAddTarget(t *testing.T) {
+	testutil.GitIdentity(t)
 	t.Setenv("OCTOCOMPOSE_TARGET", "")
 	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
 
@@ -818,7 +828,7 @@ func TestOctoInitAddTarget(t *testing.T) {
 		composeBytes, err := os.ReadFile(filepath.Join(deployDir, "compose.yaml"))
 		require.NoError(t, err)
 		require.Contains(t, string(composeBytes), "- chart: example.com/team/charts/apps/demo")
-		ver, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+		ver, err := shared.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
 		require.NoError(t, err)
 		require.Equal(t, "v1.0.0/r2", ver.String())
 	}
@@ -826,15 +836,15 @@ func TestOctoInitAddTarget(t *testing.T) {
 	t.Run("same name copies pin", func(t *testing.T) {
 		deployDir := newDeployment(t)
 		// A higher pin on another name: the copy must prefer default@* over it.
-		require.NoError(t, git.WriteTargetVersion(deployDir, "staging@incus", "example.com/team/charts", "apps/demo",
-			git.Version{Semver: "v2.0.0", Revision: 3}))
+		require.NoError(t, shared.WriteTargetVersion(deployDir, "staging@incus", "example.com/team/charts", "apps/demo",
+			shared.Version{Semver: "v2.0.0", Revision: 3}))
 
 		out, err := runOcto(deployDir, "", "-o", "podman", "octo", "init", "--yes")
 		require.NoError(t, err)
 		require.Contains(t, out, "initialized target default@podman in "+deployDir)
 		require.Contains(t, out, "note: multiple default@* targets")
 
-		ver, err := git.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/demo")
+		ver, err := shared.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/demo")
 		require.NoError(t, err)
 		require.Equal(t, "v1.0.0/r2", ver.String())
 		unchanged(t, deployDir)
@@ -851,7 +861,7 @@ func TestOctoInitAddTarget(t *testing.T) {
 		require.Contains(t, out, "initialized target staging@docker in "+deployDir)
 		require.Contains(t, out, "note: first staging@* target")
 
-		ver, err := git.ReadTargetVersion(deployDir, "staging@docker", "example.com/team/charts", "apps/demo")
+		ver, err := shared.ReadTargetVersion(deployDir, "staging@docker", "example.com/team/charts", "apps/demo")
 		require.NoError(t, err)
 		require.Equal(t, "v1.0.0/r2", ver.String())
 		unchanged(t, deployDir)
@@ -885,6 +895,7 @@ func TestOctoInitAddTarget(t *testing.T) {
 		deployDir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"),
 			[]byte("name: plain\nservices:\n  app:\n    image: docker.io/library/nginx:1.27\n"), 0o600))
+		testutil.DeploymentRepo(t, deployDir)
 
 		out, err := runOcto(deployDir, "", "-o", "podman", "octo", "init", "--yes")
 		require.NoError(t, err)
@@ -918,7 +929,7 @@ func TestOctoInitAddTarget(t *testing.T) {
 		require.Contains(t, out, "initialized target default@podman in "+deployDir)
 		require.NoFileExists(t, stale)
 
-		ver, err := git.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/demo")
+		ver, err := shared.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/demo")
 		require.NoError(t, err)
 		require.Equal(t, "v1.0.0/r2", ver.String())
 		unchanged(t, deployDir)
@@ -935,17 +946,17 @@ func TestOctoInitAddTarget(t *testing.T) {
 
 	t.Run("initTarget copies all version pins", func(t *testing.T) {
 		deployDir := newDeployment(t)
-		require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/second",
-			git.Version{Semver: "v1.1.0", Revision: 1}))
+		require.NoError(t, shared.WriteTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/second",
+			shared.Version{Semver: "v1.1.0", Revision: 1}))
 
 		out, err := runOcto(deployDir, "", "-o", "podman", "octo", "init", "--yes")
 		require.NoError(t, err)
 		require.Contains(t, out, "initialized target default@podman in "+deployDir)
 
-		demoVer, err := git.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/demo")
+		demoVer, err := shared.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/demo")
 		require.NoError(t, err)
 		require.Equal(t, "v1.0.0/r2", demoVer.String())
-		secondVer, err := git.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/second")
+		secondVer, err := shared.ReadTargetVersion(deployDir, "default@podman", "example.com/team/charts", "apps/second")
 		require.NoError(t, err)
 		require.Equal(t, "v1.1.0/r1", secondVer.String())
 		unchanged(t, deployDir)
@@ -1006,7 +1017,7 @@ func TestStandaloneInitChart(t *testing.T) {
 	require.NoError(t, run(context.Background(), eng))
 	require.Contains(t, out.String(), "initialized chart mychart (v1.0.0/r1)")
 	require.FileExists(t, filepath.Join(chartRoot, "cue.mod", "module.cue"))
-	require.DirExists(t, filepath.Join(chartRoot, "signers"))
+	require.DirExists(t, filepath.Join(chartRoot, "signing"))
 	require.FileExists(t, filepath.Join(verDir, "chart.cue"))
 	require.FileExists(t, filepath.Join(verDir, "examples", "default", "values.yaml"))
 	require.NoDirExists(t, filepath.Join(chartRoot, "library"))
@@ -1014,6 +1025,7 @@ func TestStandaloneInitChart(t *testing.T) {
 }
 
 func TestOctoInitAddChartToExistingDeployment(t *testing.T) {
+	testutil.GitIdentity(t)
 	t.Setenv("OCTOCOMPOSE_TARGET", "")
 	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
 
@@ -1056,10 +1068,10 @@ func TestOctoInitAddChartToExistingDeployment(t *testing.T) {
 	// The original entry and its values survive the text insertion.
 	require.Contains(t, string(composeAfter), "public_uri: \"https://demo.example.com\"")
 
-	ver, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/second")
+	ver, err := shared.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/second")
 	require.NoError(t, err)
 	require.Equal(t, "v1.1.0/r1", ver.String())
-	demoVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
+	demoVer, err := shared.ReadTargetVersion(deployDir, "default@incus", "example.com/team/charts", "apps/demo")
 	require.NoError(t, err)
 	require.Equal(t, "v1.0.0/r2", demoVer.String())
 
@@ -1090,6 +1102,7 @@ func TestOctoInitAddChartToExistingDeployment(t *testing.T) {
 }
 
 func TestOctoInitValuesFile(t *testing.T) {
+	testutil.GitIdentity(t)
 	workDir := t.TempDir()
 	chartDir := filepath.Join(workDir, "charts", "demo", "v1.0.0", "r1")
 	require.NoError(t, os.MkdirAll(chartDir, 0o750))
@@ -1150,6 +1163,7 @@ func TestOctoInitValuesFile(t *testing.T) {
 }
 
 func TestVendorOctoDirLifecycle(t *testing.T) {
+	testutil.GitIdentity(t)
 	keysDir := t.TempDir()
 	privPath, pubLine := testutil.GenSSHKeyPair(t, keysDir, "maint")
 
@@ -1195,8 +1209,8 @@ func TestVendorOctoDirLifecycle(t *testing.T) {
 	require.FileExists(t, filepath.Join(repoDir, "README.md"))
 
 	// 2. Commit module root + signers (not the chart version), push to origin.
-	require.NoError(t, trust.WriteSigner(filepath.Join(octoDir, "signers"), "maint/key1.pub", pubLine))
-	testutil.RunGit(t, repoDir, "add", "README.md", "octo/cue.mod", "octo/signers")
+	testutil.WriteSigningKey(t, octoDir, "maintainer", pubLine)
+	testutil.RunGit(t, repoDir, "add", "README.md", "octo/cue.mod", "octo/signing")
 	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap vendor repo")
 	testutil.RunGit(t, repoDir, "push", "-u", "origin", "main")
 
@@ -1267,12 +1281,12 @@ func TestVendorOctoDirLifecycle(t *testing.T) {
 	eng.Err = &errBuf
 	require.NoError(t, run(context.Background(), eng), errBuf.String())
 
-	pin, err := git.ReadSourcePin(deployDir, "example.com/vendor/app")
+	pin, err := shared.ReadSourcePin(deployDir, "example.com/vendor/app")
 	require.NoError(t, err)
 	require.NotEmpty(t, pin.Revision)
 	require.Len(t, pin.SignersHash, 40)
 
-	pinnedVer, err := git.ReadTargetVersion(deployDir, "default@incus", "example.com/vendor/app", "octo")
+	pinnedVer, err := shared.ReadTargetVersion(deployDir, "default@incus", "example.com/vendor/app", "octo")
 	require.NoError(t, err)
 	require.Equal(t, "v1.1.0/r1", pinnedVer.String())
 
@@ -1280,7 +1294,7 @@ func TestVendorOctoDirLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(composeBytes), "- chart: example.com/vendor/app/octo")
 
-	deploySigners, err := trust.LoadSigners(trust.SignersDir(deployDir, "example.com/vendor/app"))
-	require.NoError(t, err)
-	require.NotEmpty(t, deploySigners)
+	pin, pinErr := shared.ReadSourcePin(deployDir, "example.com/vendor/app")
+	require.NoError(t, pinErr)
+	require.NotEmpty(t, pin.SignersHash)
 }

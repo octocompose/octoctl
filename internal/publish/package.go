@@ -7,9 +7,10 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"cuelang.org/go/cue"
 
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/render"
 )
@@ -126,7 +127,7 @@ func ReadPackage(pkgDir string) (Package, error) {
 		}
 	}
 
-	versions, err := git.DiscoverVersions(pkgDir)
+	versions, err := shared.DiscoverVersions(pkgDir)
 	if err != nil {
 		return Package{}, err
 	}

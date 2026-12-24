@@ -12,7 +12,6 @@ import (
 	"cuelang.org/go/cue/load"
 	"cuelang.org/go/cue/parser"
 
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/shared"
 )
 
@@ -110,7 +109,7 @@ func validatePackageDir(moduleRoot string, pkgDir string, runtimeExtensions []st
 	if err != nil {
 		return 0, err
 	}
-	versions, err := git.DiscoverVersions(pkgDir)
+	versions, err := shared.DiscoverVersions(pkgDir)
 	if err != nil {
 		return 0, err
 	}
@@ -124,7 +123,7 @@ func validatePackageDir(moduleRoot string, pkgDir string, runtimeExtensions []st
 			continue
 		case !e.IsDir() && allowlistedPackageFile(name):
 			continue
-		case e.IsDir() && git.ValidateVersionSegment(name) == nil:
+		case e.IsDir() && shared.ValidateVersionSegment(name) == nil:
 			found := 0
 			for _, v := range versions {
 				if v.Semver != name {

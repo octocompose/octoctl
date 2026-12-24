@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"github.com/urfave/cli/v3"
 
 	"github.com/octocompose/octoctl/internal/config"
@@ -58,7 +60,7 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 						Usage: "Emit structured JSON summary",
 					},
 				},
-				Action: func(_ context.Context, cmd *cli.Command) error {
+				Action: func(ctx context.Context, cmd *cli.Command) error {
 					targetArg, operatorArg, err := mergeOctoFlags(leading, cmd)
 					if err != nil {
 						return err
@@ -97,6 +99,13 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 					}
 					merged := config.MergeOctoctl(globalCfg, deployCfg)
 
+					if !cmd.Bool("dry-run") {
+						err = shared.VerifyDeployment(ctx, eng.Cwd)
+						if err != nil {
+							return err
+						}
+					}
+
 					res, err := secrets.Rekey(secrets.RekeyOptions{
 						Cwd:              eng.Cwd,
 						Target:           resolvedTarget,
@@ -110,6 +119,13 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 					})
 					if err != nil {
 						return err
+					}
+
+					if !res.DryRun {
+						_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: rekey")
+						if err != nil {
+							return err
+						}
 					}
 
 					if cmd.Bool("json") {
@@ -147,7 +163,7 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 						Usage: "Generate a classic X25519 identity (for deployments with classic recipients such as YubiKeys)",
 					},
 				},
-				Action: func(_ context.Context, cmd *cli.Command) error {
+				Action: func(ctx context.Context, cmd *cli.Command) error {
 					name := strings.TrimSpace(cmd.Args().Get(0))
 					if name == "" {
 						var err error
@@ -174,6 +190,10 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 
 					_, discErr := config.Discover(eng.Cwd, "")
 					if discErr == nil {
+						err = shared.VerifyDeployment(ctx, eng.Cwd)
+						if err != nil {
+							return err
+						}
 						rel, pinErr := secrets.PinRecipient(eng.Cwd, secrets.LoadedRecipient{
 							Recipient: rec,
 							Name:      name + ".pub",
@@ -184,6 +204,10 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 							return pinErr
 						}
 						_, err = fmt.Fprintf(eng.Out, "pinned recipient to %s\n", rel)
+						if err != nil {
+							return err
+						}
+						_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: pin recipient "+name)
 						if err != nil {
 							return err
 						}

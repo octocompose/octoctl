@@ -12,14 +12,14 @@ import (
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/cuecontext"
 
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/config"
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/operator"
 	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/secrets"
 	"github.com/octocompose/octoctl/internal/shared"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 // DeployOptions carries what `octo init <chart-ref> [dir]` reads.
@@ -46,15 +46,6 @@ type TargetOptions struct {
 	DryRun     bool
 }
 
-const defaultGitignore = `# Generated runtime compose files and decrypted secrets (always gitignored)
-builds/
-
-# OctoCompose pins, signers, and target state (gitignored by default).
-# Teams sharing pins, signers, and encrypted target secrets in Git may remove
-# this line with care; review host-specific target vars and never commit plaintext secrets.
-octocompose/
-`
-
 // UserDeployment initializes a deployment from a chart ref in destDir, or adds
 // the chart to an existing deployment found there.
 func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) error {
@@ -73,6 +64,17 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 			return addChartToDeployment(ctx, eng, destDir, chartArg, targetName, explicitOp, opts.CacheDir, opts.Yes, dryRun)
 		} else if !errors.Is(discErr, config.ErrNotFound) {
 			return discErr
+		}
+	}
+
+	// A fresh deployment becomes a signed git repository; refuse before
+	// creating anything when the git identity cannot sign.
+	if !dryRun {
+		if octogit.ConfigValue("", "user.signingkey") == "" {
+			return fmt.Errorf("git user.signingkey is not configured; the deployment repository is signed from its genesis commit on, set a key: git config --global user.signingkey <path-to-private-key>")
+		}
+		if octogit.ConfigValue("", "user.name") == "" || octogit.ConfigValue("", "user.email") == "" {
+			return fmt.Errorf("git user.name and user.email are required for the deployment genesis commit: git config --global user.name <name> && git config --global user.email <email>")
 		}
 	}
 
@@ -116,7 +118,7 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	}
 
 	if !isLocalChartRef(chartArg) {
-		p, fetchErr := fetchGitChartSource(ctx, eng, workDir, opts.CacheDir, opts.Yes, chartArg, globalCfg)
+		p, fetchErr := fetchGitChartSource(ctx, eng, opts.CacheDir, opts.Yes, chartArg, globalCfg)
 		if fetchErr != nil {
 			return fetchErr
 		}
@@ -188,11 +190,11 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		if err != nil {
 			return err
 		}
-		err = git.WriteSourcePin(workDir, pin.repo, pin.source)
+		err = shared.WriteSourcePin(workDir, pin.repo, pin.source)
 		if err != nil {
 			return err
 		}
-		err = git.WriteTargetVersion(workDir, target, pin.repo, pin.subpath, pin.version)
+		err = shared.WriteTargetVersion(workDir, target, pin.repo, pin.subpath, pin.version)
 		if err != nil {
 			return err
 		}
@@ -324,7 +326,7 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		return err
 	}
 
-	err = destRoot.WriteFile(".gitignore", []byte(defaultGitignore), 0o600)
+	err = destRoot.WriteFile(".gitignore", []byte(shared.DefaultGitignore), 0o600)
 	if err != nil {
 		return fmt.Errorf("writing .gitignore: %w", err)
 	}
@@ -332,6 +334,29 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	if dryRun {
 		_, err = fmt.Fprintf(eng.Out, "dry-run: would initialize deployment in %s (target: %s)\n", destDir, target)
 		return err
+	}
+
+	// The deployment is a git repository from day 0: its initial state is the
+	// signed genesis commit of the deployment's own trust chain.
+	err = octogit.Init(workDir)
+	if err != nil {
+		return err
+	}
+	err = populateGitSigner(workDir)
+	if err != nil {
+		return err
+	}
+	err = octogit.StageAll(ctx, workDir)
+	if err != nil {
+		return err
+	}
+	sha, err := octogit.CommitSigned(ctx, workDir, "Initial deployment")
+	if err != nil {
+		return fmt.Errorf("committing deployment genesis: %w", err)
+	}
+	_, err = octogit.Verify(ctx, octogit.Config{Dir: workDir}, "", sha)
+	if err != nil {
+		return fmt.Errorf("verifying deployment genesis commit: %w", err)
 	}
 
 	_, err = fmt.Fprintf(eng.Out, "initialized deployment in %s (target: %s)\n", destDir, target)
@@ -354,6 +379,12 @@ func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) error {
 	name, opArg := opts.TargetName, opts.ExplicitOp
 
 	dryRun := opts.DryRun
+	if !dryRun {
+		err = shared.VerifyDeployment(ctx, eng.Cwd)
+		if err != nil {
+			return err
+		}
+	}
 	workDir := eng.Cwd
 	if dryRun {
 		scratch, tmpErr := os.MkdirTemp("", "octoctl-init-dryrun-*")
@@ -444,12 +475,12 @@ func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) error {
 		return fmt.Errorf("creating target dir %s: %w", destEng.TargetDir(target), err)
 	}
 
-	pins, err := git.ListSourcePins(eng.Cwd)
+	pins, err := shared.ListSourcePins(eng.Cwd)
 	if err != nil {
 		return err
 	}
 	for repo := range pins {
-		versions, listErr := git.ListTargetVersions(eng.Cwd, repo)
+		versions, listErr := shared.ListTargetVersions(eng.Cwd, repo)
 		if listErr != nil {
 			return listErr
 		}
@@ -465,7 +496,7 @@ func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) error {
 			if !ok {
 				continue
 			}
-			err = git.WriteTargetVersion(workDir, target, repo, subpath, ver)
+			err = shared.WriteTargetVersion(workDir, target, repo, subpath, ver)
 			if err != nil {
 				return err
 			}
@@ -475,7 +506,10 @@ func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) error {
 	if dryRun {
 		_, err = fmt.Fprintf(eng.Out, "dry-run: would initialize target %s in %s\n", target, eng.Cwd)
 	} else {
-		_, err = fmt.Fprintf(eng.Out, "initialized target %s in %s\n", target, eng.Cwd)
+		_, err = shared.CommitDeployment(ctx, workDir, "init: add target "+target)
+		if err == nil {
+			_, err = fmt.Fprintf(eng.Out, "initialized target %s in %s\n", target, eng.Cwd)
+		}
 	}
 	if err != nil {
 		return err
@@ -497,8 +531,8 @@ func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) error {
 
 // highestTargetVersion returns the highest pinned version for subpath among the
 // targets whose name matches name, or among all targets when name is empty.
-func highestTargetVersion(versions []git.TargetVersion, subpath string, name string) (git.Version, bool) {
-	var best git.Version
+func highestTargetVersion(versions []shared.TargetVersion, subpath string, name string) (shared.Version, bool) {
+	var best shared.Version
 	found := false
 	for _, tv := range versions {
 		if tv.Subpath != subpath {
@@ -507,7 +541,7 @@ func highestTargetVersion(versions []git.TargetVersion, subpath string, name str
 		if name != "" && !strings.HasPrefix(tv.Target, name+"@") {
 			continue
 		}
-		if !found || git.CompareVersion(tv.Version, best) > 0 {
+		if !found || shared.CompareVersion(tv.Version, best) > 0 {
 			best = tv.Version
 			found = true
 		}
@@ -520,8 +554,8 @@ func highestTargetVersion(versions []git.TargetVersion, subpath string, name str
 type gitChartPin struct {
 	repo      string
 	subpath   string
-	source    git.SourcePin
-	version   git.Version
+	source    shared.SourcePin
+	version   shared.Version
 	chartDir  string
 	refForCfg string
 }
@@ -548,7 +582,7 @@ func resolveLocalChartDir(cwd string, chartArg string) (string, error) {
 		}
 	}
 
-	versions, err := git.DiscoverVersions(dir)
+	versions, err := shared.DiscoverVersions(dir)
 	if err != nil {
 		return "", err
 	}
@@ -558,9 +592,9 @@ func resolveLocalChartDir(cwd string, chartArg string) (string, error) {
 	}
 
 	// Also accept a <semver> dir containing r<N> revisions directly.
-	parentVersions, err := git.DiscoverVersions(filepath.Dir(dir))
+	parentVersions, err := shared.DiscoverVersions(filepath.Dir(dir))
 	if err == nil {
-		latest, ok := git.LatestRevision(parentVersions, filepath.Base(dir))
+		latest, ok := shared.LatestRevision(parentVersions, filepath.Base(dir))
 		if ok {
 			return filepath.Join(dir, fmt.Sprintf("r%d", latest.Revision)), nil
 		}
@@ -585,10 +619,10 @@ func localChartRefForConfig(destDir string, chartArg string, chartDir string) st
 	return rel
 }
 
-// fetchGitChartSource syncs and verifies a Git chart ref, records its signers
-// under workDir, and resolves the version to pin.
-func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, cacheDir string, assumeYes bool, chartArg string, globalCfg config.Octoctl) (gitChartPin, error) {
-	ref, err := git.ResolveRef(ctx, chartArg, globalCfg.Repos.Rewrite)
+// fetchGitChartSource syncs and verifies a Git chart ref, records its pin,
+// and resolves the version to pin.
+func fetchGitChartSource(ctx context.Context, eng *octo.Engine, cacheDir string, assumeYes bool, chartArg string, globalCfg config.Octoctl) (gitChartPin, error) {
+	ref, err := shared.ResolveRef(ctx, chartArg, globalCfg.Repos.Rewrite)
 	if err != nil {
 		return gitChartPin{}, err
 	}
@@ -598,36 +632,32 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 		cacheDir = strings.TrimSpace(envCacheDir)
 	}
 	if cacheDir == "" {
-		cacheDir, err = git.DefaultCacheDir()
+		cacheDir, err = octogit.DefaultCacheDir()
 		if err != nil {
 			return gitChartPin{}, err
 		}
 	}
 
-	cloneURL := git.ResolveCloneURL(ref.Repo, globalCfg.Repos.Rewrite)
-	repoDir, branch, headRev, err := git.Sync(ctx, cacheDir, ref.Repo, cloneURL, ref.Branch)
+	cloneURL := shared.ResolveCloneURL(ref.Repo, globalCfg.Repos.Rewrite)
+	repoDir, branch, headRev, err := octogit.Sync(ctx, cacheDir, ref.Repo, cloneURL, ref.Branch)
 	if err != nil {
 		return gitChartPin{}, err
 	}
 
-	modPrefix, err := git.DetectModuleRoot(ctx, repoDir, headRev)
+	modPrefix, err := shared.DetectModuleRoot(ctx, repoDir, headRev)
 	if err != nil {
 		return gitChartPin{}, fmt.Errorf("detecting module root in %s: %w", ref.Repo, err)
 	}
 
-	verified, repoSigners, err := trust.VerifyRepoAt(ctx, repoDir, headRev, modPrefix)
+	cfg := octogit.Config{Dir: repoDir, Prefix: modPrefix}
+	res, err := octogit.Verify(ctx, cfg, "", headRev)
 	if err != nil {
 		return gitChartPin{}, fmt.Errorf("verifying chart repo trust chain: %w", err)
 	}
 
-	signersHash, err := git.TreeHash(ctx, repoDir, headRev, git.PrefixPath(modPrefix, shared.SignersDir))
-	if err != nil {
-		return gitChartPin{}, fmt.Errorf("reading signers tree hash: %w", err)
-	}
-
-	_, _ = fmt.Fprintf(eng.Out, "Commit %s signed by %s\n", git.ShortRev(headRev), verified.Fingerprint)
+	_, _ = fmt.Fprintf(eng.Out, "Commit %s signed by %s/%s %s\n", shared.ShortRev(headRev), res.Commit.Role, res.Commit.UUID, res.Commit.Fingerprint)
 	if !assumeYes {
-		ans, promptErr := eng.PromptLine(fmt.Sprintf("Trust signers from %s/signers/? (y/N)", ref.Repo), "N")
+		ans, promptErr := eng.PromptLine(fmt.Sprintf("Trust signers from %s/signing/? (y/N)", ref.Repo), "N")
 		if promptErr != nil {
 			return gitChartPin{}, promptErr
 		}
@@ -636,30 +666,25 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 		}
 	}
 
-	err = trust.ReplaceSigners(trust.SignersDir(workDir, ref.Repo), repoSigners)
-	if err != nil {
-		return gitChartPin{}, err
-	}
-
 	// A bare ref (empty subpath) resolves into the vendor namespace octo/.
 	subpath := ref.Subpath
 	if subpath == "" {
-		subpath = git.ModuleRootPrefix
+		subpath = shared.ModuleRootPrefix
 	}
 
 	ver := ref.Version
 	if ver.Semver == "" || ver.Revision < 1 {
-		versions, discErr := git.DiscoverVersionsAt(ctx, repoDir, headRev, subpath)
+		versions, discErr := shared.DiscoverVersionsAt(ctx, repoDir, headRev, subpath)
 		if discErr != nil {
 			return gitChartPin{}, discErr
 		}
 		if len(versions) == 0 {
-			return gitChartPin{}, fmt.Errorf("%w: no versions found under %s in %s", git.ErrNotFound, subpath, ref.Repo)
+			return gitChartPin{}, fmt.Errorf("%w: no versions found under %s in %s", shared.ErrNotFound, subpath, ref.Repo)
 		}
 		if ver.Semver != "" {
-			latest, ok := git.LatestRevision(versions, ver.Semver)
+			latest, ok := shared.LatestRevision(versions, ver.Semver)
 			if !ok {
-				return gitChartPin{}, fmt.Errorf("%w: version %s not found under %s", git.ErrNotFound, ver.Semver, subpath)
+				return gitChartPin{}, fmt.Errorf("%w: version %s not found under %s", shared.ErrNotFound, ver.Semver, subpath)
 			}
 			ver = latest
 		} else {
@@ -668,7 +693,7 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 	}
 
 	chartRel := subpath + "/" + ver.String()
-	err = git.Checkout(ctx, repoDir, headRev)
+	err = octogit.Checkout(ctx, repoDir, headRev)
 	if err != nil {
 		return gitChartPin{}, err
 	}
@@ -681,7 +706,7 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 	return gitChartPin{
 		repo:      ref.Repo,
 		subpath:   subpath,
-		source:    git.SourcePin{URL: ref.CloneURL, Branch: branch, Revision: headRev, SignersHash: signersHash, Aliases: aliases},
+		source:    shared.SourcePin{URL: ref.CloneURL, Branch: branch, Revision: headRev, SignersHash: res.Pin, Aliases: aliases},
 		version:   ver,
 		chartDir:  filepath.Join(repoDir, filepath.FromSlash(chartRel)),
 		refForCfg: ref.Repo + "/" + subpath,
@@ -691,9 +716,9 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, workDir string, 
 // checkRepoBranch refuses a chart whose branch differs from the branch already
 // pinned for its repo: a source pin holds one branch per repo.
 func checkRepoBranch(dir string, repo string, branch string) error {
-	pinned, err := git.ReadSourcePin(dir, repo)
+	pinned, err := shared.ReadSourcePin(dir, repo)
 	if err != nil {
-		if errors.Is(err, git.ErrNotFound) {
+		if errors.Is(err, shared.ErrNotFound) {
 			return nil
 		}
 		return err
@@ -753,6 +778,13 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 		return fmt.Errorf("cannot add a chart to a compose.cue deployment; edit compose.cue and run `octo pull`")
 	}
 
+	if !dryRun {
+		err = shared.VerifyDeployment(ctx, destDir)
+		if err != nil {
+			return err
+		}
+	}
+
 	globalCfg, err := config.LoadGlobal(eng.GlobalConfigPath)
 	if err != nil {
 		return err
@@ -788,7 +820,7 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 		}
 		chartRefForConfig = localChartRefForConfig(destDir, chartArg, chartDir)
 	} else {
-		p, fetchErr := fetchGitChartSource(ctx, eng, workDir, cacheDir, assumeYes, chartArg, globalCfg)
+		p, fetchErr := fetchGitChartSource(ctx, eng, cacheDir, assumeYes, chartArg, globalCfg)
 		if fetchErr != nil {
 			return fetchErr
 		}
@@ -806,17 +838,22 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 		if err != nil {
 			return err
 		}
-		err = git.WriteSourcePin(destDir, pin.repo, pin.source)
+		err = shared.WriteSourcePin(destDir, pin.repo, pin.source)
 		if err != nil {
 			return err
 		}
-		err = git.WriteTargetVersion(destDir, target, pin.repo, pin.subpath, pin.version)
+		err = shared.WriteTargetVersion(destDir, target, pin.repo, pin.subpath, pin.version)
 		if err != nil {
 			return err
 		}
 	}
 
 	err = appendChartEntry(in.BaseFile, chartRefForConfig)
+	if err != nil {
+		return err
+	}
+
+	_, err = shared.CommitDeployment(ctx, destDir, "init: add chart "+chartRefForConfig)
 	if err != nil {
 		return err
 	}

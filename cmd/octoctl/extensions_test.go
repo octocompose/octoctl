@@ -8,15 +8,17 @@ import (
 	"strings"
 	"testing"
 
+	octogit "github.com/octocompose/octo/git"
+
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"filippo.io/age"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func setupExtChart(t *testing.T, chartDir string) {
@@ -103,6 +105,7 @@ services: drawio: {
 }
 
 func TestOctoInitExtensions(t *testing.T) {
+	testutil.GitIdentity(t)
 	workDir := t.TempDir()
 	chartDir := filepath.Join(workDir, "charts", "apps", "cloud", "v1.0.0", "r1")
 	setupExtChart(t, chartDir)
@@ -358,7 +361,7 @@ func TestOctoUpgradeAbortsWhenExtensionDropped(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
 		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	require.NoError(t, trust.WriteSigner(filepath.Join(mirrorDir, "signers"), "alice/key1.pub", pub))
+	testutil.WriteSigningKey(t, mirrorDir, "maintainer", pub)
 
 	// v1.0.0/r1 has extensions/extra/.
 	writeDemoChartVersion(t, mirrorDir, "v1.0.0/r1", "1.0.0", "", "")
@@ -390,16 +393,16 @@ x-octocompose:
       rewrite:
         github.com/octocompose/charts: `+mirrorDir+`
 `), 0o600))
-	require.NoError(t, git.WriteSourcePin(deployDir, "github.com/octocompose/charts", git.SourcePin{
-		URL:      "https://github.com/octocompose/charts.git",
-		Branch:   "main",
-		Revision: rev1,
+	require.NoError(t, shared.WriteSourcePin(deployDir, "github.com/octocompose/charts", shared.SourcePin{
+		URL:         "https://github.com/octocompose/charts.git",
+		Branch:      "main",
+		Revision:    rev1,
+		SignersHash: octogit.Hash(testutil.SigningHash(t, mirrorDir, rev1)),
 	}))
-	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo", git.Version{
+	require.NoError(t, shared.WriteTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo", shared.Version{
 		Semver:   "v1.0.0",
 		Revision: 1,
 	}))
-	require.NoError(t, trust.WriteSigner(trust.SignersDir(deployDir, "github.com/octocompose/charts"), "alice/key1.pub", pub))
 
 	t.Setenv("OCTOCOMPOSE_TARGET", "")
 	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
@@ -415,11 +418,11 @@ x-octocompose:
 	require.ErrorIs(t, err, render.ErrUnknownExtension)
 
 	// Target version and source pin remain untouched.
-	gotVer, err := git.ReadTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo")
+	gotVer, err := shared.ReadTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo")
 	require.NoError(t, err)
 	require.Equal(t, "v1.0.0/r1", gotVer.String())
 
-	gotPin, err := git.ReadSourcePin(deployDir, "github.com/octocompose/charts")
+	gotPin, err := shared.ReadSourcePin(deployDir, "github.com/octocompose/charts")
 	require.NoError(t, err)
 	require.Equal(t, rev1, gotPin.Revision)
 }

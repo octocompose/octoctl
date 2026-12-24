@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/internal/git"
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 const testChartsRepo = "example.com/team/charts"
@@ -36,7 +38,7 @@ func setupSignedChartsRemote(t *testing.T) (string, string, string) {
 	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "cue.mod", "module.cue"),
 		[]byte("module: \"example.com/team/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "maint/key1.pub", pubLine))
+	testutil.WriteSigningKey(t, repoDir, "maintainer", pubLine)
 
 	commitChartVersion(t, repoDir, "apps", "demo", "v1.0.0", "r1", "1.0.0")
 	testutil.RunGit(t, repoDir, "add", "-A")
@@ -55,24 +57,27 @@ func commitChartVersion(t *testing.T, repoDir string, parts ...string) {
 		[]byte("package "+parts[len(parts)-4]+"\nmeta: {name: \""+parts[len(parts)-4]+"\", appVersion: \""+appVersion+"\"}\n"), 0o600))
 }
 
-// setupPullDeployment creates a deployment dir pinned to rev of testChartsRepo with
-// trusted signers and one target version, plus a global config rewriting the repo to
-// the local remote. Returns deployDir, cacheDir, globalCfg.
-func setupPullDeployment(t *testing.T, remoteDir string, pubLine string, rev string) (string, string, string) {
+// setupPullDeployment creates a deployment dir pinned to rev of testChartsRepo
+// with the signing tree hash pinned and one target version, plus a global
+// config rewriting the repo to the local remote. Returns deployDir, cacheDir,
+// globalCfg.
+func setupPullDeployment(t *testing.T, remoteDir string, rev string) (string, string, string) {
 	t.Helper()
 
 	deployDir := t.TempDir()
-	require.NoError(t, git.WriteSourcePin(deployDir, testChartsRepo, git.SourcePin{
-		URL:      "https://" + testChartsRepo + ".git",
-		Branch:   "main",
-		Revision: rev,
+	require.NoError(t, shared.WriteSourcePin(deployDir, testChartsRepo, shared.SourcePin{
+		URL:         "https://" + testChartsRepo + ".git",
+		Branch:      "main",
+		Revision:    rev,
+		SignersHash: octogit.Hash(testutil.SigningHash(t, remoteDir, rev)),
 	}))
-	require.NoError(t, trust.WriteSigner(trust.SignersDir(deployDir, testChartsRepo), "maint/key1.pub", pubLine))
-	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", testChartsRepo, "apps/demo",
-		git.Version{Semver: "v1.0.0", Revision: 1}))
+	require.NoError(t, shared.WriteTargetVersion(deployDir, "default@incus", testChartsRepo, "apps/demo",
+		shared.Version{Semver: "v1.0.0", Revision: 1}))
 
 	globalCfg := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      "+testChartsRepo+": "+remoteDir+"\n"), 0o600))
+
+	testutil.DeploymentRepo(t, deployDir)
 
 	return deployDir, t.TempDir(), globalCfg
 }
@@ -91,14 +96,15 @@ func runOctoCmd(t *testing.T, cwd string, globalCfg string, args ...string) (str
 
 func TestOctoPullAndVerify(t *testing.T) {
 	remoteDir, privPath, pubLine := setupSignedChartsRemote(t)
+	fp := testutil.PubKeyFingerprint(t, pubLine)
 	rev1 := testutil.RunGit(t, remoteDir, "rev-parse", "HEAD")
-	deployDir, cacheDir, globalCfg := setupPullDeployment(t, remoteDir, pubLine, rev1)
+	deployDir, cacheDir, globalCfg := setupPullDeployment(t, remoteDir, rev1)
 
 	// Pull with nothing new reports up to date and verifies the pinned commit.
 	out, err := runOctoCmd(t, deployDir, globalCfg, "pull", "--cache-dir", cacheDir)
 	require.NoError(t, err)
 	require.Contains(t, out, "up to date at "+rev1[:12])
-	require.Contains(t, out, "maint/key1.pub")
+	require.Contains(t, out, fp)
 
 	// A new signed release commit on the remote advances the pin on pull.
 	commitChartVersion(t, remoteDir, "apps", "demo", "v1.1.0", "r1", "1.1.0")
@@ -110,10 +116,15 @@ func TestOctoPullAndVerify(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "pulled "+rev1[:12]+" -> "+rev2[:12])
 
-	pin, err := git.ReadSourcePin(deployDir, testChartsRepo)
+	pin, err := shared.ReadSourcePin(deployDir, testChartsRepo)
 	require.NoError(t, err)
 	require.Equal(t, rev2, pin.Revision)
 	require.Equal(t, "main", pin.Branch)
+
+	// The pin advance is a signed commit on the deployment chain.
+	log := testutil.RunGit(t, deployDir, "log", "--format=%s")
+	require.Contains(t, log, "pull: update "+testChartsRepo+" to "+rev2[:12])
+	require.Empty(t, testutil.RunGit(t, deployDir, "status", "--porcelain"))
 
 	// Verify checks the pinned revision signature and the pinned target version path.
 	out, err = runOctoCmd(t, deployDir, globalCfg, "verify", "--cache-dir", cacheDir)
@@ -126,7 +137,8 @@ func TestOctoPullAndVerify(t *testing.T) {
 	standaloneCache := t.TempDir()
 	out, err = runOctoCmd(t, t.TempDir(), globalCfg, "verify", "--repo", testChartsRepo, "--cache-dir", standaloneCache)
 	require.NoError(t, err)
-	require.Contains(t, out, testChartsRepo+": 2 commits across 2 refs verified, 1 active signer(s), tip "+rev2[:12]+" (main) signed by maint/key1.pub")
+	require.Contains(t, out, testChartsRepo+": 2 refs verified, 1 active key(s), tip "+rev2[:12]+" (main) signed by maintainer/")
+	require.Contains(t, out, fp)
 	require.Contains(t, out, "2 chart versions valid at "+rev2[:12])
 
 	// Standalone without --repo and without pins asks for --repo.
@@ -139,7 +151,7 @@ func TestOctoPullAndVerify(t *testing.T) {
 	out, err = runOctoCmd(t, t.TempDir(), globalCfg, "pull", "--repo", testChartsRepo, "--cache-dir", pullCache)
 	require.NoError(t, err)
 	require.Contains(t, out, "pulled into cache at "+rev2[:12])
-	require.Contains(t, out, "maint/key1.pub")
+	require.Contains(t, out, fp)
 
 	// Standalone pull without --repo and without pins asks for --repo.
 	_, err = runOctoCmd(t, t.TempDir(), globalCfg, "pull")
@@ -155,46 +167,48 @@ func TestOctoPullAndVerify(t *testing.T) {
 	testutil.RunGit(t, remoteDir, "config", "user.signingkey", privPath)
 
 	_, err = runOctoCmd(t, deployDir, globalCfg, "pull", "--cache-dir", cacheDir)
-	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
+	require.ErrorIs(t, err, octogit.ErrUntrustedSigner)
 
 	// Standalone verify of the same repo now also rejects the untrusted HEAD.
 	_, err = runOctoCmd(t, t.TempDir(), globalCfg, "verify", "--repo", testChartsRepo, "--cache-dir", standaloneCache)
-	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
+	require.ErrorIs(t, err, octogit.ErrUntrustedSigner)
 
 	// Standalone pull rejects it too.
 	_, err = runOctoCmd(t, t.TempDir(), globalCfg, "pull", "--repo", testChartsRepo, "--cache-dir", pullCache)
-	require.ErrorIs(t, err, trust.ErrUntrustedSigner)
+	require.ErrorIs(t, err, octogit.ErrUntrustedSigner)
 
 	// The pin must not have advanced past the rejected commit.
-	pin, err = git.ReadSourcePin(deployDir, testChartsRepo)
+	pin, err = shared.ReadSourcePin(deployDir, testChartsRepo)
 	require.NoError(t, err)
 	require.Equal(t, rev2, pin.Revision)
 
 	// Verify fails when the pinned revision is missing from the cache.
 	emptyCache := t.TempDir()
 	_, err = runOctoCmd(t, deployDir, globalCfg, "verify", "--cache-dir", emptyCache)
-	require.ErrorIs(t, err, git.ErrNotFound)
+	require.ErrorIs(t, err, shared.ErrNotFound)
 	require.Contains(t, err.Error(), "octo pull")
 
 	// Verify fails when a pinned target version does not exist at the pinned revision.
-	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", testChartsRepo, "apps/demo",
-		git.Version{Semver: "v9.9.9", Revision: 1}))
+	require.NoError(t, shared.WriteTargetVersion(deployDir, "default@incus", testChartsRepo, "apps/demo",
+		shared.Version{Semver: "v9.9.9", Revision: 1}))
 	_, err = runOctoCmd(t, deployDir, globalCfg, "verify", "--cache-dir", cacheDir)
-	require.ErrorIs(t, err, git.ErrNotFound)
+	require.ErrorIs(t, err, shared.ErrNotFound)
 	require.Contains(t, err.Error(), "apps/demo")
 }
 
 func TestOctoPullHonorsPinURLWithoutRewrite(t *testing.T) {
-	remoteDir, _, pubLine := setupSignedChartsRemote(t)
+	remoteDir, _, _ := setupSignedChartsRemote(t)
 	rev1 := testutil.RunGit(t, remoteDir, "rev-parse", "HEAD")
 
 	deployDir := t.TempDir()
-	require.NoError(t, git.WriteSourcePin(deployDir, testChartsRepo, git.SourcePin{
-		URL:      "file://" + filepath.ToSlash(remoteDir),
-		Branch:   "main",
-		Revision: rev1,
+	require.NoError(t, shared.WriteSourcePin(deployDir, testChartsRepo, shared.SourcePin{
+		URL:         "file://" + filepath.ToSlash(remoteDir),
+		Branch:      "main",
+		Revision:    rev1,
+		SignersHash: octogit.Hash(testutil.SigningHash(t, remoteDir, rev1)),
 	}))
-	require.NoError(t, trust.WriteSigner(trust.SignersDir(deployDir, testChartsRepo), "maint/key1.pub", pubLine))
+
+	testutil.DeploymentRepo(t, deployDir)
 
 	out, err := runOctoCmd(t, deployDir, "", "pull", "--cache-dir", t.TempDir())
 	require.NoError(t, err)
@@ -219,7 +233,7 @@ func TestOctoVerifyRepoWholeRepo(t *testing.T) {
 	cacheDir := t.TempDir()
 	out, err := runOctoCmd(t, t.TempDir(), globalCfg, "verify", "--repo", testChartsRepo, "--cache-dir", cacheDir)
 	require.NoError(t, err)
-	require.Contains(t, out, "2 commits across 4 refs verified")
+	require.Contains(t, out, "4 refs verified")
 	require.Contains(t, out, "1 chart versions valid at ")
 
 	// An unsigned commit buried on the side branch fails the whole run, naming the SHA.
@@ -231,7 +245,7 @@ func TestOctoVerifyRepoWholeRepo(t *testing.T) {
 	testutil.RunGit(t, remoteDir, "checkout", "main")
 
 	_, err = runOctoCmd(t, t.TempDir(), globalCfg, "verify", "--repo", testChartsRepo, "--cache-dir", cacheDir)
-	require.ErrorIs(t, err, trust.ErrUnsignedCommit)
+	require.ErrorIs(t, err, octogit.ErrUnsignedCommit)
 	require.ErrorContains(t, err, revUnsigned)
 }
 
@@ -267,4 +281,23 @@ func TestOctoVerifyDirLocalVet(t *testing.T) {
 	_, err = runOcto(repoDir, "verify", "--dir", repoDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "library")
+}
+
+func TestOctoPullRefusesTamperedDeploymentChain(t *testing.T) {
+	remoteDir, _, _ := setupSignedChartsRemote(t)
+	rev1 := testutil.RunGit(t, remoteDir, "rev-parse", "HEAD")
+	deployDir, cacheDir, globalCfg := setupPullDeployment(t, remoteDir, rev1)
+
+	// An attacker commits on top of the deployment chain with an unknown key.
+	attackerPriv, _ := testutil.GenSSHKeyPair(t, t.TempDir(), "attacker")
+	cfgPath := filepath.Join(t.TempDir(), "gitconfig")
+	content := "[user]\n\tname = Attacker\n\temail = attacker@example.com\n\tsigningKey = " + attackerPriv + "\n[gpg]\n\tformat = ssh\n"
+	require.NoError(t, os.WriteFile(cfgPath, []byte(content), 0o600))
+	t.Setenv("GIT_CONFIG_GLOBAL", cfgPath)
+	testutil.RunGit(t, deployDir, "commit", "--allow-empty", "-m", "tamper")
+
+	_, err := runOctoCmd(t, deployDir, globalCfg, "pull", "--cache-dir", cacheDir)
+	require.Error(t, err)
+	require.ErrorIs(t, err, octogit.ErrUnsignedCommit)
+	require.Contains(t, err.Error(), "verifying deployment repository")
 }

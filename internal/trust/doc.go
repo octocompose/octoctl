@@ -1,2 +1,2 @@
-// Package trust verifies SSH-signed chart commits and manages signer keys.
+// Package trust holds CLI-domain signing helpers that read git config.
 package trust

@@ -1,50 +1,52 @@
-package git
+package upgrade
 
 import (
 	"fmt"
 	"slices"
 
 	"golang.org/x/mod/semver"
+
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 // PlanUpgrade computes the ordered stepped upgrade path from current to goal, crossing majors via the latest release of each series.
-func PlanUpgrade(current Version, available []Version, goal Version) ([]Version, error) {
+func PlanUpgrade(current shared.Version, available []shared.Version, goal shared.Version) ([]shared.Version, error) {
 	if current.Semver == "" || current.Revision < 1 {
-		return nil, fmt.Errorf("%w: current version %q must include <semver>/r<N>", ErrInvalidVersion, current.String())
+		return nil, fmt.Errorf("%w: current version %q must include <semver>/r<N>", shared.ErrInvalidVersion, current.String())
 	}
 
 	sorted := slices.Clone(available)
-	slices.SortFunc(sorted, CompareVersion)
+	slices.SortFunc(sorted, shared.CompareVersion)
 
 	allowPrerelease := semver.Prerelease(current.Semver) != ""
-	var target Version
+	var target shared.Version
 	if goal.Semver != "" {
 		if semver.Prerelease(goal.Semver) != "" {
 			allowPrerelease = true
 		}
 		if goal.Revision > 0 {
 			if !slices.Contains(sorted, goal) {
-				return nil, fmt.Errorf("%w: target version %s not available", ErrNotFound, goal.String())
+				return nil, fmt.Errorf("%w: target version %s not available", shared.ErrNotFound, goal.String())
 			}
 			target = goal
 		} else {
-			resolved, ok := LatestRevision(sorted, goal.Semver)
+			resolved, ok := shared.LatestRevision(sorted, goal.Semver)
 			if !ok {
-				return nil, fmt.Errorf("%w: target version %s not available", ErrNotFound, goal.Semver)
+				return nil, fmt.Errorf("%w: target version %s not available", shared.ErrNotFound, goal.Semver)
 			}
 			target = resolved
 		}
-		if CompareVersion(target, current) < 0 {
-			return nil, fmt.Errorf("%w: target %s is older than current %s", ErrInvalidVersion, target.String(), current.String())
+		if shared.CompareVersion(target, current) < 0 {
+			return nil, fmt.Errorf("%w: target %s is older than current %s", shared.ErrInvalidVersion, target.String(), current.String())
 		}
 	}
 
-	var candidates []Version
+	var candidates []shared.Version
 	for _, v := range sorted {
-		if CompareVersion(v, current) <= 0 {
+		if shared.CompareVersion(v, current) <= 0 {
 			continue
 		}
-		if target.Semver != "" && CompareVersion(v, target) > 0 {
+		if target.Semver != "" && shared.CompareVersion(v, target) > 0 {
 			continue
 		}
 		if !allowPrerelease && semver.Prerelease(v.Semver) != "" {
@@ -61,7 +63,7 @@ func PlanUpgrade(current Version, available []Version, goal Version) ([]Version,
 	finalMajor := final.Major()
 
 	// Pick the latest version of each major series strictly below finalMajor, then final.
-	var steps []Version
+	var steps []shared.Version
 	var prevMajor string
 	for i, v := range candidates {
 		maj := v.Major()

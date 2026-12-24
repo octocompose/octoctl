@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/testutil"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/octocompose/octoctl/internal/initx"
@@ -15,6 +17,7 @@ import (
 )
 
 func TestInitDeprecatedPromptAndPostPromptMessages(t *testing.T) {
+	testutil.GitIdentity(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("INCUS_REMOTE", "")
 	t.Setenv("OCTOCOMPOSE_AGE_RECIPIENTS", "")

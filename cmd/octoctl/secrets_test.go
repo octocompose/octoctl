@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/testutil"
+
 	"filippo.io/age"
 	"github.com/stretchr/testify/require"
 
@@ -43,6 +45,7 @@ func runSecretsCLI(t *testing.T, cwd string, globalCfg string, args ...string) (
 }
 
 func TestOctoSecretsRekeyFullLifecycleInitRotateRender(t *testing.T) {
+	testutil.GitIdentity(t)
 	cfgHome := isolateCLIAgeEnv(t)
 
 	idA, err := age.GenerateHybridIdentity()
@@ -208,6 +211,8 @@ services:
     image: nginx:1.27
 `), 0o600))
 
+	testutil.DeploymentRepo(t, cwd)
+
 	// 1. Engine-free -t dev resolves to dev@incus and emits valid JSON without leaking plaintext.
 	out, errOut, err := runSecretsCLI(t, cwd, "", "-t", "dev", "octo", "secrets", "rekey", "--json")
 	require.NoError(t, err, "stderr: %s", errOut)
@@ -315,6 +320,7 @@ func TestOctoSecretsGenerateIdentity(t *testing.T) {
 	deployDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"),
 		[]byte("name: plain\nservices:\n  app:\n    image: docker.io/library/nginx:1.27\n"), 0o600))
+	testutil.DeploymentRepo(t, deployDir)
 
 	pinOut, err := runCmd(deployDir, "", "octo", "secrets", "generate-identity", "pinned")
 	require.NoError(t, err)
@@ -343,6 +349,7 @@ func TestOctoSecretsGenerateIdentity(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(mixDeploy, "octocompose", "recipients"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mixDeploy, "octocompose", "recipients", "yubi.pub"),
 		[]byte(classicID.Recipient().String()+"\n"), 0o600))
+	testutil.DeploymentRepo(t, mixDeploy)
 
 	mixOut, err := runCmd(mixDeploy, "", "octo", "secrets", "generate-identity", "mix")
 	require.NoError(t, err)
@@ -358,6 +365,7 @@ func TestOctoSecretsGenerateIdentity(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(classicDeploy, "octocompose", "recipients"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(classicDeploy, "octocompose", "recipients", "yubi.pub"),
 		[]byte(classicID.Recipient().String()+"\n"), 0o600))
+	testutil.DeploymentRepo(t, classicDeploy)
 
 	classicOut, err := runCmd(classicDeploy, "", "octo", "secrets", "generate-identity", "--classic", "member")
 	require.NoError(t, err)

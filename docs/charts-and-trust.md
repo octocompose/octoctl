@@ -35,7 +35,7 @@ Resolutions are never written to disk (one in-process memo per command), and
 vanity hosts must be HTTPS - the only plain-HTTP exception is loopback
 (`localhost`, `127.0.0.1`, `[::1]`), which is what tests use. The mapping is
 unauthenticated but harmless beyond redirection: fetched content must still
-verify as an SSH-signed commit against the pinned `signers/`.
+verify as an SSH-signed commit against the pinned `signing/` tree.
 
 An optional fourth field pins a branch:
 
@@ -59,7 +59,7 @@ A deployment pins one branch per repo: the source pin holds a single branch, so
 adding a chart of a repo already pinned on another branch fails with an error
 naming both branches rather than silently moving the pin. Trust is unaffected -
 the meta only picks which line gets pinned, and the pinned revision is still
-verified against the pinned `signers/`, which lives on every branch.
+verified against the pinned `signing/` tree, which lives on every branch.
 
 ## Charts monorepo layout
 
@@ -67,9 +67,11 @@ verified against the pinned `signers/`, which lives on every branch.
 charts/
   cue.mod/
     module.cue                      # module: "github.com/octocompose/charts"
-  signers/                          # root trust dir, one .pub file per key
-    jochumdev/
-      yubikey-1.pub
+  signing/                          # root trust store, next to cue.mod/
+    maintainer/<uuid>/1/key.pub     # store-edit keys (maintainer role)
+    maintainer/<uuid>/1/comment     # optional human-readable label
+    signer/<uuid>/1/key.pub         # history-signing keys (signer role)
+    signer/<uuid>/1/expiry          # optional revocation: RFC 3339 cutoff + reason
   packages/<kind>/                  # package kinds (library/, media/, ...); library/ ships
     postgres/
       package.cue                   # package pkg: tag bindings + channels (mutable)
@@ -122,8 +124,8 @@ immich/
   octo/                             # module root AND the octo namespace (canonical name; .octo/ is accepted too)
     cue.mod/
       module.cue                    # module: "github.com/immich-app/immich/octo"
-    signers/                        # trust anchor, sibling of cue.mod
-      <name>/<key>.pub
+    signing/                        # trust store, sibling of cue.mod/
+      <role>/<uuid>/<version>/key.pub
     packages/<kind>/                # optional own packages (same-module imports)
     apps/<app>/vX/rN/               # optional multi-app layout
     v3.4.2/r1/                      # single-app layout
@@ -134,7 +136,7 @@ immich/
         default/values.yaml
 ```
 
-The invariant is simple: **`signers/` always lives next to `cue.mod/` (the
+The invariant is simple: **`signing/` always lives next to `cue.mod/` (the
 module root), not necessarily at the git root.** For the monorepo the module
 root is the git root; for vendor repos it is `octo/`. Chart refs then read
 `github.com/immich-app/immich/octo@v3.4.2/r1` (chart path `octo/v3.4.2/r1`), and
@@ -154,56 +156,64 @@ octocompose/
       url                           # https://github.com/octocompose/charts.git
       branch                        # main
       revision                      # full 40-char commit SHA
-      signers-hash                  # 40-char Git tree SHA of signers/
-  signers/
-    github.com/octocompose/charts/
-      jochumdev/
-        yubikey-1.pub
-        yubikey-1.pub.revoked       # optional RFC 3339 UTC cutoff + reason
-        2026-12-08-yubikey-2.pub
+      signers-hash                  # 40-char Git tree SHA of signing/ at revision
   targets/
     default@incus/
       versions/
         github.com/octocompose/charts/
           apps/penpot               # v2.19.5/r1
           apps/immich               # v3.4.2/r1 (one version file per chart)
+  recipients/                       # pinned age recipients (.pub)
+  secrets/                          # encrypted secrets (.age)
 ```
 
 A deployment with several `x-octocompose.charts` entries has one version pin per
 chart (`<repo>/<subpath>`), while all charts of one repo share a single source
-pin and signer set.
+pin. The deployment keeps no copy of chart signer keys: the `signers-hash` pin
+anchors verification to the chart repo's `signing/` tree at the pinned revision.
+The deployment's own signer keys live in its own `signing/` at the repo root.
 
-Chart repos are cached locally as **blobless sparse clones**
-(`--filter=blob:none --no-checkout --sparse`) under your OS user cache directory
-(`os.UserCacheDir()`):
+Chart repos are cached locally as **full clones without checkout** under your
+OS user cache directory (`os.UserCacheDir()`):
 
 - Linux / BSD: `~/.cache/octocompose/repos/<host>/<owner>/<repo>/`
 - macOS: `~/Library/Caches/octocompose/repos/<host>/<owner>/<repo>/`
 - Windows: `%LocalAppData%\octocompose\repos\<host>\<owner>\<repo>\`
 
 Override the cache location with `--cache-dir` or `OCTOCOMPOSE_CACHE_DIR`.
-Keeping full commit headers lets `octoctl` walk `<old-revision>..HEAD` for trust
-verification while downloading only the needed chart blobs.
+Full history lets `octoctl` walk `<old-revision>..HEAD` for trust verification
+and read chart files at any pinned revision.
 
 ## SSH chain of trust
 
-- Each chart repo is a single trust domain defined by the `signers/` directory
-  next to `cue.mod/` (the module root; at the git root for the monorepo, under
-  `octo/` for vendor repos) - one OpenSSH `.pub` file per key, never deleted.
-- Revoked keys keep their `.pub` file and gain a `<key>.pub.revoked` sidecar
-  whose first line is an RFC 3339 UTC cutoff timestamp (`2006-01-02T15:04:05Z`)
-  and optional second line is a reason. Historical commits signed at or before
-  the cutoff remain valid; commits at/after the revocation commit or after the
-  cutoff are rejected.
-- Users bootstrap trust once during `octo init` (verifying the full first-parent
-  `signers/` chain, then TOFU confirmation) or with
-  `octo trust add <repo> github:<username>`.
-- On `octo pull` and `octo upgrade`, `octoctl` verifies fast-forward ancestry
-  and walks first-parent `<old-revision>..HEAD` commits touching `signers/`,
-  enforcing active-signer handoffs, split-strict revocation monotonicity, and
-  retroactive compromise checks. Local `octocompose/signers/<repo>/` is synced
-  automatically whenever the verified `signers/` tree hash (`signers-hash`)
-  changes.
+Two independent chains, linked by a hash pin - no key copying, no mirror:
+
+- **Chart repo (team A):** a single trust domain defined by the `signing/`
+  store next to `cue.mod/` (the module root; at the git root for the monorepo,
+  under `octo/` for vendor repos). Keys live at
+  `signing/<role>/<uuid>/<version>/key.pub` with optional `comment`, `expiry`,
+  and `scopes` files; entries are never deleted. Roles are `signer` (ordinary
+  history commits) and `maintainer` (store edits).
+- **Deployment repo (team B):** its own `signing/` store at the repo root with
+  its own keys, plus the `signers-hash` pin of the chart's `signing/` tree in
+  `octocompose/sources/<repo>/`. Deployments are git repositories from day 0:
+  `octo init` scaffolds the store and a signed genesis commit, and every
+  mutation (pull, upgrade, secrets, trust) is a signed commit.
+- Revoked keys keep their `key.pub` and gain an `expiry` file whose first line
+  is an RFC 3339 UTC cutoff timestamp (`2006-01-02T15:04:05Z`) and optional
+  second line is a reason. Historical commits signed at or before the cutoff
+  remain valid; commits after the cutoff are rejected. Revocation monotonicity
+  and anti-backdating are enforced on the walk.
+- Users bootstrap chart trust once during `octo init` (verifying the full
+  first-parent chain, then TOFU confirmation). A deployment's own signer keys
+  are managed with `octo trust add|remove|list` (see the CLI reference); store
+  edits require an active maintainer key.
+- On `octo pull` and `octo upgrade`, `octoctl` first verifies the deployment's
+  own chain from genesis, then verifies fast-forward ancestry of the chart repo
+  and walks first-parent `<old-revision>..HEAD` commits, enforcing
+  active-signer handoffs, revocation monotonicity, and retroactive compromise
+  checks against the `signing/` tree pinned by `signers-hash`. When the
+  verified tree hash changes, the pin is updated and committed.
 - Commits are verified natively in Go via `golang.org/x/crypto/ssh` (including
   FIDO2 `sk-ssh-ed25519@openssh.com` hardware keys).
 - `octoctl octo verify --repo <host>/<owner>/<repo>` audits a whole repository:
@@ -215,4 +225,4 @@ verification while downloading only the needed chart blobs.
 ## Authoring and publishing
 
 For scaffolding, `@init(...)` prompt defaults, version bumps, `octo chart push`,
-and managing `signers/`, see [Chart Maintainers](chart-maintainers.md).
+and managing `signing/`, see [Chart Maintainers](chart-maintainers.md).

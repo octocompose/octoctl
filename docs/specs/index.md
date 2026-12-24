@@ -48,7 +48,7 @@ and canonicity are three further separate questions and never conflated. See
 Shared vocabulary for all three parts lives in [Terms](terms.md).
 
 **Already built, out of scope here:** incus-compose, octoctl, charts including
-the SSH `signers/` chaining (implemented in octoctl, documented in the separate
+the SSH `signing/` chaining (implemented in octoctl, documented in the separate
 [Charts and Trust](../charts-and-trust.md) note), and lazyincus. This spec designs
 only the control-plane stack: octohost, octo-hostc, octocli, octogit, and
 octoage. The API is HTTP-shaped over SSH; octocli remotes reach sshd directly

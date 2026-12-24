@@ -1,12 +1,10 @@
-package git
+package shared
 
 import (
 	"errors"
 	"fmt"
 	"path"
 	"strings"
-
-	"github.com/octocompose/octoctl/internal/config"
 )
 
 var (
@@ -89,7 +87,7 @@ func ParseRef(raw string) (Ref, error) {
 
 // ResolveCloneURL applies octoctl.repos.rewrite rules and returns a git-cloneable URL.
 func ResolveCloneURL(repo string, repoRewrites map[string]string) string {
-	rewritten := config.RewriteRepo(repo, repoRewrites)
+	rewritten := RewriteRepo(repo, repoRewrites)
 	if rewritten == "" {
 		return ""
 	}
@@ -136,4 +134,31 @@ func splitRepoAndSubpath(parts []string) (string, string, string, error) {
 		subpath = path.Join(parts[3:]...)
 	}
 	return repo, "https://" + repo + ".git", subpath, nil
+}
+
+// RewriteRepo rewrites a Git chart repository reference using longest-prefix rules.
+func RewriteRepo(repo string, rules map[string]string) string {
+	if repo == "" || len(rules) == 0 {
+		return repo
+	}
+
+	bestPrefix := ""
+	bestTarget := ""
+	for prefix, target := range rules {
+		cleanPrefix := strings.TrimRight(prefix, "/")
+		if cleanPrefix == "" || len(cleanPrefix) <= len(bestPrefix) {
+			continue
+		}
+		if repo != cleanPrefix && !strings.HasPrefix(repo, cleanPrefix+"/") {
+			continue
+		}
+		bestPrefix = cleanPrefix
+		bestTarget = strings.TrimRight(target, "/")
+	}
+
+	if bestPrefix == "" {
+		return repo
+	}
+
+	return bestTarget + repo[len(bestPrefix):]
 }

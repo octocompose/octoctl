@@ -38,33 +38,6 @@ func RewriteImage(image string, rules map[string]string) string {
 	return bestTarget + norm[len(bestPrefix):]
 }
 
-// RewriteRepo rewrites a Git chart repository reference using longest-prefix rules.
-func RewriteRepo(repo string, rules map[string]string) string {
-	if repo == "" || len(rules) == 0 {
-		return repo
-	}
-
-	bestPrefix := ""
-	bestTarget := ""
-	for prefix, target := range rules {
-		cleanPrefix := strings.TrimRight(prefix, "/")
-		if cleanPrefix == "" || len(cleanPrefix) <= len(bestPrefix) {
-			continue
-		}
-		if repo != cleanPrefix && !strings.HasPrefix(repo, cleanPrefix+"/") {
-			continue
-		}
-		bestPrefix = cleanPrefix
-		bestTarget = strings.TrimRight(target, "/")
-	}
-
-	if bestPrefix == "" {
-		return repo
-	}
-
-	return bestTarget + repo[len(bestPrefix):]
-}
-
 func normalizeImageRef(image string) (string, string) {
 	slash := strings.IndexByte(image, '/')
 	if slash == -1 {

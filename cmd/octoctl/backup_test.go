@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/octocompose/octoctl/internal/testutil"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/octocompose/octoctl/internal/config"
@@ -322,6 +324,7 @@ echo "$*" >> "`+dockerLog+`"
 }
 
 func TestOctoInitBackupPromptByOperator(t *testing.T) {
+	testutil.GitIdentity(t)
 	chartDir := filepath.Join(t.TempDir(), "apps", "demo", "v1.0.0", "r1")
 	require.NoError(t, os.MkdirAll(chartDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "chart.cue"), []byte(`package demo

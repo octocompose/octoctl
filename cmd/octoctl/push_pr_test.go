@@ -20,7 +20,6 @@ import (
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/publish"
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 // fakeForgeAPI is a minimal GitHub REST API for the endpoints chart push uses:
@@ -133,8 +132,8 @@ func setupPushForgeTest(t *testing.T, api *fakeForgeAPI) (runOcto func(cwd strin
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
 	testutil.RunGit(t, repoDir, "remote", "add", "origin", "https://forge.test/acme/charts.git")
 	testutil.RunGit(t, repoDir, "config", "url."+bareOrigin+".insteadOf", "https://forge.test/acme/charts.git")
-	require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "maint/key1.pub", pubLine))
-	testutil.RunGit(t, repoDir, "add", "cue.mod", "signers")
+	testutil.WriteSigningKey(t, repoDir, "maintainer", pubLine)
+	testutil.RunGit(t, repoDir, "add", "cue.mod", "signing")
 	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap repo")
 	testutil.RunGit(t, repoDir, "push", "-u", "origin", "main")
 
@@ -308,8 +307,8 @@ func setupMonorepoForgeTest(t *testing.T, api *fakeForgeAPI) (runOcto func(cwd s
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
 	testutil.RunGit(t, repoDir, "remote", "add", "origin", "https://forge.test/acme/charts.git")
 	testutil.RunGit(t, repoDir, "config", "url."+bareOrigin+".insteadOf", "https://forge.test/acme/charts.git")
-	require.NoError(t, trust.WriteSigner(filepath.Join(repoDir, "signers"), "maint/key1.pub", pubLine))
-	testutil.RunGit(t, repoDir, "add", "cue.mod", "signers", "apps")
+	testutil.WriteSigningKey(t, repoDir, "maintainer", pubLine)
+	testutil.RunGit(t, repoDir, "add", "cue.mod", "signing", "apps")
 	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap repo")
 	testutil.RunGit(t, repoDir, "push", "-u", "origin", "main")
 

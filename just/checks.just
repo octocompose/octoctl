@@ -37,7 +37,7 @@ boundary:
         fi
     }
 
-    for pkg in ./internal/schema/... ./internal/config/... ./internal/secrets/... ./internal/shared/... ./internal/registry/... ./internal/git/... ./internal/trust/...; do
+    for pkg in ./internal/schema/... ./internal/config/... ./internal/secrets/... ./internal/shared/... ./internal/registry/... ./internal/trust/...; do
         check "$pkg" "^${mod}/(internal/(render|octo|operator|publish|initx|upgrade|verify)|cmd)(/|$)" "internal render, octo, operator, publish, initx, upgrade, verify, or cmd"
     done
 

@@ -9,12 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	octogit "github.com/octocompose/octo/git"
+
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 func setupMessageChartDeployment(t *testing.T) string {
@@ -200,7 +202,7 @@ func TestOctoUpgradeSurfacesStepMessages(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
 		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	require.NoError(t, trust.WriteSigner(filepath.Join(mirrorDir, "signers"), "alice/key1.pub", alicePub))
+	testutil.WriteSigningKey(t, mirrorDir, "maintainer", alicePub)
 
 	writeDemoChartVersion(t, mirrorDir, "v1.0.0/r1", "1.0.0", "", "")
 	testutil.RunGit(t, mirrorDir, "add", "-A")
@@ -231,16 +233,18 @@ x-octocompose:
       rewrite:
         github.com/octocompose/charts: `+mirrorDir+`
 `), 0o600))
-	require.NoError(t, git.WriteSourcePin(deployDir, "github.com/octocompose/charts", git.SourcePin{
-		URL:      "https://github.com/octocompose/charts.git",
-		Branch:   "main",
-		Revision: rev1,
+	require.NoError(t, shared.WriteSourcePin(deployDir, "github.com/octocompose/charts", shared.SourcePin{
+		URL:         "https://github.com/octocompose/charts.git",
+		Branch:      "main",
+		Revision:    rev1,
+		SignersHash: octogit.Hash(testutil.SigningHash(t, mirrorDir, rev1)),
 	}))
-	require.NoError(t, git.WriteTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo", git.Version{
+	require.NoError(t, shared.WriteTargetVersion(deployDir, "default@incus", "github.com/octocompose/charts", "apps/demo", shared.Version{
 		Semver:   "v1.0.0",
 		Revision: 1,
 	}))
-	require.NoError(t, trust.WriteSigner(trust.SignersDir(deployDir, "github.com/octocompose/charts"), "alice/key1.pub", alicePub))
+
+	testutil.DeploymentRepo(t, deployDir)
 
 	binDir := t.TempDir()
 	writeFakeBin(t, binDir, "incus-compose", `

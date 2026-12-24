@@ -57,7 +57,11 @@ Core boundaries:
   external tool plugins use `$PATH` or OCI images.
 - **Secrets and trust**: Use `age` for Git-friendly encrypted secrets (`.age`
   auto-detection) with optional Vault precedence, and Git + SSH signatures with
-  a root `signers/` directory (one `.pub` file per key) per chart repository.
+  a `signing/` key store (`signing/<role>/<uuid>/<version>/key.pub`) per chart
+  repository and per deployment repository. Deployments are git repositories
+  from day 0: every mutation is a signed commit and pull/upgrade verify the
+  deployment chain. Git operations come from the shared `octo/git` module,
+  forge APIs from `octo/forge`.
 
 Contributions that violate these boundaries will be rejected, regardless of
 feature completeness or test coverage.
@@ -65,20 +69,17 @@ feature completeness or test coverage.
 ## Project Structure
 
 This repository is the `octoctl` Go module and holds the user documentation in
-`docs/`. The parent workspace (`..`) groups the OctoCompose repositories under
-one `go.work` and `flake.nix` (`charts/`, legacy `operator-*`, `work/`).
+`docs/`.
 
 ```
 octoctl/
   cmd/octoctl/          # CLI entry point, flag parsing, command wiring only
   internal/
-    shared/             # Chart-repo and deployment layout constants, Version, path helpers (leaf)
+    shared/             # Chart-repo and deployment layout: refs, versions, pins, paths, repo rewrites, deployment repo verify/commit (leaf)
     builds/             # Rendered build dir layout: staging, swap, crash recovery (leaf)
     schema/             # Embedded schema/v1 (Compose Spec + x-octocompose)
-    config/             # Compose file discovery, YAML merge, registry/repo rewriting
+    config/             # Compose file discovery, YAML merge, registry/image rewriting
     secrets/            # .age resolution, decryption, recipients, generation
-    git/                # Chart refs, <semver>/r<N> versions, pins, clones, forge resolution, upgrade plans
-    trust/              # SSH signer store, commit verification, trust chain, GitHub import
     render/             # CUE unification, path normalization, secret materialization, chart validation
     octo/               # Engine, target/operator resolution, exec, target vars (render step injected by cmd)
     operator/           # Operator interface + incus/podman/docker drivers
@@ -86,8 +87,14 @@ octoctl/
     initx/              # Init flows: deployment init, targets, chart/repo scaffolding, value prompts
     upgrade/            # Stepped chart upgrades with preflight rendering and rollback
     verify/             # Pinned and standalone chart verification, local module vetting, source pulling
+    trust/              # Deployment signer store: add/remove/list signing/ keys, ResolveSigningPublicKey
     testutil/           # Shared test helpers (fixtures, local git repos)
 ```
+
+Git operations (clone, fetch, push, diff, signed commits, key store,
+verification) live in the shared `github.com/octocompose/octo/git` module;
+forge APIs (detection, tokens, PRs, GitHub key import) in
+`github.com/octocompose/octo/forge`. octoctl has no direct go-git imports.
 
 **Package Guidelines**:
 
@@ -98,8 +105,8 @@ octoctl/
 internal/initx, internal/upgrade, internal/verify, internal/operator}` ->
   `internal/operator/<name>` -> `internal/octo` -> `internal/render` ->
   `{internal/builds, internal/config, internal/secrets, internal/schema,
-internal/git, internal/trust}` -> `internal/shared` (`just boundary` enforces
-  it)
+internal/trust}` -> `internal/shared` (`just boundary` enforces
+  it). `internal/shared` also imports `octo/git` for tree reads;
 
 **Don't create**: deep nesting like `pkg/application/container/`, or abstraction
 layers "for future flexibility".

@@ -42,34 +42,43 @@ to stderr so stdout remains a clean diff.
 
 ## `octoctl octo trust`
 
-Manages pinned SSH signing public keys under `octocompose/signers/<repo>/`,
-keeping trust domains isolated per chart repository.
+Manages the deployment repository's own SSH signer keys under `signing/`
+(`signing/<role>/<uuid>/<version>/key.pub`). Deployments are git repositories
+from day 0: every change these commands make is a signed commit on the
+deployment chain, and store edits require an active maintainer key.
 
-### `octoctl octo trust add <repo> <source>`
+### `octoctl octo trust add <source>`
 
-Pins one or more SSH public keys for `<repo>` (e.g.
-`github.com/octocompose/charts`). `<source>` may be:
+Adds one or more SSH public keys to the deployment's `signing/` store and
+commits the store edit. `<source>` may be:
 
 - `github:<username>` - fetches signing keys from GitHub's
-  `/users/{username}/ssh_signing_keys`, prints fingerprints for confirmation,
-  and saves one `.pub` file per key.
+  `/users/{username}/ssh_signing_keys` (token from `gh auth token`,
+  `GITHUB_TOKEN`, or `OCTOCOMPOSE_FORGE_TOKEN`; API base overridable with
+  `OCTOCOMPOSE_GITHUB_API`).
 - A path to a local `.pub` file.
 - A raw OpenSSH public key string.
 
-| Flag               | Description                                                                    |
-| ------------------ | ------------------------------------------------------------------------------ |
-| `--name <relpath>` | Relative `.pub` path under `octocompose/signers/<repo>/` (file/string sources) |
-| `-y`, `--yes`      | Skip interactive fingerprint confirmation prompt (`github:<username>`)         |
+| Flag                | Description                                  |
+| ------------------- | -------------------------------------------- |
+| `--role <role>`     | `signer` (default) or `maintainer`            |
 
-### `octoctl octo trust remove <repo> <signer>`
+### `octoctl octo trust remove <fingerprint-or-uuid>`
 
-Removes a signer `.pub` file (and its `.pub.revoked` sidecar if present) or user
-directory under `octocompose/signers/<repo>/`.
+Revokes a deployment signer with a time-bounded cutoff (expiry file) and
+commits the store edit. The key stays valid for historical commits at or
+before the cutoff.
 
-### `octoctl octo trust list [repo]`
+| Flag              | Description                                                        |
+| ----------------- | ------------------------------------------------------------------ |
+| `--until <time>`  | RFC 3339 cutoff datetime (default: UTC now)                         |
+| `--reason <text>` | Optional single-line reason written to line 2 of the expiry file   |
 
-Lists trusted signers, their SHA-256 fingerprints, and status (`active` or
-`revoked until <RFC3339>`) across all repos or for a single `[repo]`.
+### `octoctl octo trust list`
+
+Lists the deployment's own signer keys at HEAD: role, UUID, version,
+SHA-256 fingerprint, comment, and status (`active` or
+`revoked until <RFC3339>`).
 
 ---
 
@@ -80,9 +89,10 @@ octoctl octo chart revoke [options] <signer-or-fingerprint>
 ```
 
 Maintainer helper for chart repositories: validates `--until` against the
-repository's `signers/` chain of trust, prints an impact summary (valid vs
-invalidated commits and affected `apps/` releases), writes `<key>.pub.revoked`,
-and creates an SSH-signed commit ready for 4-eye PR review.
+repository's `signing/` chain of trust, prints an impact summary (valid vs
+invalidated commits and affected `apps/` releases), writes an `expiry` file next
+to the key's `key.pub`, and creates an SSH-signed commit ready for 4-eye PR
+review. The target is a `SHA256:<fingerprint>` or a `role/uuid[/version]` path.
 
 | Flag                | Description                                                                   |
 | ------------------- | ----------------------------------------------------------------------------- |
@@ -90,7 +100,7 @@ and creates an SSH-signed commit ready for 4-eye PR review.
 | `--reason <text>`   | Optional single-line revocation reason written to line 2                      |
 | `--dir <path>`      | Chart repository root directory (default: current directory)                  |
 | `--dry-run`         | Run all checks and print impact summary without writing or committing         |
-| `--no-commit`       | Write `.pub.revoked` file(s) without staging or running `git commit -S`       |
+| `--no-commit`       | Write expiry file(s) without staging or running `git commit -S`               |
 
 ---
 

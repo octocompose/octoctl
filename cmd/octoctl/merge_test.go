@@ -15,18 +15,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/publish"
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 type mergeTestFixture struct {
-	bareOrigin  string
-	maintRepo   string
-	contribRepo string
-	maintPriv   string
-	maintSigner trust.Signer
+	bareOrigin       string
+	maintRepo        string
+	contribRepo      string
+	maintPriv        string
+	maintFingerprint string
 }
 
 func setupMergeFixture(t *testing.T) mergeTestFixture {
@@ -34,8 +35,7 @@ func setupMergeFixture(t *testing.T) mergeTestFixture {
 
 	keysDir := t.TempDir()
 	maintPriv, maintPub := testutil.GenSSHKeyPair(t, keysDir, "maint")
-	maintSigner, err := trust.ParseSigner("maint/key1.pub", []byte(maintPub))
-	require.NoError(t, err)
+	maintFingerprint := testutil.PubKeyFingerprint(t, maintPub)
 
 	base := t.TempDir()
 	bareOrigin := filepath.Join(base, "origin.git")
@@ -58,7 +58,7 @@ func setupMergeFixture(t *testing.T) mergeTestFixture {
 	testutil.RunGit(t, maintRepo, "config", "gpg.format", "ssh")
 	testutil.RunGit(t, maintRepo, "config", "user.signingkey", maintPriv)
 	testutil.RunGit(t, maintRepo, "remote", "add", "origin", bareOrigin)
-	require.NoError(t, trust.WriteSigner(filepath.Join(maintRepo, "signers"), "maint/key1.pub", maintPub))
+	testutil.WriteSigningKey(t, maintRepo, "maintainer", maintPub)
 
 	// Bootstrap existing released apps on main: flat apps/myapp/v1.0.0/r1 and
 	// nested apps/vendor/demo/v1.0.0/r1.
@@ -78,7 +78,7 @@ func setupMergeFixture(t *testing.T) mergeTestFixture {
 	eng.Err = &errBuf
 	require.NoError(t, run(context.Background(), eng))
 
-	testutil.RunGit(t, maintRepo, "add", "cue.mod", "signers", "apps")
+	testutil.RunGit(t, maintRepo, "add", "cue.mod", "signing", "apps")
 	testutil.RunGit(t, maintRepo, "commit", "-S", "-m", "chore: bootstrap charts repo")
 	testutil.RunGit(t, maintRepo, "push", "-u", "origin", "main")
 
@@ -89,11 +89,11 @@ func setupMergeFixture(t *testing.T) mergeTestFixture {
 	testutil.RunGit(t, contribRepo, "config", "commit.gpgsign", "false")
 
 	return mergeTestFixture{
-		bareOrigin:  bareOrigin,
-		maintRepo:   maintRepo,
-		contribRepo: contribRepo,
-		maintPriv:   maintPriv,
-		maintSigner: maintSigner,
+		bareOrigin:       bareOrigin,
+		maintRepo:        maintRepo,
+		contribRepo:      contribRepo,
+		maintPriv:        maintPriv,
+		maintFingerprint: maintFingerprint,
 	}
 }
 
@@ -184,7 +184,7 @@ func TestOctoChartMergeSquashAndVerify(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "keep me\n", string(dirtyData))
 
-	// Origin main advanced by 1 signed commit passing trust.VerifyCommit, with Co-authored-by trailer.
+	// Origin main advanced by 1 signed commit passing signature verification, with Co-authored-by trailer.
 	originHead := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
 	assert.NotEqual(t, beforeHead, originHead)
 
@@ -192,9 +192,7 @@ func TestOctoChartMergeSquashAndVerify(t *testing.T) {
 	require.Len(t, parents, 1)
 	assert.Equal(t, beforeHead, parents[0])
 
-	verified, err := trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner}, "")
-	require.NoError(t, err)
-	assert.Equal(t, f.maintSigner.Fingerprint, verified.Fingerprint)
+	testutil.VerifySignedBy(t, f.bareOrigin, originHead, f.maintFingerprint)
 
 	commitBody := testutil.RunGit(t, f.bareOrigin, "show", "-s", "--format=%B", originHead)
 	assert.Contains(t, commitBody, "Co-authored-by: External Contrib <contrib@example.com>")
@@ -213,7 +211,7 @@ func TestOctoChartMergeStrategyMergeAndFF(t *testing.T) {
 
 	// --strategy ff MUST fail on unsigned commit.
 	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "--strategy", "ff", "2")
-	require.ErrorIs(t, err, trust.ErrUnsignedCommit)
+	require.ErrorIs(t, err, octogit.ErrUnsignedCommit)
 
 	// --strategy merge succeeds and produces a 2-parent signed merge commit.
 	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "--strategy", "merge", "-m", "merge pr 2", "2")
@@ -225,7 +223,7 @@ func TestOctoChartMergeStrategyMergeAndFF(t *testing.T) {
 	require.Len(t, parents, 2)
 	assert.Equal(t, prHead, parents[1])
 
-	_, err = trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner}, "")
+	testutil.VerifySignedBy(t, f.bareOrigin, originHead, f.maintFingerprint)
 	require.NoError(t, err)
 
 	// 2. Signed PR branch on top of current origin/main succeeds with --strategy ff.
@@ -611,7 +609,7 @@ func TestOctoChartMergeWithRepoFlag(t *testing.T) {
 	assert.Contains(t, out, "merged PR #5 into example.com/team/charts/main")
 
 	originHead := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
-	_, err = trust.VerifyCommit(context.Background(), f.bareOrigin, originHead, []trust.Signer{f.maintSigner}, "")
+	testutil.VerifySignedBy(t, f.bareOrigin, originHead, f.maintFingerprint)
 	require.NoError(t, err)
 }
 
@@ -620,22 +618,21 @@ func TestOctoChartMergeDryRunAndSignersWarning(t *testing.T) {
 
 	keysDir := t.TempDir()
 	_, newMaintPub := testutil.GenSSHKeyPair(t, keysDir, "alice")
-	aliceSigner, err := trust.ParseSigner("alice/key1.pub", []byte(newMaintPub))
-	require.NoError(t, err)
+	aliceFingerprint := testutil.PubKeyFingerprint(t, newMaintPub)
 
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-signer", "origin/main")
-	require.NoError(t, trust.WriteSigner(filepath.Join(f.contribRepo, "signers"), "alice/key1.pub", newMaintPub))
-	testutil.RunGit(t, f.contribRepo, "add", "signers/alice/key1.pub")
-	testutil.RunGit(t, f.contribRepo, "commit", "-m", "chore(signers): add alice")
+	testutil.WriteSigningKey(t, f.contribRepo, "maintainer", newMaintPub)
+	testutil.RunGit(t, f.contribRepo, "add", "signing")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "chore(signing): add alice")
 	pushPRBranch(t, f.contribRepo, 6, "pr-signer")
 
 	beforeOrigin := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
 
 	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--dry-run", "6")
 	require.NoError(t, err)
-	assert.Contains(t, out, "WARNING: this PR modifies signers/:")
-	assert.Contains(t, out, "signers/alice/key1.pub")
-	assert.Contains(t, out, aliceSigner.Fingerprint)
+	assert.Contains(t, out, "WARNING: this PR modifies signing/:")
+	assert.Contains(t, out, "signing/maintainer/")
+	assert.Contains(t, out, aliceFingerprint)
 	assert.Contains(t, out, "dry-run ok")
 	assert.Equal(t, beforeOrigin, testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main"))
 

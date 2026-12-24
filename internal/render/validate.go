@@ -12,7 +12,6 @@ import (
 	"cuelang.org/go/cue/cuecontext"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/shared"
 )
 
@@ -193,12 +192,12 @@ func validateExampleWithChart(ctx context.Context, chartDir string, exampleFile 
 // carries a @<semver>/r<N> suffix (bare refs are rejected) and that a ref
 // pointing at the example's own chart is pinned to the directory's own version.
 func checkExampleChartRefs(refs []string, expectedRef string) error {
-	expected, err := git.ParseRef(expectedRef)
+	expected, err := shared.ParseRef(expectedRef)
 	if err != nil {
 		return err
 	}
 	for _, ref := range refs {
-		parsed, err := git.ParseRef(ref)
+		parsed, err := shared.ParseRef(ref)
 		if err != nil {
 			return fmt.Errorf("references %q: %w", ref, err)
 		}

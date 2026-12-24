@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/octocompose/octoctl/internal/shared"
+
 	"github.com/stretchr/testify/require"
 
-	"github.com/octocompose/octoctl/internal/git"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/operator"
 	"github.com/octocompose/octoctl/internal/testutil"
-	"github.com/octocompose/octoctl/internal/trust"
 )
 
 // serveDeployment pins the lifecycle-repo fixture's v1.0.0 at target: a chart
@@ -23,7 +23,7 @@ import (
 func serveDeployment(t *testing.T, target string) (deployDir string) {
 	t.Helper()
 
-	repoDir, _, pub := testutil.SignedChartsRepo(t, "lifecycle-repo")
+	repoDir, _, _ := testutil.SignedChartsRepo(t, "lifecycle-repo")
 	rev := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
 
 	deployDir = t.TempDir()
@@ -38,16 +38,15 @@ x-octocompose:
         github.com/octocompose/charts: ` + repoDir + `
 `
 	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(compose), 0o600))
-	require.NoError(t, git.WriteSourcePin(deployDir, "github.com/octocompose/charts", git.SourcePin{
+	require.NoError(t, shared.WriteSourcePin(deployDir, "github.com/octocompose/charts", shared.SourcePin{
 		URL:      "https://github.com/octocompose/charts.git",
 		Branch:   "main",
 		Revision: rev,
 	}))
-	require.NoError(t, git.WriteTargetVersion(deployDir, target, "github.com/octocompose/charts", "apps/serve", git.Version{
+	require.NoError(t, shared.WriteTargetVersion(deployDir, target, "github.com/octocompose/charts", "apps/serve", shared.Version{
 		Semver:   "v1.0.0",
 		Revision: 1,
 	}))
-	require.NoError(t, trust.WriteSigner(trust.SignersDir(deployDir, "github.com/octocompose/charts"), "maint/key1.pub", pub))
 
 	return deployDir
 }
@@ -123,7 +122,7 @@ func TestE2ELifecycleProbeCatchesABrokenUpgrade(t *testing.T) {
 			require.Contains(t, err.Error(), "the upgrade itself completed")
 			require.Contains(t, out, "upgraded "+target+" to v1.1.0/r1")
 
-			gotVer, err := git.ReadTargetVersion(deployDir, target, "github.com/octocompose/charts", "apps/serve")
+			gotVer, err := shared.ReadTargetVersion(deployDir, target, "github.com/octocompose/charts", "apps/serve")
 			require.NoError(t, err)
 			require.Equal(t, "v1.1.0/r1", gotVer.String(), "a failing post-upgrade step rolls nothing back")
 
