@@ -11,26 +11,27 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on:
+      - octoctl
+      - stable
+    env:
+      OCTOCOMPOSE_TEST_CHARTS_DIR: "../charts"
+      INCUS_REMOTE: "local-https"
+      OCTOCTL_TEST_E2E_OPERATORS: "incus,podman,docker"
+      VERSION: "v1.0.0-dev.0"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/checkout@v7
         with:
-          go-version: "1.27.x"
-          check-latest: true
-          cache: false
+          fetch-depth: 0
 
-      - name: Set up just
-        uses: extractions/setup-just@v3
-
-      # just test drives gotestsum for the JSON logs and coverage report.
-      - name: Install gotestsum
-        run: |
-          go install gotest.tools/gotestsum@latest
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Checkout charts
+        uses: actions/checkout@v7
+        with:
+          repository: octocompose/charts
+          ref: v1
+          path: ../charts
+          fetch-depth: 0
 
       - name: Check boundaries
         run: just boundary
@@ -45,3 +46,6 @@ jobs:
         uses: golangci/golangci-lint-action@v7
         with:
           version: v2.15
+
+      - name: Test e2e
+        run: just test-e2e
