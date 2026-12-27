@@ -252,6 +252,8 @@ func TestOctoVerifyRepoWholeRepo(t *testing.T) {
 // TestOctoVerifyDirLocalVet covers `octo verify --dir`: module-wide CUE vet
 // plus chart validation on the working tree, with no git/trust checks.
 func TestOctoVerifyDirLocalVet(t *testing.T) {
+	testutil.GitIdentity(t)
+
 	runOcto := func(cwd string, args ...string) (string, error) {
 		var out, errBuf bytes.Buffer
 		eng := octo.NewEngine(cwd, append([]string{"octo"}, args...))

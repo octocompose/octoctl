@@ -24,6 +24,8 @@ import (
 )
 
 func TestAuthorInitAndPushLifecycle(t *testing.T) {
+	testutil.GitIdentity(t)
+
 	keysDir := t.TempDir()
 	privPath, pubLine := testutil.GenSSHKeyPair(t, keysDir, "maint")
 	untrustedPriv, _ := testutil.GenSSHKeyPair(t, keysDir, "untrusted")
@@ -1004,6 +1006,8 @@ func TestOctoInitAddTarget(t *testing.T) {
 }
 
 func TestStandaloneInitChart(t *testing.T) {
+	testutil.GitIdentity(t)
+
 	base := t.TempDir()
 	chartRoot := filepath.Join(base, "mychart")
 	verDir := filepath.Join(chartRoot, "v1.0.0", "r1")

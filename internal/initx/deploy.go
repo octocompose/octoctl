@@ -70,10 +70,22 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	// A fresh deployment becomes a signed git repository; refuse before
 	// creating anything when the git identity cannot sign.
 	if !dryRun {
-		if octogit.ConfigValue("", "user.signingkey") == "" {
+		signingKey, err := octogit.ConfigValue("", "user.signingkey")
+		if err != nil {
+			return err
+		}
+		if signingKey == "" {
 			return fmt.Errorf("git user.signingkey is not configured; the deployment repository is signed from its genesis commit on, set a key: git config --global user.signingkey <path-to-private-key>")
 		}
-		if octogit.ConfigValue("", "user.name") == "" || octogit.ConfigValue("", "user.email") == "" {
+		userName, err := octogit.ConfigValue("", "user.name")
+		if err != nil {
+			return err
+		}
+		userEmail, err := octogit.ConfigValue("", "user.email")
+		if err != nil {
+			return err
+		}
+		if userName == "" || userEmail == "" {
 			return fmt.Errorf("git user.name and user.email are required for the deployment genesis commit: git config --global user.name <name> && git config --global user.email <email>")
 		}
 	}

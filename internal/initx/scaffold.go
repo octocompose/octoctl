@@ -141,7 +141,10 @@ func Chart(ctx context.Context, eng *octo.Engine, dir string, module string, for
 		return err
 	}
 
-	maintainer := octogit.ConfigValue("", "user.name")
+	maintainer, err := octogit.ConfigValue("", "user.name")
+	if err != nil {
+		return err
+	}
 	if maintainer == "" {
 		maintainer = "maintainer"
 	}
@@ -215,7 +218,10 @@ func sanitizeChartName(raw string) string {
 // populateGitSigner registers the repo's user.signingkey as both maintainer
 // and signer under signing/. A no-op when git is not configured yet.
 func populateGitSigner(repoRoot string) error {
-	signingKey := octogit.ConfigValue(repoRoot, "user.signingkey")
+	signingKey, err := octogit.ConfigValue(repoRoot, "user.signingkey")
+	if err != nil {
+		return err
+	}
 	if signingKey == "" {
 		return nil
 	}
@@ -226,7 +232,11 @@ func populateGitSigner(repoRoot string) error {
 	}
 
 	cfg := octogit.Config{Dir: repoRoot}
-	userName := sanitizeChartName(octogit.ConfigValue(repoRoot, "user.name"))
+	name, err := octogit.ConfigValue(repoRoot, "user.name")
+	if err != nil {
+		return err
+	}
+	userName := sanitizeChartName(name)
 	keyUUID := uuid.New().String()
 
 	// Same key under both roles: maintainer can edit the store, signer cannot.
