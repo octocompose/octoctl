@@ -102,7 +102,13 @@ deterministic, machine-friendly inspection.
 
 ## Quick Start
 
-Grab the archive for your platform from the
+Install the latest release:
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/octocompose/octoctl/main/install.sh | sh -s -- -b ~/.local/bin
+```
+
+Or grab a prebuilt archive for your platform from the
 [releases page](https://github.com/octocompose/octoctl/releases) and put the
 binary on your `$PATH`. Building from source needs `go`:
 
@@ -152,6 +158,10 @@ Fixes and new features are greatly appreciated. Make sure to read our
 [contributing guidelines](CONTRIBUTING.md) first!
 
 This project uses LLM tools as development aids.
+
+The `install.sh` script is adapted from
+[incus-compose](https://github.com/lxc/incus-compose), whose script is adapted
+from [golangci-lint](https://github.com/golangci/golangci-lint).
 
 ## License
 

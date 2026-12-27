@@ -14,9 +14,20 @@ for SSH signing when authoring charts - see
 
 ## Install
 
-Download the archive for your platform from the
-[releases page](https://github.com/octocompose/octoctl/releases), then put the
-binary on your `$PATH`:
+Install the latest release with the installer script:
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/octocompose/octoctl/main/install.sh | sh -s -- -b ~/.local/bin
+```
+
+The script downloads the archive for your platform from the
+[releases page](https://github.com/octocompose/octoctl/releases), verifies its
+checksum, and installs the binary into the directory passed with `-b`
+(default `./bin`). Pass a release tag to install a specific version, or `-p`
+to include pre-releases.
+
+To install manually instead, download the archive for your platform and put
+the binary on your `$PATH`:
 
 ```bash
 curl -fsSLO https://github.com/octocompose/octoctl/releases/download/v<version>/octoctl_<version>_linux_amd64.tar.gz
