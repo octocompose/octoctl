@@ -121,11 +121,14 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 
 	// Step 1: optional forge metadata check before cloning or creating a
 	// worktree. Remotes without a detectable forge skip it (zero metadata).
+	// The target is kept for the post-push close-out in step 6.
 	var prMeta octoforge.PRInfo
+	var forgeTarget *octoforge.Target
+	var forgeResolveErr error
 	if ownerRepo != "" && forgeURL != "" && !strings.HasPrefix(forgeURL, "file://") {
-		target, resolveErr := octoforge.Resolve(ctx, forgeURL, octoforge.Opts{RequireAuth: false})
-		if resolveErr == nil {
-			meta, metaErr := target.GetPR(ctx, prID)
+		forgeTarget, forgeResolveErr = octoforge.Resolve(ctx, forgeURL, octoforge.Opts{RequireAuth: false})
+		if forgeResolveErr == nil {
+			meta, metaErr := forgeTarget.GetPR(ctx, prID)
 			if metaErr != nil {
 				return fmt.Errorf("fetching PR #%d metadata: %w", prID, metaErr)
 			}
@@ -426,7 +429,80 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 	}
 	_, err = fmt.Fprintf(eng.Out, "merged PR #%d into %s/%s (%s, signed by %s %s)\n",
 		prID, targetLabel, baseBranch, shared.ShortRev(headSHA), signer, verified.Fingerprint)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// Step 6: update the forge PR state. Best-effort: the merge already landed.
+	closeOutPR(ctx, eng, forgeTarget, forgeResolveErr, prID, strategy, baseBranch, headSHA, verified.Fingerprint)
+
+	// Step 7: offer to fast-forward the local checkout the push just left
+	// behind. --repo mode has no local checkout.
+	if localRoot != "" {
+		branch, branchErr := octogit.CurrentBranch(ctx, localRoot)
+		if branchErr != nil || branch != baseBranch {
+			_, _ = fmt.Fprintf(eng.Out, "run git pull %s %s in %s to update your checkout\n", remote, baseBranch, localRoot)
+			return nil
+		}
+		pull := opts.Yes
+		if !pull {
+			ans, promptErr := eng.PromptLine(fmt.Sprintf("Pull %s/%s into %s?", remote, baseBranch, localRoot), "n")
+			if promptErr != nil {
+				_, _ = fmt.Fprintf(eng.Out, "warning: reading pull answer: %v\n", promptErr)
+				return nil
+			}
+			pull = strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes")
+		}
+		if pull {
+			err = octogit.Pull(ctx, localRoot, remote, baseBranch)
+			if err != nil {
+				_, _ = fmt.Fprintf(eng.Out, "warning: %v (merge already landed; integrate manually)\n", err)
+				return nil
+			}
+			_, _ = fmt.Fprintf(eng.Out, "pulled %s/%s into %s\n", remote, baseBranch, localRoot)
+		}
+	}
+	return nil
+}
+
+// closeOutPR updates the forge PR state after a successful push; every failure warns and returns because the push already landed.
+func closeOutPR(ctx context.Context, eng *octo.Engine, target *octoforge.Target, resolveErr error, prID int, strategy string, baseBranch string, headSHA string, fingerprint string) {
+	if target == nil {
+		if resolveErr != nil && !errors.Is(resolveErr, octoforge.ErrNoForge) {
+			_, _ = fmt.Fprintf(eng.Out, "warning: could not resolve the forge for PR #%d: %v\n", prID, resolveErr)
+		}
+		return
+	}
+	if target.TokenSource == "" {
+		_, _ = fmt.Fprintf(eng.Out, "warning: no forge token; PR #%d left open on %s\n", prID, target.Host)
+		return
+	}
+	if strategy == "squash" {
+		body := fmt.Sprintf("Merged locally into %s as %s (squash, signed by %s) via octoctl; closing this PR.",
+			baseBranch, shared.ShortRev(headSHA), fingerprint)
+		err := target.CommentPR(ctx, prID, body)
+		if err != nil {
+			_, _ = fmt.Fprintf(eng.Out, "warning: %v\n", err)
+			return
+		}
+		err = target.ClosePR(ctx, prID)
+		if err != nil {
+			_, _ = fmt.Fprintf(eng.Out, "warning: %v\n", err)
+			return
+		}
+		_, _ = fmt.Fprintf(eng.Out, "closed PR #%d on %s\n", prID, target.Host)
+		return
+	}
+	meta, err := target.GetPR(ctx, prID)
+	if err != nil {
+		_, _ = fmt.Fprintf(eng.Out, "warning: checking PR #%d on %s: %v\n", prID, target.Host, err)
+		return
+	}
+	if meta.Merged {
+		_, _ = fmt.Fprintf(eng.Out, "PR #%d marked as merged on %s\n", prID, target.Host)
+		return
+	}
+	_, _ = fmt.Fprintf(eng.Out, "PR #%d will show as merged on %s once the forge processes the push\n", prID, target.Host)
 }
 
 // ParsePRArg resolves a PR number and optional repo from a PR ID, #ID, or URL.

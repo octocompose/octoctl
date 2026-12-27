@@ -13,7 +13,7 @@ import (
 func mergeCommand(eng *octo.Engine) *cli.Command {
 	return &cli.Command{
 		Name:      "merge",
-		Usage:     "Fetch a chart PR, validate immutability and CUE charts, SSH-sign locally, and push",
+		Usage:     "Fetch a chart PR, validate immutability and CUE charts, SSH-sign locally, push, and close the PR on the forge",
 		ArgsUsage: "<pr-id>",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
@@ -46,7 +46,7 @@ func mergeCommand(eng *octo.Engine) *cli.Command {
 			&cli.BoolFlag{
 				Name:    "yes",
 				Aliases: []string{"y"},
-				Usage:   "Skip interactive summary confirmation prompt",
+				Usage:   "Skip interactive confirmation prompts (merge summary and pull)",
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {

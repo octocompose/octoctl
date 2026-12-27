@@ -47,6 +47,13 @@ octoctl octo chart merge --dry-run 42
 octoctl octo chart merge --strategy ff 42
 ```
 
+After the push, the PR is closed on the forge when possible: squash merges are
+commented with the signed merge commit and closed (GitHub cannot mark them
+merged), while `ff` and `merge` merges are detected by GitHub itself. A missing
+forge token or API failure warns but never fails the command. In a local
+checkout on the base branch, octoctl then offers to fast-forward it
+(`git pull --ff-only`); `--yes` answers yes automatically.
+
 ## Scaffolding a repository or chart
 
 ### New charts monorepo

@@ -229,6 +229,15 @@ immutability, CUE packages, examples, and SSH signing keys, creates an
 SSH-signed commit locally, self-verifies it against the root `signing/` store,
 and pushes to the target base branch.
 
+After the push, the PR is closed on the forge when possible: `squash` merges
+get a comment naming the signed merge commit and a close (the forge cannot
+mark them as merged), while `ff` and `merge` are left for the forge to detect
+as merged. Close-out is best-effort: a missing token or API failure prints a
+warning but never fails the command, because the merge already landed. In a
+local checkout whose current branch is the base branch, octoctl then offers to
+fast-forward the checkout (`git pull --ff-only`, which never creates commits
+and refuses on a dirty or diverged tree); other branches get a hint instead.
+
 | Flag                             | Default                    | Description                                                                                                                                   |
 | -------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--repo <host>/<owner>/<repo>`   | _(current repo)_           | Target chart repository when running outside a local checkout (honors `octoctl.repos.rewrite`)                                                |
@@ -237,7 +246,7 @@ and pushes to the target base branch.
 | `--strategy <squash\|merge\|ff>` | `squash`                   | Merge strategy (`squash`: single signed commit; `merge`: `--no-ff -S`; `ff`: `--ff-only` requiring all PR commits to be signed by `signing/` keys) |
 | `-m`, `--message <msg>`          | _(PR title + `(#<id>)`)_   | Custom commit message for `squash` or `merge`                                                                                                 |
 | `--dry-run`                      | `false`                    | Run fetch, merge, immutability, CUE, and signer checks without pushing                                                                        |
-| `-y`, `--yes`                    | `false`                    | Skip interactive summary confirmation prompt                                                                                                  |
+| `-y`, `--yes`                    | `false`                    | Skip interactive confirmation prompts (merge summary and pull)                                                                                 |
 
 When a PR modifies files under `packages/`, `octo chart merge` groups the
 changes by meaning: a path inside a `<name>/<semver>/r<N>` version dir validates
