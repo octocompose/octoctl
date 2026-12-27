@@ -12,7 +12,7 @@ import (
 )
 
 func TestMessagesCollectionAndValidation(t *testing.T) {
-	t.Run("chart warnings, conditional warnings, interpolated info, service deprecations, and ValidateChartDir", func(t *testing.T) {
+	t.Run("chart diagnostics: warnings, conditional warnings, interpolated info, service deprecations, and ValidateChartDir", func(t *testing.T) {
 		root := t.TempDir()
 		chartDir := filepath.Join(root, "chart")
 		writeFile(t, filepath.Join(chartDir, "cue.mod", "module.cue"), `module: "example.com/test"
@@ -27,7 +27,7 @@ values: {
 	admin: *false | bool
 	prefix: *"" | string
 }
-"x-octocompose": {
+diagnostics: {
 	warnings: [
 		"a",
 		"b",
@@ -175,9 +175,7 @@ language: version: "v0.18.0"
 `)
 			writeFile(t, filepath.Join(spec.dir, "chart.cue"), `package `+spec.name+`
 meta: name: "`+spec.name+`"
-"x-octocompose": {
-	warnings: ["shared warning", "only `+spec.name+`"]
-}
+diagnostics: warnings: ["shared warning", "only `+spec.name+`"]
 services: `+spec.svc+`: image: "docker.io/example/`+spec.svc+`:1"
 `)
 		}
@@ -230,11 +228,11 @@ x-octocompose:
 		require.Nil(t, res.Info)
 
 		var buf bytes.Buffer
-		require.NoError(t, render.PrintMessages(&buf, res.Warnings, res.Deprecations, res.Info))
+		require.NoError(t, render.PrintMessages(&buf, nil, res.Warnings, res.Deprecations, res.Info))
 		require.Empty(t, buf.String())
 	})
 
-	t.Run("user compose.cue bare warnings rejected; x-octocompose warnings accepted and ignored", func(t *testing.T) {
+	t.Run("user compose.cue bare warnings and diagnostics both rejected", func(t *testing.T) {
 		badDir := t.TempDir()
 		writeFile(t, filepath.Join(badDir, "compose.cue"), `package compose
 name: "bad"
@@ -248,19 +246,205 @@ services: web: image: "docker.io/library/nginx:1.27"
 		})
 		require.Error(t, err)
 
-		okDir := t.TempDir()
-		writeFile(t, filepath.Join(okDir, "compose.cue"), `package compose
-name: "ok"
-"x-octocompose": warnings: ["ignored user warning"]
+		// diagnostics is a #Chart field, not a Compose Spec field; user
+		// compose files validate against #ComposeSpec and reject it.
+		diagDir := t.TempDir()
+		writeFile(t, filepath.Join(diagDir, "compose.cue"), `package compose
+name: "bad-diag"
+diagnostics: warnings: ["not allowed either"]
 services: web: image: "docker.io/library/nginx:1.27"
 `)
-		res, err := render.Build(context.Background(), render.Options{
-			Cwd:    okDir,
+		_, err = render.Build(context.Background(), render.Options{
+			Cwd:    diagDir,
+			Target: "default@incus",
+			DryRun: true,
+		})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "diagnostics")
+	})
+}
+
+func TestDiagnosticsErrorsAndRefuses(t *testing.T) {
+	t.Run("errors severity fails the render", func(t *testing.T) {
+		root := t.TempDir()
+		chartDir := filepath.Join(root, "chart")
+		writeFile(t, filepath.Join(chartDir, "cue.mod", "module.cue"), `module: "example.com/err"
+language: version: "v0.18.0"
+`)
+		writeFile(t, filepath.Join(chartDir, "chart.cue"), `package err
+meta: name: "err"
+diagnostics: errors: ["something is wrong", "another problem"]
+services: web: image: "docker.io/library/nginx:1.27"
+`)
+
+		deployDir := filepath.Join(root, "deploy")
+		writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
+name: err-test
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+`)
+
+		_, err := render.Build(context.Background(), render.Options{
+			Cwd:    deployDir,
+			Target: "default@incus",
+			DryRun: true,
+		})
+		require.Error(t, err)
+		require.ErrorIs(t, err, render.ErrDiagnostics)
+		require.Contains(t, err.Error(), "something is wrong")
+	})
+
+	t.Run("refuses matching operator fails the render", func(t *testing.T) {
+		root := t.TempDir()
+		chartDir := filepath.Join(root, "chart")
+		writeFile(t, filepath.Join(chartDir, "cue.mod", "module.cue"), `module: "example.com/refuse"
+language: version: "v0.18.0"
+`)
+		writeFile(t, filepath.Join(chartDir, "chart.cue"), `package refuse
+meta: name: "refuse"
+diagnostics: refuses: {
+	podman: "requires Incus storage"
+	docker: "requires Incus storage"
+}
+services: web: image: "docker.io/library/nginx:1.27"
+`)
+
+		deployDir := filepath.Join(root, "deploy")
+		writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
+name: refuse-test
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+`)
+
+		_, err := render.Build(context.Background(), render.Options{
+			Cwd:    deployDir,
+			Target: "default@podman",
+			DryRun: true,
+		})
+		require.Error(t, err)
+		require.ErrorIs(t, err, render.ErrDiagnostics)
+		require.Contains(t, err.Error(), "requires Incus storage")
+		require.Contains(t, err.Error(), "podman")
+	})
+
+	t.Run("refuses non-matching operator succeeds", func(t *testing.T) {
+		root := t.TempDir()
+		chartDir := filepath.Join(root, "chart")
+		writeFile(t, filepath.Join(chartDir, "cue.mod", "module.cue"), `module: "example.com/refuse"
+language: version: "v0.18.0"
+`)
+		writeFile(t, filepath.Join(chartDir, "chart.cue"), `package refuse
+meta: name: "refuse"
+diagnostics: refuses: {
+	podman: "requires Incus storage"
+}
+services: web: image: "docker.io/library/nginx:1.27"
+`)
+
+		deployDir := filepath.Join(root, "deploy")
+		writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
+name: refuse-test
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+`)
+
+		_, err := render.Build(context.Background(), render.Options{
+			Cwd:    deployDir,
 			Target: "default@incus",
 			DryRun: true,
 		})
 		require.NoError(t, err)
-		require.Nil(t, res.Warnings)
-		require.NotContains(t, string(res.YAML), "ignored user warning")
+	})
+
+	t.Run("refuses conditional on values", func(t *testing.T) {
+		root := t.TempDir()
+		chartDir := filepath.Join(root, "chart")
+		writeFile(t, filepath.Join(chartDir, "cue.mod", "module.cue"), `module: "example.com/cond"
+language: version: "v0.18.0"
+`)
+		writeFile(t, filepath.Join(chartDir, "chart.cue"), `package cond
+meta: name: "cond"
+values: {
+	storage_pool: *"" | string
+}
+diagnostics: {
+	if values.storage_pool != "" {
+		refuses: podman: "storage_pool requires Incus"
+	}
+}
+services: web: image: "docker.io/library/nginx:1.27"
+`)
+
+		// Without storage_pool set, podman should work
+		deployDir := filepath.Join(root, "deploy")
+		writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
+name: cond-test
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+`)
+
+		_, err := render.Build(context.Background(), render.Options{
+			Cwd:    deployDir,
+			Target: "default@podman",
+			DryRun: true,
+		})
+		require.NoError(t, err)
+
+		// With storage_pool set, podman should fail
+		deployDir2 := filepath.Join(root, "deploy2")
+		writeFile(t, filepath.Join(deployDir2, "compose.yaml"), `
+name: cond-test
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+      values:
+        storage_pool: "fast"
+`)
+
+		_, err = render.Build(context.Background(), render.Options{
+			Cwd:    deployDir2,
+			Target: "default@podman",
+			DryRun: true,
+		})
+		require.Error(t, err)
+		require.ErrorIs(t, err, render.ErrDiagnostics)
+		require.Contains(t, err.Error(), "storage_pool requires Incus")
+	})
+
+	t.Run("errors fail before warnings print", func(t *testing.T) {
+		root := t.TempDir()
+		chartDir := filepath.Join(root, "chart")
+		writeFile(t, filepath.Join(chartDir, "cue.mod", "module.cue"), `module: "example.com/both"
+language: version: "v0.18.0"
+`)
+		writeFile(t, filepath.Join(chartDir, "chart.cue"), `package both
+meta: name: "both"
+diagnostics: {
+	errors: ["fatal problem"]
+	warnings: ["just a warning"]
+}
+services: web: image: "docker.io/library/nginx:1.27"
+`)
+
+		deployDir := filepath.Join(root, "deploy")
+		writeFile(t, filepath.Join(deployDir, "compose.yaml"), `
+name: both-test
+x-octocompose:
+  charts:
+    - chart: `+chartDir+`
+`)
+
+		_, err := render.Build(context.Background(), render.Options{
+			Cwd:    deployDir,
+			Target: "default@incus",
+			DryRun: true,
+		})
+		require.Error(t, err)
+		require.ErrorIs(t, err, render.ErrDiagnostics)
+		require.Contains(t, err.Error(), "fatal problem")
 	})
 }

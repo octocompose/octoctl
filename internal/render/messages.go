@@ -8,13 +8,16 @@ import (
 	"cuelang.org/go/cue"
 )
 
-// CollectMessages reads chart x-octocompose warnings, deprecations, and info plus service deprecated markers from inst.
-func CollectMessages(inst cue.Value) (warnings, deprecations, info []string) {
-	xOcto := inst.LookupPath(cue.MakePath(cue.Str("x-octocompose")))
-	if xOcto.Exists() {
-		warnings = appendUnique(warnings, stringList(xOcto.LookupPath(cue.MakePath(cue.Str("warnings")))))
-		deprecations = appendUnique(deprecations, stringList(xOcto.LookupPath(cue.MakePath(cue.Str("deprecations")))))
-		info = appendUnique(info, stringList(xOcto.LookupPath(cue.MakePath(cue.Str("info")))))
+// CollectMessages reads the chart's diagnostics model (errors, warnings,
+// deprecations, info, refuses) plus service deprecated markers from inst.
+func CollectMessages(inst cue.Value) (errs, warnings, deprecations, info []string, refuses map[string]string) {
+	diag := inst.LookupPath(cue.MakePath(cue.Str("diagnostics")))
+	if diag.Exists() {
+		errs = appendUnique(errs, stringList(diag.LookupPath(cue.MakePath(cue.Str("errors")))))
+		warnings = appendUnique(warnings, stringList(diag.LookupPath(cue.MakePath(cue.Str("warnings")))))
+		deprecations = appendUnique(deprecations, stringList(diag.LookupPath(cue.MakePath(cue.Str("deprecations")))))
+		info = appendUnique(info, stringList(diag.LookupPath(cue.MakePath(cue.Str("info")))))
+		refuses = stringMap(diag.LookupPath(cue.MakePath(cue.Str("refuses"))))
 	}
 
 	services := inst.LookupPath(cue.MakePath(cue.Str("services")))
@@ -40,11 +43,18 @@ func CollectMessages(inst cue.Value) (warnings, deprecations, info []string) {
 		}
 	}
 
-	return warnings, deprecations, info
+	return errs, warnings, deprecations, info, refuses
 }
 
-// PrintMessages writes warnings, deprecations, and info to w in deterministic kind order.
-func PrintMessages(w io.Writer, warnings, deprecations, info []string) error {
+// PrintMessages writes errs, warnings, deprecations, and info to w in
+// deterministic severity order.
+func PrintMessages(w io.Writer, errs, warnings, deprecations, info []string) error {
+	for _, msg := range errs {
+		_, err := fmt.Fprintf(w, "error: %s\n", msg)
+		if err != nil {
+			return err
+		}
+	}
 	for _, msg := range warnings {
 		_, err := fmt.Fprintf(w, "warning: %s\n", msg)
 		if err != nil {
@@ -80,6 +90,25 @@ func stringList(v cue.Value) []string {
 		s, strErr := iter.Value().String()
 		if strErr == nil {
 			out = append(out, s)
+		}
+	}
+
+	return out
+}
+
+func stringMap(v cue.Value) map[string]string {
+	if !v.Exists() {
+		return nil
+	}
+	iter, err := v.Fields()
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]string)
+	for iter.Next() {
+		s, strErr := iter.Value().String()
+		if strErr == nil {
+			out[iter.Selector().Unquoted()] = s
 		}
 	}
 

@@ -477,7 +477,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 						return err
 					}
 				}
-				err = render.PrintMessages(eng.Out, s.warnings, s.deprecations, s.info)
+				err = render.PrintMessages(eng.Out, nil, s.warnings, s.deprecations, s.info)
 				if err != nil {
 					return err
 				}
@@ -830,7 +830,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			} else {
 				_, _ = fmt.Fprintf(eng.Out, "upgraded %s (%s) to %s\n", opts.Target, p.chart.Ref, step.ver.String())
 			}
-			_ = render.PrintMessages(eng.Out, step.warnings, step.deprecations, step.info)
+			_ = render.PrintMessages(eng.Out, nil, step.warnings, step.deprecations, step.info)
 		}
 		prog.On(progress.Event{ID: p.chart.Ref, Text: "Upgraded", Status: progress.Done})
 	}

@@ -29,7 +29,7 @@ func setupMessageChartDeployment(t *testing.T) string {
 	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "chart.cue"), []byte(`package msgchart
 meta: name: "msgchart"
 values: prefix: *"dns-" | string
-"x-octocompose": {
+diagnostics: {
 	warnings: ["Disable \"Allow user sign up\" right after creating your user."]
 	deprecations: ["old option will be removed"]
 	info: ["Point your clients' DNS at \(values.prefix)dnscrypt-proxy."]
@@ -211,7 +211,7 @@ func TestOctoUpgradeSurfacesStepMessages(t *testing.T) {
 
 	writeDemoChartVersion(t, mirrorDir, "v1.1.0/r1", "1.1.0", "", "")
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "apps", "demo", "v1.1.0", "r1", "messages.cue"), []byte(`package demo
-"x-octocompose": {
+diagnostics: {
 	warnings: ["review v1.1.0 settings"]
 	deprecations: ["v1.0.0 compat flag removed in v2"]
 	info: ["visit https://\(values.host)"]
