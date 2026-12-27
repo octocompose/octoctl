@@ -12,6 +12,12 @@ One directory per scenario; the name is the description.
   boots bare `busybox`, and both declare the same `post-upgrade` `probe` step,
   so an upgrade to v1.1.0 lands and its phase fails. Signed at runtime via
   `testutil.SignedChartsRepo`.
+- `upgrade-repo/` - charts monorepo whose `apps/migrate` chart mimics a
+  major-version data migration with busybox markers: `v1.1.0/r1` declares a
+  `pre-upgrade` step gated on `when: ["minor-upgrade"]` that writes
+  `/old/minor-marker`, `v2.0.0/r1` declares one gated on
+  `when: ["major-upgrade"]` that copies the old volume's markers into the new
+  volume. Signed at runtime via `testutil.SignedChartsRepo`.
 - `vendor-repo/` - vendor repo with unrelated files at the git root and the
   whole octo module under `octo/` (`cue.mod`, `v1.0.0/r1`, `v1.1.0/r1`);
   tests git-init and SSH-sign a copy at runtime via
