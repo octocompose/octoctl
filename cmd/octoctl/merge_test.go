@@ -33,6 +33,8 @@ type mergeTestFixture struct {
 func setupMergeFixture(t *testing.T) mergeTestFixture {
 	t.Helper()
 
+	testutil.GitIdentity(t)
+
 	keysDir := t.TempDir()
 	maintPriv, maintPub := testutil.GenSSHKeyPair(t, keysDir, "maint")
 	maintFingerprint := testutil.PubKeyFingerprint(t, maintPub)

@@ -192,7 +192,11 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		return fmt.Errorf("creating signed commit: %w", err)
 	}
 
-	err = octogit.PushRef(ctx, workDir, octogit.TransportURL(gitRoot, remote), remote, "HEAD", publishBranch, true)
+	transportURL, err := octogit.TransportURL(gitRoot, remote)
+	if err != nil {
+		return fmt.Errorf("resolving transport URL for %s: %w", remote, err)
+	}
+	err = octogit.PushRef(ctx, workDir, transportURL, remote, "HEAD", publishBranch, true)
 	if err != nil {
 		return fmt.Errorf("pushing %s to %s: %w", publishBranch, remote, err)
 	}
@@ -313,7 +317,10 @@ func verifyLocalSigningKeyTrusted(repoRoot string) (string, error) {
 }
 
 func verifyLocalSigningKey(repoDir string, keys []octogit.Key) (string, error) {
-	signingKey := octogit.ConfigValue(repoDir, "user.signingkey")
+	signingKey, err := octogit.ConfigValue(repoDir, "user.signingkey")
+	if err != nil {
+		return "", err
+	}
 	pubLine, err := trust.ResolveSigningPublicKey(signingKey)
 	if err != nil {
 		return "", err
@@ -661,7 +668,11 @@ func pushBucketFlow(ctx context.Context, eng *octo.Engine, gitRoot string, remot
 		return 0, fmt.Errorf("creating signed commit for %s: %w", b.name, err)
 	}
 
-	err = octogit.PushRef(ctx, workDir, octogit.TransportURL(gitRoot, remote), remote, "HEAD", b.branch, true)
+	transportURL, err := octogit.TransportURL(gitRoot, remote)
+	if err != nil {
+		return 0, fmt.Errorf("resolving transport URL for %s: %w", remote, err)
+	}
+	err = octogit.PushRef(ctx, workDir, transportURL, remote, "HEAD", b.branch, true)
 	if err != nil {
 		return 0, fmt.Errorf("pushing %s to %s: %w", b.branch, remote, err)
 	}

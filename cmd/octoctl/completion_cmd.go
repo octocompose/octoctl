@@ -100,10 +100,12 @@ func completeCommand(eng *octo.Engine) cli.ShellCompleteFunc {
 	}
 }
 
-// configureCompletionCommand appends to the bash, zsh and fish scripts a
-// rule that completes --project-directory natively: the request the scripts
-// send drops the word being completed, so the CLI could not expand ~ or
-// variables in it.
+// configureCompletionCommand appends to the bash, zsh and fish scripts rules
+// that complete path arguments natively: the request the scripts send drops
+// the word being completed, so the CLI could not expand ~ or variables in it.
+// This covers --project-directory and the positional path arguments of the
+// octo management commands (chart push/init/version/package, secrets rekey,
+// init's dir).
 func configureCompletionCommand(cmd *cli.Command) {
 	for _, shell := range cmd.Commands {
 		switch shell.Name {
@@ -141,31 +143,55 @@ func scriptTailAction(action cli.ActionFunc, tail string) cli.ActionFunc {
 }
 
 const bashScriptTail = `
-# --project-directory takes a path the request cannot carry: the word being
-# completed is dropped, so the shell completes it natively.
+# Path arguments (--project-directory and positional path args) take a path
+# the request cannot carry: the word being completed is dropped, so the shell
+# completes them natively.
 eval "$(declare -f __%[1]s_bash_autocomplete | sed '1s/.*/__%[1]s_bash_autocomplete_cli ()/')"
+
+__%[1]s_complete_dir() {
+  __%[1]s_init_completion -n "=:" || return
+  if declare -F _filedir >/dev/null; then
+    _filedir -d
+  else
+    COMPREPLY=($(compgen -d -- "${COMP_WORDS[COMP_CWORD]}"))
+  fi
+}
 
 __%[1]s_bash_autocomplete() {
   local prev="${COMP_WORDS[COMP_CWORD-1]}"
   case "${prev}" in
   -P|--project-directory)
-    __%[1]s_init_completion -n "=:" || return
-    if declare -F _filedir >/dev/null; then
-      _filedir -d
-    else
-      COMPREPLY=($(compgen -d -- "${COMP_WORDS[COMP_CWORD]}"))
-    fi
+    __%[1]s_complete_dir
     return
     ;;
   esac
+
+  # Positional path arguments of octo management commands. Word indices:
+  # 0=octoctl, 1=octo, 2=group, 3=subcommand, 4=first positional.
+  if [ "${COMP_WORDS[1]}" = "octo" ]; then
+    case "${COMP_WORDS[2]} ${COMP_WORDS[3]}" in
+    "chart push"|"chart init"|"chart package"|"chart version")
+      [ "$COMP_CWORD" -eq 4 ] && { __%[1]s_complete_dir; return; }
+      ;;
+    "secrets rekey")
+      [ "$COMP_CWORD" -ge 4 ] && { __%[1]s_complete_dir; return; }
+      ;;
+    esac
+    # octo init [<chart-ref> [dir]]: dir is the second positional (index 4).
+    if [ "${COMP_WORDS[2]}" = "init" ] && [ "$COMP_CWORD" -eq 4 ]; then
+      __%[1]s_complete_dir
+      return
+    fi
+  fi
 
   __%[1]s_bash_autocomplete_cli
 }
 `
 
 const zshScriptTail = `
-# --project-directory takes a path the request cannot carry: the word being
-# completed is dropped, so the shell completes it natively.
+# Path arguments (--project-directory and positional path args) take a path
+# the request cannot carry: the word being completed is dropped, so the shell
+# completes them natively.
 eval "$(functions _%[1]s | sed '1s/.*/_%[1]s_cli () {/')"
 
 _%[1]s() {
@@ -177,13 +203,69 @@ _%[1]s() {
 		;;
 	esac
 
+	# Positional path arguments of octo management commands. Word indices
+	# (1-based): 1=octoctl, 2=octo, 3=group, 4=subcommand, 5=first positional.
+	if [ "${words[2]}" = "octo" ]; then
+		case "${words[3]} ${words[4]}" in
+		"chart push"|"chart init"|"chart package"|"chart version")
+			[ "$CURRENT" -eq 5 ] && { _files -/; return; }
+			;;
+		"secrets rekey")
+			[ "$CURRENT" -ge 5 ] && { _files -/; return; }
+			;;
+		esac
+		# octo init [<chart-ref> [dir]]: dir is the second positional.
+		if [ "${words[3]}" = "init" ] && [ "$CURRENT" -eq 5 ]; then
+			_files -/
+			return
+		fi
+	fi
+
 	_%[1]s_cli
 }
 `
 
 const fishScriptTail = `
-# --project-directory takes a path the request cannot carry: the word being
-# completed is dropped, so the shell completes it natively.
+# Path arguments (--project-directory and positional path args) take a path
+# the request cannot carry: the word being completed is dropped, so the shell
+# completes them natively.
 complete -c %[1]s -s P -x -a '(__fish_complete_directories)'
 complete -c %[1]s -l project-directory -x -a '(__fish_complete_directories)'
+
+# Positional path arguments of octo management commands. Tokens before the
+# cursor are filtered to non-flag words: group, subcommand, positionals.
+function __%[1]s_path_arg
+    set -l tokens (commandline -opc)
+    if test (count $tokens) -lt 3; or test "$tokens[2]" != "octo"
+        return 1
+    end
+    set -l args
+    for t in $tokens[3..-1]
+        if not string match -q -- '-*' $t
+            set -a args $t
+        end
+    end
+    if test (count $args) -eq 0
+        return 1
+    end
+    switch $args[1]
+        case chart
+            if test (count $args) -eq 2
+                switch $args[2]
+                    case push init package version
+                        return 0
+                end
+            end
+        case secrets
+            if test (count $args) -ge 2; and test "$args[2]" = "rekey"
+                return 0
+            end
+        case init
+            # args: init [chart-ref] [dir]; dir (second positional) is a path.
+            test (count $args) -eq 2
+            return
+    end
+    return 1
+end
+complete -c %[1]s -n '__%[1]s_path_arg' -x -a '(__fish_complete_directories)'
 `

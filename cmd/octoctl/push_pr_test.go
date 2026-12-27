@@ -93,6 +93,8 @@ func itoa(n int) string {
 func setupPushForgeTest(t *testing.T, api *fakeForgeAPI) (runOcto func(cwd string, args ...string) (string, error), repoDir string, bareOrigin string) {
 	t.Helper()
 
+	testutil.GitIdentity(t)
+
 	keysDir := t.TempDir()
 	privPath, pubLine := testutil.GenSSHKeyPair(t, keysDir, "maint")
 
@@ -265,6 +267,8 @@ func TestChartPushDeleteLocalPrompt(t *testing.T) {
 // behind a fake forge API like setupPushForgeTest.
 func setupMonorepoForgeTest(t *testing.T, api *fakeForgeAPI) (runOcto func(cwd string, args ...string) (string, error), repoDir string, bareOrigin string) {
 	t.Helper()
+
+	testutil.GitIdentity(t)
 
 	keysDir := t.TempDir()
 	privPath, pubLine := testutil.GenSSHKeyPair(t, keysDir, "maint")

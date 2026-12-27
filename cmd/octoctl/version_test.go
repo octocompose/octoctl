@@ -23,6 +23,11 @@ import (
 func setupVersionForgeTest(t *testing.T, prs []map[string]any) (runOcto func(cwd string, stdin string, args ...string) (string, error), repoDir string) {
 	t.Helper()
 
+	// octogit.ConfigValue reads the process git config directly, so isolate it
+	// with a fixture identity; otherwise these tests read the developer's real
+	// user.signingkey and fail when that key file is absent.
+	testutil.GitIdentity(t)
+
 	base := t.TempDir()
 	bareOrigin := filepath.Join(base, "origin.git")
 	repoDir = filepath.Join(base, "charts")

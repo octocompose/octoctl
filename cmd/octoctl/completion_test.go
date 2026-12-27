@@ -113,24 +113,34 @@ func TestCompletion(t *testing.T) {
 	require.Contains(t, out, "config:")
 	require.NotContains(t, out, "prod@incus")
 
-	// completion emits the shell scripts, each with a rule that completes
-	// --project-directory natively: the request the scripts send drops the
-	// word being completed, so the CLI could not expand ~ or variables in it.
+	// completion emits the shell scripts, each with rules that complete path
+	// arguments natively: the request the scripts send drops the word being
+	// completed, so the CLI could not expand ~ or variables in it. This covers
+	// --project-directory and the positional path arguments of the octo
+	// management commands.
 	script := runCmd("completion", "bash")
 	require.Contains(t, script, "-F __octoctl_bash_autocomplete octoctl")
 	require.Contains(t, script, "__octoctl_bash_autocomplete_cli")
 	require.Contains(t, script, "_filedir -d")
+	require.Contains(t, script, "__octoctl_complete_dir")
+	require.Contains(t, script, `"chart push"|"chart init"|"chart package"|"chart version"`)
+	require.Contains(t, script, `"secrets rekey"`)
 
 	zshScript := runCmd("completion", "zsh")
 	require.Contains(t, zshScript, "#compdef octoctl")
 	require.Contains(t, zshScript, "_octoctl_cli")
 	require.Contains(t, zshScript, "_files -/")
+	require.Contains(t, zshScript, `"chart push"|"chart init"|"chart package"|"chart version"`)
+	require.Contains(t, zshScript, `"secrets rekey"`)
 
 	fishScript := runCmd("completion", "fish")
 	require.Contains(t, fishScript,
 		"complete -c octoctl -s P -x -a '(__fish_complete_directories)'")
 	require.Contains(t, fishScript,
 		"complete -c octoctl -l project-directory -x -a '(__fish_complete_directories)'")
+	require.Contains(t, fishScript, "__octoctl_path_arg")
+	require.Contains(t, fishScript,
+		"complete -c octoctl -n '__octoctl_path_arg' -x -a '(__fish_complete_directories)'")
 
 	// Round trip: the marker the emitted script appends must be the one the
 	// CLI answers, so an urfave bump renaming it is caught here.

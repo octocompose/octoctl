@@ -152,7 +152,11 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 		defer func() { _ = os.RemoveAll(tmpDir) }()
 
-		err = octogit.Clone(ctx, octogit.RewriteURL(eng.Cwd, cloneURL), tmpDir, octogit.CloneOptions{})
+		cloneURLResolved, err := octogit.RewriteURL(eng.Cwd, cloneURL)
+		if err != nil {
+			return fmt.Errorf("rewriting clone URL %s: %w", cloneURL, err)
+		}
+		err = octogit.Clone(ctx, cloneURLResolved, tmpDir, octogit.CloneOptions{})
 		if err != nil {
 			return fmt.Errorf("cloning %s: %w", cloneURL, err)
 		}
@@ -212,9 +216,15 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 	// Transport URL for fetch/push: in --repo mode the temp clone's origin is
 	// the clone URL; locally it comes from the source repo's remote config
 	// (insteadOf-rewritten).
-	transportURL := octogit.RewriteURL(eng.Cwd, cloneURL)
+	transportURL, err := octogit.RewriteURL(eng.Cwd, cloneURL)
+	if err != nil {
+		return fmt.Errorf("rewriting clone URL %s: %w", cloneURL, err)
+	}
 	if repo == "" {
-		transportURL = octogit.TransportURL(localRoot, remote)
+		transportURL, err = octogit.TransportURL(localRoot, remote)
+		if err != nil {
+			return fmt.Errorf("resolving transport URL for %s: %w", remote, err)
+		}
 	}
 
 	modPrefix, err := shared.DetectModuleRoot(ctx, workDir, baseSHA)
@@ -381,7 +391,10 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 
 	verified := verifiedFF
 	if strategy != "ff" {
-		commitMsg := buildMergeCommitMessage(ctx, workDir, prID, strategy, opts.Message, prMeta, fetchHead)
+		commitMsg, err := buildMergeCommitMessage(ctx, workDir, prID, strategy, opts.Message, prMeta, fetchHead)
+		if err != nil {
+			return fmt.Errorf("building merge commit message: %w", err)
+		}
 		if strategy == "merge" {
 			_, err = octogit.CommitSigned(ctx, workDir, commitMsg, baseSHA, fetchHead)
 		} else {
@@ -834,9 +847,9 @@ func printMergeSummary(
 	return nil
 }
 
-func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, strategy string, customMsg string, prMeta octoforge.PRInfo, fetchHead string) string {
+func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, strategy string, customMsg string, prMeta octoforge.PRInfo, fetchHead string) (string, error) {
 	if strings.TrimSpace(customMsg) != "" {
-		return customMsg
+		return customMsg, nil
 	}
 
 	subject := fmt.Sprintf("Merge PR #%d", prID)
@@ -845,7 +858,7 @@ func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, stra
 	}
 
 	if strategy != "squash" {
-		return subject
+		return subject, nil
 	}
 
 	// The forge's normalized user has no numeric ID, so the Co-authored-by
@@ -855,12 +868,15 @@ func buildMergeCommitMessage(ctx context.Context, workDir string, prID int, stra
 		authorName, authorEmail = "", ""
 	}
 
-	localEmail := octogit.ConfigValue(workDir, "user.email")
+	localEmail, err := octogit.ConfigValue(workDir, "user.email")
+	if err != nil {
+		return "", err
+	}
 	if authorName != "" && authorEmail != "" && authorEmail != localEmail {
-		return fmt.Sprintf("%s\n\nCo-authored-by: %s <%s>", subject, authorName, authorEmail)
+		return fmt.Sprintf("%s\n\nCo-authored-by: %s <%s>", subject, authorName, authorEmail), nil
 	}
 
-	return subject
+	return subject, nil
 }
 
 // resolveMergeBaseBranch picks the merge/publish base branch: the explicit
