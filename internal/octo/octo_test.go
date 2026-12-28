@@ -496,7 +496,7 @@ func testRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult
 	if err != nil {
 		return octo.RenderResult{}, err
 	}
-	return octo.RenderResult{ComposeFile: res.ComposeFile, Overlays: res.Overlays, EnvSecrets: res.EnvSecrets}, nil
+	return octo.RenderResult{Project: res.Project, ComposeFile: res.ComposeFile, Overlays: res.Overlays, EnvSecrets: res.EnvSecrets}, nil
 }
 
 func TestTargets(t *testing.T) {

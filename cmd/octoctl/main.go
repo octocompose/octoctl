@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/urfave/cli/v3"
+
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/operator"
@@ -43,6 +45,16 @@ func main() {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			os.Exit(exitErr.ExitCode())
+		}
+		// *exec.ExitError also satisfies cli.ExitCoder, so it is handled
+		// above first; this branch is for exit codes a command chooses itself.
+		var coder cli.ExitCoder
+		if errors.As(err, &coder) {
+			msg := coder.Error()
+			if msg != "" {
+				_, _ = fmt.Fprintf(os.Stderr, "error: %s\n", msg)
+			}
+			os.Exit(coder.ExitCode())
 		}
 		_, _ = fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -340,6 +352,7 @@ func engineRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResu
 	}
 
 	return octo.RenderResult{
+		Project:      res.Project,
 		ComposeFile:  res.ComposeFile,
 		Overlays:     res.Overlays,
 		EnvSecrets:   res.EnvSecrets,

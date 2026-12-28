@@ -269,9 +269,9 @@ lifecycle: {
 
 - Nine phase names, and no others: `pre-install`, `post-install`, `pre-upgrade`,
   `post-upgrade`, `pre-rollback`, `post-rollback`, `pre-delete`, `post-delete`,
-  `test`. Only `pre-upgrade` and `post-upgrade` have a caller today
-  (`octo upgrade`); the rest are declared, validated and rendered, and run once
-  install, delete, rollback and test land.
+  `test`. Only `pre-upgrade`, `post-upgrade` and `test` have callers today
+  (`octo upgrade` and `octo test`); install, delete and rollback are declared,
+  validated and rendered, and run once their parts land.
 - A step carries `image` and `volumes`, or `service` to inherit both from one of
   the chart's services. It also takes `command` (required), `entrypoint`,
   `user`, `working_dir`, `environment`, `secrets`, `networks` and `depends_on`,
@@ -305,6 +305,24 @@ lifecycle: {
 - The first failing step stops the phase, and the error names the step and the
   phase file, which is also the command to re-run it by hand:
   `-f builds/<target>/octo_phases/post-upgrade.yaml run --rm post-upgrade-1`.
+- `octo test` is the exception: it runs every `test` step against the running
+  stack and reports them all - a passing step prints `ok <address>`, a failing
+  one prints its captured output and exit code - and exits 1 if any failed.
+  Test steps run with `--no-deps` (a test observes, it does not create), the
+  command refuses with exit 2 when the project is not up rather than starting
+  it, and a deployment with no `test` steps exits 0 with
+  `no test steps declared`. A chart's test verifies what the deployment
+  promises, like the zone a pdns chart created:
+
+  ```cue
+  lifecycle: {
+  	steps: zoneExists: {
+  		service: "web"
+  		command: ["sh", "-c", "pdnsutil zone list-all | grep -qx example.com."]
+  	}
+  	run: test: ["zoneExists"]
+  }
+  ```
 - A step runs every time its phase runs; making it idempotent is the chart's job
   ("create if not exists", a migration tool's own state).
 - `pre_start`/`post_start` are Compose Spec hooks (compose-spec #656): `octoctl`

@@ -1,4 +1,4 @@
-# `octo pull`, `octo verify`, and `octo upgrade`
+# `octo pull`, `octo verify`, `octo upgrade`, and `octo test`
 
 ## `octoctl octo pull`
 
@@ -186,3 +186,30 @@ context, so version-gated steps never run there.
 manual-gated steps join the phase files. With no version steps (already up to
 date), `--force` still renders and runs `pre-upgrade`/`post-upgrade` phases -
 the manual out-of-band migration run.
+
+## `octoctl octo test`
+
+```bash
+octoctl [--target <name>[@<op>]] octo test [--json] [--verbose]
+```
+
+Runs the deployment's `test` lifecycle phase against the running stack. Every
+step runs: a passing step prints `ok <address>`, a failing step prints its
+captured output and exit code. Test steps run with `--no-deps` - a test
+observes the deployment, it does not create it - so the command refuses when
+the project is not up rather than starting it to answer a different question.
+
+Exit codes, for CI:
+
+| Code | Meaning                                                           |
+| ---- | ----------------------------------------------------------------- |
+| 0    | Every test step passed, or the deployment declares no test steps   |
+| 1    | At least one test step failed; every step still ran                |
+| 2    | Refused: the project is not up on the target                       |
+
+| Flag                           | Description                                               |
+| ------------------------------ | --------------------------------------------------------- |
+| `-t`, `--target <name>[@<op>]` | Target to test                                             |
+| `-o`, `--operator <op>`        | Compose operator                                          |
+| `--json`                       | Emit `{"steps": [{"name", "ok", "exit", "output"}]}`       |
+| `--verbose`                    | Stream every step's output as it runs                     |

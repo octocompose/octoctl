@@ -294,7 +294,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			}
 
 			prog.Suspend()
-			err = forceEng.RunPhase(ctx, opts.Target, op, res, phase)
+			err = forceEng.RunPhase(ctx, opts.Target, op, res, phase, octo.RunPhaseOptions{})
 			prog.Unsuspend()
 			if err != nil {
 				return err
@@ -580,7 +580,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		prog.Suspend()
 		defer prog.Unsuspend()
 
-		return e.RunPhase(ctx, opts.Target, op, res, phase)
+		return e.RunPhase(ctx, opts.Target, op, res, phase, octo.RunPhaseOptions{})
 	}
 
 	newStepEngine := func() *octo.Engine {

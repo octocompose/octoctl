@@ -86,5 +86,5 @@ paths (such as `octoctl cp ./backup.sql db:/tmp/`) keep working.
 | Page                                                               | Commands                                                                                                    |
 | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
 | [init and push](init-and-push.md)                      | `octo init`, `octo chart init\|version\|push\|merge`                                                        |
-| [pull, verify and upgrade](pull-verify-and-upgrade.md) | `octo pull`, `octo verify`, `octo backup`, `octo upgrade`                                                   |
+| [pull, verify and upgrade](pull-verify-and-upgrade.md) | `octo pull`, `octo verify`, `octo backup`, `octo upgrade`, `octo test`                                                   |
 | [config, trust and self-update](config-and-trust.md)   | `octo config validate\|show\|diff`, `octo trust add\|remove\|list`, `octo chart revoke`, `octo self-update` |
