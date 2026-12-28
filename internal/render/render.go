@@ -47,6 +47,10 @@ var ErrSecretSourceConflict = errors.New("secret declares both file and environm
 // ErrSecretOutsideDeployment reports a secret file path that resolves outside the deployment, into a protected directory, or behind a symlink.
 var ErrSecretOutsideDeployment = secrets.ErrOutsideDeployment
 
+// ErrDiagnostics reports a chart whose diagnostics carry errors or refuse
+// the target operator.
+var ErrDiagnostics = errors.New("chart diagnostics carry errors")
+
 // Options configures a render.Build invocation.
 type Options struct {
 	Cwd              string
@@ -196,7 +200,13 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 			}
 
 			decls = append(decls, decl)
-			w, d, inf := CollectMessages(inst)
+			chartErrs, w, d, inf, refuses := CollectMessages(inst)
+			if reason, ok := refuses[operator]; ok {
+				return Result{}, fmt.Errorf("%w: chart %s refuses %s: %s", ErrDiagnostics, lc.spec.Ref, operator, reason)
+			}
+			if len(chartErrs) > 0 {
+				return Result{}, fmt.Errorf("%w: chart %s: %s", ErrDiagnostics, lc.spec.Ref, strings.Join(chartErrs, "; "))
+			}
 			warnings = appendUnique(warnings, w)
 			deprecations = appendUnique(deprecations, d)
 			info = appendUnique(info, inf)

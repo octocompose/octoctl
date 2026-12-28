@@ -312,8 +312,14 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	if err != nil {
 		return err
 	}
-	warnings, deprecations, info := render.CollectMessages(filled)
-	err = render.PrintMessages(eng.Out, warnings, deprecations, info)
+	errs, warnings, deprecations, info, refuses := render.CollectMessages(filled)
+	if reason, ok := refuses[op.Name()]; ok {
+		return fmt.Errorf("%w: chart refuses %s: %s", render.ErrDiagnostics, op.Name(), reason)
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%w: %s", render.ErrDiagnostics, strings.Join(errs, "; "))
+	}
+	err = render.PrintMessages(eng.Out, errs, warnings, deprecations, info)
 	if err != nil {
 		return err
 	}

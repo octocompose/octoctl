@@ -91,7 +91,7 @@ func run(ctx context.Context, eng *octo.Engine) error {
 		if renderErr != nil {
 			return res, renderErr
 		}
-		printErr := render.PrintMessages(eng.Err, res.Warnings, res.Deprecations, nil)
+		printErr := render.PrintMessages(eng.Err, nil, res.Warnings, res.Deprecations, nil)
 		if printErr != nil {
 			return octo.RenderResult{}, printErr
 		}
@@ -146,7 +146,7 @@ func run(ctx context.Context, eng *octo.Engine) error {
 		return err
 	}
 	if class == octo.ClassDeploy {
-		return render.PrintMessages(eng.Err, nil, nil, eng.RenderInfo())
+		return render.PrintMessages(eng.Err, nil, nil, nil, eng.RenderInfo())
 	}
 
 	return nil

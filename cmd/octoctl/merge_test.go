@@ -169,7 +169,8 @@ func TestOctoChartMergeSquashAndVerify(t *testing.T) {
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2")
 	pushPRBranch(t, f.contribRepo, 1, "pr-r2")
 
-	// Dirty the maintainer's working tree to ensure merge does not touch it.
+	// Dirty the maintainer's working tree with an untracked file: the --yes
+	// auto-pull must fast-forward HEAD but leave untracked files alone.
 	dirtyFile := filepath.Join(f.maintRepo, "UNTRACKED.txt")
 	require.NoError(t, os.WriteFile(dirtyFile, []byte("keep me\n"), 0o600))
 	beforeHead := testutil.RunGit(t, f.maintRepo, "rev-parse", "HEAD")
@@ -179,16 +180,18 @@ func TestOctoChartMergeSquashAndVerify(t *testing.T) {
 	assert.Contains(t, out, "PR #1")
 	assert.Contains(t, out, "apps/myapp/v1.0.0/r2")
 	assert.Contains(t, out, "merged PR #1 into origin/main")
-
-	// Maintainer's local branch and dirty file are untouched.
-	assert.Equal(t, beforeHead, testutil.RunGit(t, f.maintRepo, "rev-parse", "HEAD"))
-	dirtyData, err := os.ReadFile(dirtyFile)
-	require.NoError(t, err)
-	assert.Equal(t, "keep me\n", string(dirtyData))
+	assert.Contains(t, out, "pulled origin/main into")
 
 	// Origin main advanced by 1 signed commit passing signature verification, with Co-authored-by trailer.
 	originHead := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
 	assert.NotEqual(t, beforeHead, originHead)
+
+	// --yes auto-pulled: the local branch fast-forwarded to the merged origin
+	// main, and the untracked dirty file survived.
+	assert.Equal(t, originHead, testutil.RunGit(t, f.maintRepo, "rev-parse", "HEAD"))
+	dirtyData, err := os.ReadFile(dirtyFile)
+	require.NoError(t, err)
+	assert.Equal(t, "keep me\n", string(dirtyData))
 
 	parents := strings.Fields(testutil.RunGit(t, f.bareOrigin, "show", "-s", "--format=%P", originHead))
 	require.Len(t, parents, 1)

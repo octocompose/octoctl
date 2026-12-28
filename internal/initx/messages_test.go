@@ -36,7 +36,7 @@ values: {
 	prefix: *"dns-" | string @init(prompt)
 	admin: *true | bool @init(prompt)
 }
-"x-octocompose": {
+diagnostics: {
 	if values.admin {
 		warnings: ["Disable \"Allow user sign up\" right after creating your user."]
 	}

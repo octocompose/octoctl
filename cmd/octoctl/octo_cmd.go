@@ -104,7 +104,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 						if err != nil {
 							return err
 						}
-						return render.PrintMessages(eng.Out, res.Warnings, res.Deprecations, res.Info)
+						return render.PrintMessages(eng.Out, nil, res.Warnings, res.Deprecations, res.Info)
 					},
 				},
 				{
@@ -129,7 +129,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 							return err
 						}
 
-						err = render.PrintMessages(eng.Err, res.Warnings, res.Deprecations, res.Info)
+						err = render.PrintMessages(eng.Err, nil, res.Warnings, res.Deprecations, res.Info)
 						if err != nil {
 							return err
 						}
@@ -160,7 +160,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 							return err
 						}
 
-						err = render.PrintMessages(eng.Err, res.Warnings, res.Deprecations, res.Info)
+						err = render.PrintMessages(eng.Err, nil, res.Warnings, res.Deprecations, res.Info)
 						if err != nil {
 							return err
 						}

@@ -89,6 +89,18 @@ package v1
 	extensions?: [...string]
 }
 
+// #Diagnostics is the model a chart gives back beside its compose output.
+// Evaluated with the user's values unified in, so interpolation of values.*
+// works. errors fails the render; refuses maps an operator name to the
+// reason the chart refuses it; the other three severities print.
+#Diagnostics: {
+	errors?:       [...string]
+	warnings?:     [...string]
+	deprecations?: [...string]
+	info?:         [...string]
+	refuses?:      ["incus" | "podman" | "docker"]: string
+}
+
 // #XTopLevel defines the top-level x-octocompose block in compose.yaml / docker-compose.yaml / compose.cue.
 #XTopLevel: {
 	charts?:    [#ChartInstance, ...#ChartInstance]
@@ -97,11 +109,6 @@ package v1
 	// skip drops declared steps by address; a deployment lists what it does not
 	// want to run on this target.
 	skip?: [...string]
-	// chart-declared, print-only; evaluated with the user's values unified
-	// in, so interpolation of values.* works
-	warnings?:     [...string]
-	deprecations?: [...string]
-	info?:         [...string]
 }
 
 // #FeatureContext is an open struct: each feature carries its own arbitrary
@@ -175,6 +182,9 @@ _check: {
 	// octoctl is the runtime handshake: a chart declares octoctl.extensions
 	// with a *[] default and octoctl fills the list it was built with.
 	octoctl?: #Octoctl
+	// diagnostics is the model the chart gives back beside its compose output:
+	// errors, warnings, deprecations, info, and engine refusals.
+	diagnostics?: #Diagnostics
 	// lifecycle declares the phases this chart's deployment runs.
 	lifecycle?: #Lifecycle
 	// candidates names rendered services octoctl init proposes per-service
