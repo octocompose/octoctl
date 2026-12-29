@@ -288,6 +288,7 @@ func TestOctoHelpPrintsFullCommandPrefix(t *testing.T) {
 		args     []string
 		expected string
 	}{
+		{[]string{"octo"}, "octoctl octo [command [command options]]"},
 		{[]string{"octo", "--help"}, "octoctl octo [command [command options]]"},
 		{[]string{"octo", "config", "--help"}, "octoctl octo config [command [command options]]"},
 		{[]string{"octo", "config", "validate", "--help"}, "octoctl octo config validate [options]"},
@@ -373,4 +374,71 @@ services:
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "project directory")
 	})
+}
+
+func TestOctoSubcommandGlobalFlags(t *testing.T) {
+	t.Setenv("OCTOCOMPOSE_TARGET", "")
+	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+	t.Setenv("OCTOCOMPOSE_PROJECT_DIRECTORY", "")
+	t.Setenv("INCUS_REMOTE", "")
+
+	runCmd := func(cwd string, args ...string) (string, *octo.Engine, error) {
+		var out, errBuf bytes.Buffer
+		eng := octo.NewEngine(cwd, args)
+		eng.GlobalConfigPath = ""
+		eng.Out = &out
+		eng.Err = &errBuf
+		err := run(context.Background(), eng)
+		return out.String(), eng, err
+	}
+
+	// Version arguments after octo print the octoctl version line, like the
+	// root command, without reaching the engine.
+	for _, argv := range [][]string{
+		{"octo", "--version"},
+		{"octo", "-v"},
+		{"octo", "version"},
+	} {
+		out, _, err := runCmd(t.TempDir(), argv...)
+		require.NoError(t, err, "argv=%v", argv)
+		require.Equal(t, "octoctl "+version+"\n", out, "argv=%v", argv)
+	}
+
+	// A leading global flag after octo with a missing value errors.
+	_, _, err := runCmd(t.TempDir(), "octo", "--target")
+	require.Error(t, err)
+
+	// Conflicting explicit targets before and after octo error.
+	_, _, err = runCmd(t.TempDir(), "-t", "a@incus", "octo", "-t", "b@incus", "config", "validate")
+	require.ErrorIs(t, err, octo.ErrConflictingTarget)
+
+	// A target given after octo still conflicts with a subcommand flag.
+	_, _, err = runCmd(t.TempDir(), "octo", "-t", "a@incus", "config", "validate", "-t", "b@incus")
+	require.ErrorIs(t, err, octo.ErrConflictingTarget)
+
+	// -P after octo moves the working directory like it does before octo.
+	parent := t.TempDir()
+	projDir := filepath.Join(parent, "my-stack")
+	require.NoError(t, os.MkdirAll(projDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(projDir, "compose.yaml"), []byte(`name: alt-dir-app
+services:
+  web:
+    image: docker.io/library/nginx:1.27
+`), 0o600))
+
+	out, eng, err := runCmd(parent, "octo", "-P", "my-stack", "-o", "docker", "config", "validate")
+	require.NoError(t, err)
+	require.Contains(t, out, "project: alt-dir-app")
+	require.Equal(t, projDir, eng.Cwd)
+
+	// A relative -P after octo resolves against the invocation directory.
+	out, eng, err = runCmd(parent, "octo", "--project-directory=my-stack", "-o", "docker", "config", "validate")
+	require.NoError(t, err)
+	require.Contains(t, out, "project: alt-dir-app")
+	require.Equal(t, projDir, eng.Cwd)
+
+	// A bad -P after octo errors like it does before octo.
+	_, _, err = runCmd(parent, "octo", "-P", "does-not-exist", "config", "validate")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "project directory")
 }

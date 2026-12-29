@@ -14,6 +14,10 @@ below and never reaches the engine. Everything else - including top-level
 the selected Compose engine (to pass an engine flag spelled like a global
 option, put it after the subcommand: octoctl up --target x).
 
+"octoctl octo" takes the same leading global options after octo and answers
+--version/-v/version with the octoctl version line, so the management CLI can
+be aliased: alias octo='octoctl octo'.
+
 OctoCompose commands:
   octoctl octo init [<chart-ref> [dir]]     Initialize a deployment from a chart, or add a target
   octoctl octo pull [--repo <repo>]         Fetch and verify pinned chart sources

@@ -93,7 +93,40 @@ func run(ctx context.Context, eng *octo.Engine) error {
 
 	eng.Args = rest
 
-	if len(rest) > 0 && (rest[0] == "octo" || rest[0] == "completion") {
+	if len(rest) > 0 && rest[0] == "octo" {
+		// Args after "octo" get octoctl's own global treatment so the
+		// management CLI can be aliased: leading global flags are peeled and
+		// merged (a value given after "octo" wins; two different explicit
+		// values conflict), -P moves the working directory, and version
+		// arguments print octoctl's own version line. Help arguments and
+		// everything else still run the management CLI, which never reaches
+		// the engine.
+		post, rest2, postErr := peelFlags(rest[1:], globalFlags{})
+		if postErr != nil {
+			return postErr
+		}
+		flags, err = mergeGlobalFlags(flags, post)
+		if err != nil {
+			return err
+		}
+		if post.projectDir != "" {
+			dir := shared.ResolvePath(eng.Cwd, post.projectDir)
+			info, statErr := os.Stat(dir)
+			if statErr != nil {
+				return fmt.Errorf("project directory %s: %w", dir, statErr)
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("project directory %s is not a directory", dir)
+			}
+			eng.Cwd = dir
+		}
+		if _, class := octo.ClassifyArgs(rest2, nil); class == octo.ClassVersion {
+			return printOctoVersion(eng.Out)
+		}
+		eng.RenderFunc = engineRender
+		return runOctoCLI(ctx, eng, flags, append([]string{"octo"}, rest2...))
+	}
+	if len(rest) > 0 && rest[0] == "completion" {
 		eng.RenderFunc = engineRender
 		return runOctoCLI(ctx, eng, flags, rest)
 	}
@@ -169,13 +202,18 @@ func peelGlobalFlags(args []string) (globalFlags, []string, error) {
 	envOperator, _ := os.LookupEnv("OCTOCOMPOSE_OPERATOR")
 	envProjectDir, _ := os.LookupEnv("OCTOCOMPOSE_PROJECT_DIRECTORY")
 	envProgress := firstEnv("OCTOCOMPOSE_PROGRESS", "INCUS_COMPOSE_PROGRESS", "COMPOSE_PROGRESS")
-	flags := globalFlags{
+	return peelFlags(args, globalFlags{
 		target:     strings.TrimSpace(envTarget),
 		operator:   strings.TrimSpace(envOperator),
 		projectDir: strings.TrimSpace(envProjectDir),
 		progress:   envProgress,
-	}
+	})
+}
 
+// peelFlags peels leading global flags from args into flags, which carries any
+// values already established: the environment for the root pass, empty for the
+// pass after "octo" so the environment is not applied twice.
+func peelFlags(args []string, flags globalFlags) (globalFlags, []string, error) {
 	i := 0
 	for i < len(args) {
 		arg := args[i]
@@ -221,6 +259,36 @@ func peelGlobalFlags(args []string) (globalFlags, []string, error) {
 	}
 
 	return flags, nil, nil
+}
+
+// mergeGlobalFlags merges the flags peeled after "octo" into the ones peeled
+// before it, with the same rules mergeOctoFlags applies between leading flags
+// and subcommand flags: a value given after "octo" wins, and two different
+// explicit values conflict.
+func mergeGlobalFlags(pre, post globalFlags) (globalFlags, error) {
+	merged := pre
+	if post.target != "" {
+		if pre.targetExplicit && pre.target != post.target {
+			return merged, fmt.Errorf("%w: conflicting --target values %q and %q", octo.ErrConflictingTarget, pre.target, post.target)
+		}
+		merged.target = post.target
+		merged.targetExplicit = true
+	}
+	if post.operator != "" {
+		if pre.operatorExplicit && pre.operator != post.operator {
+			return merged, fmt.Errorf("%w: conflicting --operator values %q and %q", octo.ErrConflictingOperator, pre.operator, post.operator)
+		}
+		merged.operator = post.operator
+		merged.operatorExplicit = true
+	}
+	if post.progress != "" {
+		merged.progress = post.progress
+		merged.progressExplicit = true
+	}
+	if post.projectDir != "" {
+		merged.projectDir = post.projectDir
+	}
+	return merged, nil
 }
 
 func firstEnv(names ...string) string {
@@ -304,6 +372,10 @@ below and never reaches the engine. Everything else - including top-level
 --help/--version and any flags after the subcommand - is forwarded verbatim to
 the selected Compose engine (to pass an engine flag spelled like a global
 option, put it after the subcommand: octoctl up --target x).
+
+"octoctl octo" takes the same leading global options after octo and answers
+--version/-v/version with the octoctl version line, so the management CLI can
+be aliased: alias octo='octoctl octo'.
 
 OctoCompose commands:
   octoctl octo init [<chart-ref> [dir]]     Initialize a deployment from a chart, or add a target

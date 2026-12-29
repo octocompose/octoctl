@@ -13,6 +13,7 @@ import (
 
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/operator"
+	"github.com/octocompose/octoctl/internal/shared"
 )
 
 // shellCompletionFlag is the marker urfave/cli appends to the command line
@@ -35,6 +36,31 @@ func completedWord(args []string) string {
 
 // complete answers a completion request without touching the engine.
 func complete(ctx context.Context, eng *octo.Engine, flags globalFlags, rest []string, peelErr error) error {
+	if peelErr == nil && len(rest) > 0 && rest[0] == "octo" {
+		// The line continues past "octo": peel its leading global flags too,
+		// so a value completed there (octo -P <TAB>) is answered and the
+		// working directory follows a -P given after octo.
+		post, rest2, postErr := peelFlags(rest[1:], globalFlags{})
+		if post.projectDir != "" {
+			dir := shared.ResolvePath(eng.Cwd, post.projectDir)
+			info, statErr := os.Stat(dir) //nolint:gosec // -P is user-supplied by design; the stat is its validation
+			if statErr != nil || !info.IsDir() {
+				return nil //nolint:nilerr // a completion answer stays silent on a bad -P
+			}
+			eng.Cwd = dir
+		}
+		if postErr == nil {
+			merged, mergeErr := mergeGlobalFlags(flags, post)
+			if mergeErr == nil {
+				return runOctoCLI(ctx, eng, merged, append([]string{"octo"}, rest2...))
+			}
+			return nil //nolint:nilerr // a completion answer does not report conflicts
+		}
+		// The line stops at a flag after "octo" whose value is completed; the
+		// peel error is the completion signal, not a failure to report.
+		completeValue(eng, completedWord(eng.Args))
+		return nil //nolint:nilerr // the peel error is the completion signal
+	}
 	if peelErr == nil {
 		return runOctoCLI(ctx, eng, flags, rest)
 	}
@@ -94,6 +120,24 @@ func completeCommand(eng *octo.Engine) cli.ShellCompleteFunc {
 			if slices.Contains(f.Names(), name) {
 				completeValue(eng, word)
 				return
+			}
+		}
+		if cmd.Name == "octo" {
+			// The global flags the root pipeline peels after "octo" are not
+			// urfave flags, so offer them where they are valid: completing on
+			// the octo command itself, in the same token:description format.
+			// "version" is answered there as well, not by a subcommand.
+			candidates := []string{"version:Print the octoctl version line"}
+			if strings.HasPrefix(word, "-") {
+				candidates = []string{
+					"--project-directory:Specify an alternate working directory",
+					"--version:Print the octoctl version line",
+				}
+			}
+			for _, cand := range candidates {
+				if strings.HasPrefix(cand, word) {
+					_, _ = fmt.Fprintln(eng.Out, cand)
+				}
 			}
 		}
 		cli.DefaultCompleteWithFlags(ctx, cmd)

@@ -99,6 +99,29 @@ func TestCompletion(t *testing.T) {
 	// An invalid -P keeps a TAB silent; a real run reports the same error.
 	require.Empty(t, runCmd("-P", "does-not-exist", "-t", "--generate-shell-completion"))
 
+	// The global flags peeled after "octo" complete there too: -P values are
+	// directories of the (possibly redirected) working directory, target
+	// values still answer, and a bad -P after octo stays silent.
+	require.Equal(t, "octocompose/\nsub/\n", runCmd("octo", "-P", "--generate-shell-completion"))
+	require.Equal(t, "octocompose/\nsub/\n", runCmd("octo", "--project-directory", "--generate-shell-completion"))
+	require.Equal(t, targets, runCmd("octo", "-t", "--generate-shell-completion"))
+	require.Equal(t, "dev@incus\nother@podman\n",
+		runCmd("octo", "-P", "sub", "-t", "--generate-shell-completion"))
+	require.Empty(t, runCmd("octo", "-P", "does-not-exist", "-t", "--generate-shell-completion"))
+
+	// The post-octo global flag names are offered on the octo command, and
+	// "version" as a positional there; after a command group they are not.
+	// Short flag names are not completed, matching urfave's own flags.
+	out = runCmd("octo", "--p", "--generate-shell-completion")
+	require.Contains(t, out, "--project-directory")
+	out = runCmd("octo", "--v", "--generate-shell-completion")
+	require.Contains(t, out, "--version")
+	out = runCmd("octo", "vers", "--generate-shell-completion")
+	require.Contains(t, out, "version")
+	require.Contains(t, out, "verify")
+	out = runCmd("octo", "config", "--p", "--generate-shell-completion")
+	require.NotContains(t, out, "--project-directory")
+
 	// A command completes the values of the flags it accepts.
 	require.Equal(t, targets, runCmd("octo", "config", "-t", "--generate-shell-completion"))
 	require.Equal(t, operators, runCmd("octo", "config", "-o", "--generate-shell-completion"))
