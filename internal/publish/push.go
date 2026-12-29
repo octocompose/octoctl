@@ -122,7 +122,15 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		return err
 	}
 
-	fingerprint, err := verifyLocalSigningKeyTrusted(repoRoot)
+	// The publish commit stages only gitPath on a clone reset to HEAD, so its
+	// commit type follows from that one path: history, unless it lands under
+	// the signing/ store or on _acl (store edit).
+	role := "signer"
+	storeDir := shared.PrefixPath(modPrefix, shared.SigningDir)
+	if gitPath == storeDir || strings.HasPrefix(gitPath, storeDir+"/") || gitPath == shared.PrefixPath(modPrefix, shared.ACLFile) {
+		role = "maintainer"
+	}
+	fingerprint, err := verifyLocalSigningKeyTrusted(repoRoot, role)
 	if err != nil {
 		return err
 	}
@@ -303,7 +311,9 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 	return nil
 }
 
-func verifyLocalSigningKeyTrusted(repoRoot string) (string, error) {
+// verifyLocalSigningKeyTrusted returns the fingerprint of the repo's
+// user.signingkey when it holds an active entry for every role in roles.
+func verifyLocalSigningKeyTrusted(repoRoot string, roles ...string) (string, error) {
 	cfg := octogit.Config{Dir: repoRoot}
 	keys, err := octogit.LoadKeysWorktree(cfg)
 	if err != nil {
@@ -313,10 +323,10 @@ func verifyLocalSigningKeyTrusted(repoRoot string) (string, error) {
 		return "", fmt.Errorf("%w in %s", octogit.ErrNoKeys, filepath.Join(repoRoot, shared.SigningDir))
 	}
 
-	return verifyLocalSigningKey(repoRoot, keys)
+	return verifyLocalSigningKey(repoRoot, keys, roles...)
 }
 
-func verifyLocalSigningKey(repoDir string, keys []octogit.Key) (string, error) {
+func verifyLocalSigningKey(repoDir string, keys []octogit.Key, roles ...string) (string, error) {
 	signingKey, err := octogit.ConfigValue(repoDir, "user.signingkey")
 	if err != nil {
 		return "", err
@@ -332,16 +342,42 @@ func verifyLocalSigningKey(repoDir string, keys []octogit.Key) (string, error) {
 	}
 	localFP := ssh.FingerprintSHA256(pubKey)
 
+	var listed bool
 	for _, k := range keys {
 		if k.Fingerprint == localFP {
-			if k.Revoked(time.Now()) {
-				return "", fmt.Errorf("%w: local signing key %s is revoked", octogit.ErrRevokedSigner, localFP)
-			}
-			return localFP, nil
+			listed = true
+			break
 		}
 	}
+	if !listed {
+		return "", fmt.Errorf("%w: local signing key %s is not listed in signing/", octogit.ErrUntrustedSigner, localFP)
+	}
 
-	return "", fmt.Errorf("%w: local signing key %s is not listed in signing/", octogit.ErrUntrustedSigner, localFP)
+	for _, role := range roles {
+		var roleListed, active bool
+		for _, k := range keys {
+			if k.Fingerprint != localFP || k.Role != role {
+				continue
+			}
+			roleListed = true
+			if !k.Revoked(time.Now()) {
+				active = true
+				break
+			}
+		}
+		if active {
+			continue
+		}
+		if roleListed {
+			return "", fmt.Errorf("%w: local signing key %s is revoked", octogit.ErrRevokedSigner, localFP)
+		}
+		if role == "maintainer" {
+			return "", fmt.Errorf("%w: local signing key %s has no maintainer entry", octogit.ErrUnauthorizedStoreEdit, localFP)
+		}
+		return "", fmt.Errorf("%w: local signing key %s has no signer entry", octogit.ErrUnauthorizedCommit, localFP)
+	}
+
+	return localFP, nil
 }
 
 // pushBucket is one partition of the pending changes: the repo-wide bucket
@@ -434,7 +470,31 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 			return fmt.Errorf("validating %s: %w", verDir, err)
 		}
 	}
-	fingerprint, err := verifyLocalSigningKeyTrusted(repoRoot)
+	// Each bucket becomes one commit signed by the local key, and the chain
+	// rule requires one role per commit: signer for history commits,
+	// maintainer for store edits. App buckets are always history; the global
+	// bucket is a store edit exactly when it carries signing/ or _acl paths
+	// (any non-store paths ride along in that same commit).
+	var roles []string
+	var storeTouched, appTouched, otherTouched bool
+	for _, p := range changed {
+		parts := strings.SplitN(p, "/", 3)
+		switch {
+		case p == shared.SigningDir || strings.HasPrefix(p, shared.SigningDir+"/") || p == shared.ACLFile:
+			storeTouched = true
+		case len(parts) == 3 && parts[0] == shared.AppsDir:
+			appTouched = true
+		default:
+			otherTouched = true
+		}
+	}
+	if appTouched || (otherTouched && !storeTouched) {
+		roles = append(roles, "signer")
+	}
+	if storeTouched {
+		roles = append(roles, "maintainer")
+	}
+	fingerprint, err := verifyLocalSigningKeyTrusted(repoRoot, roles...)
 	if err != nil {
 		return err
 	}

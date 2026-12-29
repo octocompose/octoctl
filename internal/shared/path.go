@@ -22,6 +22,7 @@ const (
 	PackagesDir = "packages"
 
 	SigningDir          = "signing"
+	ACLFile             = "_acl"
 	CueModDir           = "cue.mod"
 	PublishBranchPrefix = "octo/"
 	ModuleRootPrefix    = "octo"

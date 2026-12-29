@@ -60,7 +60,7 @@ func setupMergeFixture(t *testing.T) mergeTestFixture {
 	testutil.RunGit(t, maintRepo, "config", "gpg.format", "ssh")
 	testutil.RunGit(t, maintRepo, "config", "user.signingkey", maintPriv)
 	testutil.RunGit(t, maintRepo, "remote", "add", "origin", bareOrigin)
-	testutil.WriteSigningKey(t, maintRepo, "maintainer", maintPub)
+	testutil.WriteDualSigningKey(t, maintRepo, maintPub)
 
 	// Bootstrap existing released apps on main: flat apps/myapp/v1.0.0/r1 and
 	// nested apps/vendor/demo/v1.0.0/r1.
@@ -626,7 +626,7 @@ func TestOctoChartMergeDryRunAndSignersWarning(t *testing.T) {
 	aliceFingerprint := testutil.PubKeyFingerprint(t, newMaintPub)
 
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-signer", "origin/main")
-	testutil.WriteSigningKey(t, f.contribRepo, "maintainer", newMaintPub)
+	testutil.WriteDualSigningKey(t, f.contribRepo, newMaintPub)
 	testutil.RunGit(t, f.contribRepo, "add", "signing")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "chore(signing): add alice")
 	pushPRBranch(t, f.contribRepo, 6, "pr-signer")

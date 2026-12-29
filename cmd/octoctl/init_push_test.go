@@ -59,7 +59,7 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	testutil.RunGit(t, repoDir, "config", "gpg.format", "ssh")
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
 	testutil.RunGit(t, repoDir, "remote", "add", "origin", bareOrigin)
-	testutil.WriteSigningKey(t, repoDir, "maintainer", pubLine)
+	testutil.WriteDualSigningKey(t, repoDir, pubLine)
 	testutil.RunGit(t, repoDir, "add", "cue.mod", "signing")
 	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap repo")
 	testutil.RunGit(t, repoDir, "push", "-u", "origin", "main")
@@ -148,7 +148,7 @@ func TestUserInitRemoteSignedChartYAMLAndCUE(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
 		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	testutil.WriteSigningKey(t, mirrorDir, "maintainer", pubLine)
+	testutil.WriteDualSigningKey(t, mirrorDir, pubLine)
 
 	chartVerDir := filepath.Join(mirrorDir, "apps", "demo", "v1.0.0", "r1")
 	require.NoError(t, os.MkdirAll(chartVerDir, 0o750))
@@ -1213,7 +1213,7 @@ func TestVendorOctoDirLifecycle(t *testing.T) {
 	require.FileExists(t, filepath.Join(repoDir, "README.md"))
 
 	// 2. Commit module root + signers (not the chart version), push to origin.
-	testutil.WriteSigningKey(t, octoDir, "maintainer", pubLine)
+	testutil.WriteDualSigningKey(t, octoDir, pubLine)
 	testutil.RunGit(t, repoDir, "add", "README.md", "octo/cue.mod", "octo/signing")
 	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap vendor repo")
 	testutil.RunGit(t, repoDir, "push", "-u", "origin", "main")

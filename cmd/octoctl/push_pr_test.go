@@ -17,6 +17,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/publish"
 	"github.com/octocompose/octoctl/internal/testutil"
@@ -134,7 +136,7 @@ func setupPushForgeTest(t *testing.T, api *fakeForgeAPI) (runOcto func(cwd strin
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
 	testutil.RunGit(t, repoDir, "remote", "add", "origin", "https://forge.test/acme/charts.git")
 	testutil.RunGit(t, repoDir, "config", "url."+bareOrigin+".insteadOf", "https://forge.test/acme/charts.git")
-	testutil.WriteSigningKey(t, repoDir, "maintainer", pubLine)
+	testutil.WriteDualSigningKey(t, repoDir, pubLine)
 	testutil.RunGit(t, repoDir, "add", "cue.mod", "signing")
 	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap repo")
 	testutil.RunGit(t, repoDir, "push", "-u", "origin", "main")
@@ -311,7 +313,7 @@ func setupMonorepoForgeTest(t *testing.T, api *fakeForgeAPI) (runOcto func(cwd s
 	testutil.RunGit(t, repoDir, "config", "user.signingkey", privPath)
 	testutil.RunGit(t, repoDir, "remote", "add", "origin", "https://forge.test/acme/charts.git")
 	testutil.RunGit(t, repoDir, "config", "url."+bareOrigin+".insteadOf", "https://forge.test/acme/charts.git")
-	testutil.WriteSigningKey(t, repoDir, "maintainer", pubLine)
+	testutil.WriteDualSigningKey(t, repoDir, pubLine)
 	testutil.RunGit(t, repoDir, "add", "cue.mod", "signing", "apps")
 	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "chore: bootstrap repo")
 	testutil.RunGit(t, repoDir, "push", "-u", "origin", "main")
@@ -451,4 +453,86 @@ func TestChartPushMonorepoScopedDir(t *testing.T) {
 	require.Contains(t, out, "bucket app:alpha:")
 	require.NotContains(t, out, "bucket app:beta:")
 	require.NotContains(t, out, "bucket global:")
+}
+
+// TestChartPushRolePrechecks covers the signing-role pre-checks end to end:
+// the local key must hold an active entry of the role each pending commit
+// requires - signer for history commits, maintainer for store edits - derived
+// from the pending paths. Role stripping is uncommitted: the pre-checks read
+// the working-tree store, and a single-dir push stages only its version dir.
+func TestChartPushRolePrechecks(t *testing.T) {
+	stripRole := func(t *testing.T, repoDir string, role string) {
+		t.Helper()
+		require.NoError(t, os.RemoveAll(filepath.Join(repoDir, "signing", role)))
+	}
+	initChart := func(t *testing.T, runOcto func(cwd string, args ...string) (string, error), repoDir string) string {
+		t.Helper()
+		v1r1 := filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r1")
+		_, err := runOcto(repoDir, "chart", "init", v1r1)
+		require.NoError(t, err)
+		return v1r1
+	}
+	// commitPushChart lands a chart on origin main so the only pending change
+	// afterwards is the role strip; pushAll vets the module before the key
+	// check, so the module needs a committed chart package.
+	commitPushChart := func(t *testing.T, runOcto func(cwd string, args ...string) (string, error), repoDir string) {
+		t.Helper()
+		initChart(t, runOcto, repoDir)
+		testutil.RunGit(t, repoDir, "add", "-A")
+		testutil.RunGit(t, repoDir, "commit", "-S", "-m", "release myapp v1.0.0/r1")
+		testutil.RunGit(t, repoDir, "push", "origin", "main")
+	}
+
+	t.Run("maintainer-only key cannot push a chart (history needs signer)", func(t *testing.T) {
+		runOcto, repoDir, _ := setupPushForgeTest(t, &fakeForgeAPI{})
+		stripRole(t, repoDir, "signer")
+		v1r1 := initChart(t, runOcto, repoDir)
+		_, err := runOcto(repoDir, "chart", "push", "--dry-run", v1r1)
+		require.ErrorIs(t, err, octogit.ErrUnauthorizedCommit)
+	})
+
+	t.Run("signer-only key can push a chart", func(t *testing.T) {
+		runOcto, repoDir, _ := setupPushForgeTest(t, &fakeForgeAPI{})
+		stripRole(t, repoDir, "maintainer")
+		v1r1 := initChart(t, runOcto, repoDir)
+		out, err := runOcto(repoDir, "chart", "push", "--dry-run", v1r1)
+		require.NoError(t, err)
+		require.Contains(t, out, "dry-run ok")
+	})
+
+	t.Run("signer-only key cannot push a store edit (key change needs maintainer)", func(t *testing.T) {
+		runOcto, repoDir, _ := setupPushForgeTest(t, &fakeForgeAPI{})
+		commitPushChart(t, runOcto, repoDir)
+		// The stripped maintainer/ dir is itself a pending signing/ change.
+		stripRole(t, repoDir, "maintainer")
+		_, err := runOcto(repoDir, "chart", "push", "--dry-run", repoDir)
+		require.ErrorIs(t, err, octogit.ErrUnauthorizedStoreEdit)
+	})
+
+	t.Run("maintainer-only key can push a store-only change", func(t *testing.T) {
+		runOcto, repoDir, _ := setupPushForgeTest(t, &fakeForgeAPI{})
+		commitPushChart(t, runOcto, repoDir)
+		// Pending change is only the stripped signer/ dir: one store-edit commit.
+		stripRole(t, repoDir, "signer")
+		out, err := runOcto(repoDir, "chart", "push", "--dry-run", repoDir)
+		require.NoError(t, err)
+		require.Contains(t, out, "dry-run ok")
+	})
+
+	t.Run("maintainer-only key cannot push mixed chart and key changes", func(t *testing.T) {
+		runOcto, repoDir, _ := setupPushForgeTest(t, &fakeForgeAPI{})
+		stripRole(t, repoDir, "signer")
+		initChart(t, runOcto, repoDir)
+		// Pending: apps/ (app bucket, history) + signing/ deletion (global, store edit).
+		_, err := runOcto(repoDir, "chart", "push", "--dry-run", repoDir)
+		require.ErrorIs(t, err, octogit.ErrUnauthorizedCommit)
+	})
+
+	t.Run("dual key pushes mixed changes", func(t *testing.T) {
+		runOcto, repoDir, _ := setupPushForgeTest(t, &fakeForgeAPI{})
+		initChart(t, runOcto, repoDir)
+		out, err := runOcto(repoDir, "chart", "push", "--dry-run", repoDir)
+		require.NoError(t, err)
+		require.Contains(t, out, "dry-run ok")
+	})
 }

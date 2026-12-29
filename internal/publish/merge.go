@@ -316,7 +316,21 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 
 	// Step 5: pre-push validation (signing key, immutability, CUE, package pointers, signers).
 	if strategy != "ff" {
-		_, err = verifyLocalSigningKey(workDir, baseKeys)
+		// The merge commit carries the whole PR diff as one commit, so one
+		// role: maintainer when the diff touches signing/ or _acl (store
+		// edit), signer otherwise.
+		role := "signer"
+		for _, p := range []string{shared.SigningDir, shared.ACLFile} {
+			entries, dentErr := diffMergeEntries(ctx, workDir, baseSHA, stagedRev, strategy == "ff", shared.PrefixPath(modPrefix, p))
+			if dentErr != nil {
+				return dentErr
+			}
+			if len(entries) > 0 {
+				role = "maintainer"
+				break
+			}
+		}
+		_, err = verifyLocalSigningKey(workDir, baseKeys, role)
 		if err != nil {
 			return err
 		}

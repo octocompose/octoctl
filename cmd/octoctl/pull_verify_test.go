@@ -39,7 +39,7 @@ func setupSignedChartsRemote(t *testing.T) (string, string, string) {
 	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "cue.mod", "module.cue"),
 		[]byte("module: \"example.com/team/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	testutil.WriteSigningKey(t, repoDir, "maintainer", pubLine)
+	testutil.WriteDualSigningKey(t, repoDir, pubLine)
 
 	commitChartVersion(t, repoDir, "apps", "demo", "v1.0.0", "r1", "1.0.0")
 	testutil.RunGit(t, repoDir, "add", "-A")
@@ -153,8 +153,8 @@ func TestOctoPullAndVerify(t *testing.T) {
 	standaloneCache := t.TempDir()
 	_, errOut, err := runOctoPlain(t, t.TempDir(), globalCfg, "verify", "--progress", "plain", "--repo", testChartsRepo, "--cache-dir", standaloneCache)
 	require.NoError(t, err)
-	require.Contains(t, errOut, "refs 2 refs verified, 1 active key(s)")
-	require.Contains(t, errOut, "tip "+rev2[:12]+" (main) signed by maintainer/")
+	require.Contains(t, errOut, "refs 2 refs verified, 2 active key(s)")
+	require.Contains(t, errOut, "tip "+rev2[:12]+" (main) signed by signer/")
 	require.Contains(t, errOut, fp)
 	require.Contains(t, errOut, "charts 2 valid")
 
@@ -269,7 +269,7 @@ func TestOctoVerifyRepoWholeRepo(t *testing.T) {
 	cacheDir := t.TempDir()
 	_, errOut, err := runOctoPlain(t, t.TempDir(), globalCfg, "verify", "--progress", "plain", "--repo", testChartsRepo, "--cache-dir", cacheDir)
 	require.NoError(t, err)
-	require.Contains(t, errOut, "refs 4 refs verified, 1 active key(s)")
+	require.Contains(t, errOut, "refs 4 refs verified, 2 active key(s)")
 	require.Contains(t, errOut, "tip ")
 	require.Contains(t, errOut, "charts 1 valid")
 

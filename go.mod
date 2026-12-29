@@ -10,7 +10,7 @@ require (
 	github.com/creativeprojects/go-selfupdate v1.7.2
 	github.com/gofrs/flock v0.13.2
 	github.com/google/uuid v1.6.0
-	github.com/octocompose/octo v0.0.0-20261229000932-f757be6e7c07
+	github.com/octocompose/octo v0.0.0-20261229015025-3b13d72c7f43
 	github.com/stretchr/testify v1.12.1
 	github.com/urfave/cli/v3 v3.16.1
 	go.yaml.in/yaml/v3 v3.0.6

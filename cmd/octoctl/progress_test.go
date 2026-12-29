@@ -159,7 +159,7 @@ services: web: image: "docker.io/library/nginx:1.27"
 		require.NoError(t, err)
 		require.Empty(t, out)
 		require.Contains(t, errOut, "refs refs/heads/main")
-		require.Contains(t, errOut, "refs 2 refs verified, 1 active key(s)")
+		require.Contains(t, errOut, "refs 2 refs verified, 2 active key(s)")
 		require.Contains(t, errOut, "module Vetting CUE module")
 		require.Contains(t, errOut, "module Clean")
 		require.Contains(t, errOut, "charts apps/demo/v1.0.0/r1")

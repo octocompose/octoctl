@@ -111,7 +111,9 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 	}
 
 	if !opts.NoCommit {
-		localFP, keyErr := verifyLocalSigningKeyTrusted(modRoot)
+		// The revocation commit writes an expiry under signing/: a store edit,
+		// so the chain rule requires a maintainer-role key.
+		localFP, keyErr := verifyLocalSigningKeyTrusted(modRoot, "maintainer")
 		if keyErr != nil {
 			return keyErr
 		}
