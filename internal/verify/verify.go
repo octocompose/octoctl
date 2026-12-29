@@ -138,14 +138,25 @@ func LocalDir(eng *octo.Engine, dir string) error {
 
 	verifyOK = true
 	prog.Done(true)
-	_, err = fmt.Fprintf(eng.Out, "%s: module vets clean, %d chart versions valid, %d package versions valid\n", dir, len(versionDirs), libVersions)
-	return err
+	return nil
 }
 
 // RemoteRepo syncs an arbitrary chart repo into the cache (all refs, with tags),
 // verifies every ref from genesis (matching the old VerifyRepoAll semantics),
-// then CUE-validates every chart version at the default-branch tip.
+// then vets the module and CUE-validates every chart version at the
+// default-branch tip. Progress events mirror LocalDir: refs phase first, then
+// module, charts, packages.
 func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo string, repoRewrites map[string]string) error {
+	prog := eng.Progress
+	if prog == nil {
+		prog = progress.Quiet(eng.Err)
+	}
+	prog.Start(ctx, "verify")
+	verifyOK := false
+	defer func() {
+		prog.Done(verifyOK)
+	}()
+
 	cloneURL := shared.ResolveCloneURL(repo, repoRewrites)
 	repoDir, branch, headRev, err := octogit.SyncWithTags(ctx, cacheDir, repo, cloneURL, "")
 	if err != nil {
@@ -167,9 +178,11 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 
 	var tipResult octogit.Result
 	verifiedRefs := 0
-	for _, ref := range refs {
+	for i, ref := range refs {
+		prog.On(progress.Event{ID: "refs", Text: ref, Status: progress.Working, Current: int64(i), Total: int64(len(refs))})
 		res, err := octogit.Verify(ctx, cfg, "", ref)
 		if err != nil {
+			prog.On(progress.Event{ID: "refs", Text: ref + " failed", Status: progress.Error})
 			return fmt.Errorf("verifying %s ref %s: %w", repo, ref, err)
 		}
 		verifiedRefs++
@@ -180,8 +193,10 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 
 	// If the default branch wasn't in the ref list, verify it explicitly.
 	if tipResult.Commit.SHA == "" {
+		prog.On(progress.Event{ID: "refs", Text: shared.ShortRev(headRev), Status: progress.Working})
 		res, err := octogit.Verify(ctx, cfg, "", headRev)
 		if err != nil {
+			prog.On(progress.Event{ID: "refs", Text: shared.ShortRev(headRev) + " failed", Status: progress.Error})
 			return fmt.Errorf("verifying %s@%s: %w", repo, shared.ShortRev(headRev), err)
 		}
 		tipResult = res
@@ -189,53 +204,55 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 	}
 
 	activeKeys := tipResult.Keys.Active(tipResult.Commit.CommitterTime)
+	prog.On(progress.Event{ID: "refs", Text: fmt.Sprintf("%d refs verified, %d active key(s)", verifiedRefs, len(activeKeys)), Status: progress.Done, Current: int64(verifiedRefs), Total: int64(verifiedRefs)})
 
-	_, err = fmt.Fprintf(eng.Out, "%s: %d refs verified, %d active key(s), tip %s (%s) signed by %s/%s %s\n",
-		repo, verifiedRefs, len(activeKeys), shared.ShortRev(headRev), branch, tipResult.Commit.Role, tipResult.Commit.UUID, tipResult.Commit.Fingerprint)
+	err = octogit.Checkout(ctx, repoDir, headRev)
 	if err != nil {
 		return err
 	}
+
+	// Phase order and event vocabulary mirror LocalDir (module, charts,
+	// packages); the whole-module vet runs first because cross-package imports
+	// are not covered by the per-version checks.
+	moduleRoot := filepath.Join(repoDir, filepath.FromSlash(modPrefix))
+	prog.On(progress.Event{ID: "module", Text: "Vetting CUE module", Status: progress.Working})
+	err = render.VetModule(moduleRoot)
+	if err != nil {
+		prog.On(progress.Event{ID: "module", Text: "Failed", Status: progress.Error})
+		return fmt.Errorf("vetting module at %s: %w", shared.ShortRev(headRev), err)
+	}
+	prog.On(progress.Event{ID: "module", Text: "Clean", Status: progress.Done})
 
 	versionDirs, err := chartVersionDirsAt(ctx, repoDir, headRev, modPrefix)
 	if err != nil {
 		return err
 	}
-	err = octogit.Checkout(ctx, repoDir, headRev)
-	if err != nil {
-		return err
-	}
-	for _, dir := range versionDirs {
+	for i, dir := range versionDirs {
+		prog.On(progress.Event{ID: "charts", Text: dir, Status: progress.Working, Current: int64(i), Total: int64(len(versionDirs))})
 		err = render.ValidateChartDir(filepath.Join(repoDir, filepath.FromSlash(dir)), eng.RuntimeExtensions)
 		if err != nil {
+			prog.On(progress.Event{ID: "charts", Text: dir + " failed", Status: progress.Error})
 			return fmt.Errorf("chart version %s at %s: %w", dir, shared.ShortRev(headRev), err)
 		}
 	}
-
-	_, err = fmt.Fprintf(eng.Out, "%d chart versions valid at %s\n", len(versionDirs), shared.ShortRev(headRev))
-	if err != nil {
-		return err
+	if len(versionDirs) > 0 {
+		prog.On(progress.Event{ID: "charts", Text: fmt.Sprintf("%d valid", len(versionDirs)), Status: progress.Done, Current: int64(len(versionDirs)), Total: int64(len(versionDirs))})
 	}
 
-	libVersions, err := render.ValidatePackages(filepath.Join(repoDir, filepath.FromSlash(modPrefix)), eng.RuntimeExtensions)
+	prog.On(progress.Event{ID: "packages", Text: "Validating packages", Status: progress.Working})
+	libVersions, err := render.ValidatePackages(moduleRoot, eng.RuntimeExtensions)
 	if err != nil {
+		prog.On(progress.Event{ID: "packages", Text: "Failed", Status: progress.Error})
 		return fmt.Errorf("validating packages at %s: %w", shared.ShortRev(headRev), err)
 	}
+	prog.On(progress.Event{ID: "packages", Text: fmt.Sprintf("%d valid", libVersions), Status: progress.Done})
 
-	_, err = fmt.Fprintf(eng.Out, "%d package versions valid at %s\n", libVersions, shared.ShortRev(headRev))
-	if err != nil {
-		return err
-	}
+	verifyOK = true
+	prog.Print(progress.LevelInfo, fmt.Sprintf("tip %s (%s) signed by %s/%s %s\n",
+		shared.ShortRev(headRev), branch, tipResult.Commit.Role, tipResult.Commit.UUID, tipResult.Commit.Fingerprint))
+	prog.Done(true)
 
-	// Whole-module vet at the tip: cross-package imports are not covered by
-	// the per-version checks above.
-	moduleRoot := filepath.Join(repoDir, filepath.FromSlash(modPrefix))
-	err = render.VetModule(moduleRoot)
-	if err != nil {
-		return fmt.Errorf("vetting module at %s: %w", shared.ShortRev(headRev), err)
-	}
-
-	_, err = fmt.Fprintf(eng.Out, "module vets clean at %s\n", shared.ShortRev(headRev))
-	return err
+	return nil
 }
 
 // chartVersionDirsAt lists every <semver>/r<N> chart version dir under apps/ at rev,

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -24,7 +25,7 @@ func verifyCommand(eng *octo.Engine) *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:  "repo",
-				Usage: "Chart repository (<host>/<owner>/<repo>): only this pinned source, or the repo to verify standalone",
+				Usage: "Chart repository (<host>/<owner>/<repo> or local path): only this pinned source, or the repo to verify standalone",
 			},
 			&cli.StringFlag{
 				Name:  "dir",
@@ -41,6 +42,9 @@ func verifyCommand(eng *octo.Engine) *cli.Command {
 			if dirFilter != "" {
 				return verify.LocalDir(eng, shared.ResolvePath(eng.Cwd, dirFilter))
 			}
+			if isLocalPathRef(repoFilter) {
+				repoFilter = shared.ResolvePath(eng.Cwd, repoFilter)
+			}
 
 			cacheDir, err := resolveCacheDir(cmd)
 			if err != nil {
@@ -53,4 +57,11 @@ func verifyCommand(eng *octo.Engine) *cli.Command {
 			})
 		},
 	}
+}
+
+// isLocalPathRef reports whether a --repo value names a local directory rather
+// than a <host>/<owner>/<repo> repository: absolute paths and explicit ./ or
+// ../ relative forms. Bare names stay repository references.
+func isLocalPathRef(repo string) bool {
+	return filepath.IsAbs(repo) || strings.HasPrefix(repo, "./") || strings.HasPrefix(repo, "../")
 }

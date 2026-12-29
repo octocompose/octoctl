@@ -14,6 +14,7 @@ import (
 
 	"github.com/octocompose/octoctl/internal/octo"
 	"github.com/octocompose/octoctl/internal/operator"
+	"github.com/octocompose/octoctl/internal/testutil"
 )
 
 func TestProgressFlagForwardingAndModes(t *testing.T) {
@@ -105,12 +106,14 @@ services: web: image: "docker.io/library/nginx:1.27"
 			return out.String(), errBuf.String(), err
 		}
 
-		// Plain via leading flag.
+		// Plain via leading flag. Verify reports through the progress
+		// channel only: stdout stays empty.
 		out, errOut, err := runArgs("--progress=plain", "octo", "verify", "--dir", repoDir)
 		require.NoError(t, err)
-		require.Contains(t, out, "module vets clean")
+		require.Empty(t, out)
 		require.Contains(t, errOut, "module Vetting CUE module")
 		require.Contains(t, errOut, "module Clean")
+		require.Contains(t, errOut, "charts 1 valid")
 
 		// JSON via subcommand flag.
 		_, errOut, err = runArgs("octo", "verify", "--progress", "json", "--dir", repoDir)
@@ -133,6 +136,63 @@ services: web: image: "docker.io/library/nginx:1.27"
 		_, _, err = runArgs("octo", "verify", "--progress", "bogus", "--dir", repoDir)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "unknown --progress mode")
+	})
+
+	t.Run("octo verify --repo emits the same plain progress phases as --dir", func(t *testing.T) {
+		remoteDir, _, pubLine := setupSignedChartsRemote(t)
+		fp := testutil.PubKeyFingerprint(t, pubLine)
+
+		runArgs := func(args ...string) (string, string, error) {
+			var out, errBuf bytes.Buffer
+			eng := octo.NewEngine(t.TempDir(), args)
+			eng.GlobalConfigPath = ""
+			eng.Out = &out
+			eng.Err = &errBuf
+			err := run(context.Background(), eng)
+			return out.String(), errBuf.String(), err
+		}
+
+		// Plain: same phase vocabulary as --dir (module, charts, packages),
+		// plus the refs trust phase first. Verify reports entirely through
+		// the progress channel: stdout stays empty.
+		out, errOut, err := runArgs("--progress=plain", "octo", "verify", "--repo", remoteDir, "--cache-dir", t.TempDir())
+		require.NoError(t, err)
+		require.Empty(t, out)
+		require.Contains(t, errOut, "refs refs/heads/main")
+		require.Contains(t, errOut, "refs 2 refs verified, 1 active key(s)")
+		require.Contains(t, errOut, "module Vetting CUE module")
+		require.Contains(t, errOut, "module Clean")
+		require.Contains(t, errOut, "charts apps/demo/v1.0.0/r1")
+		require.Contains(t, errOut, "charts 1 valid")
+		require.Contains(t, errOut, "packages Validating packages")
+		require.Contains(t, errOut, "packages 0 valid")
+		require.Contains(t, errOut, "tip ")
+		require.Contains(t, errOut, "signed by maintainer/")
+		require.Contains(t, errOut, fp)
+
+		// JSON: every stderr line is a record - progress events carry
+		// id/status, Print() log lines (the tip record) carry level/message.
+		_, errOut, err = runArgs("octo", "verify", "--progress", "json", "--repo", remoteDir, "--cache-dir", t.TempDir())
+		require.NoError(t, err)
+		lines := strings.Split(strings.TrimSpace(errOut), "\n")
+		require.NotEmpty(t, lines)
+		for _, line := range lines {
+			var rec map[string]any
+			require.NoError(t, json.Unmarshal([]byte(line), &rec))
+			if rec["level"] != nil {
+				require.NotEmpty(t, rec["message"])
+				continue
+			}
+			require.NotEmpty(t, rec["id"])
+			require.NotEmpty(t, rec["status"])
+		}
+		require.Contains(t, errOut, `"level":"info"`)
+
+		// Quiet stays silent everywhere, including the tip line.
+		out, errOut, err = runArgs("octo", "verify", "--progress", "quiet", "--repo", remoteDir, "--cache-dir", t.TempDir())
+		require.NoError(t, err)
+		require.Empty(t, out)
+		require.Empty(t, errOut)
 	})
 
 	t.Run("docker and incus stream --progress=json into octo/progress", func(t *testing.T) {
