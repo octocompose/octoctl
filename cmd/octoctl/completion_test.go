@@ -63,7 +63,7 @@ func TestCompletion(t *testing.T) {
 	// octo completes the management commands (stable subset; self-update is
 	// conditional and help is urfave's addition).
 	out = runCmd("octo", "--generate-shell-completion")
-	for _, name := range []string{"config", "trust", "init", "pull", "verify", "upgrade", "secrets", "chart"} {
+	for _, name := range []string{"config", "trust", "targets", "init", "pull", "verify", "upgrade", "secrets", "chart"} {
 		require.Contains(t, out, name+":")
 	}
 

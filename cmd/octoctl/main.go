@@ -392,6 +392,7 @@ OctoCompose commands:
   octoctl octo trust add <source>          Add a deployment signer key (file, key line, or github:<user>)
   octoctl octo trust remove <signer>       Revoke a deployment signer key (time-bounded expiry)
   octoctl octo trust list                  List the deployment's own signer keys
+  octoctl octo targets                     List the deployment's targets
   octoctl octo chart init [--repo] <dir>    Scaffold a new chart or charts monorepo root
   octoctl octo chart copy <from> [new]      Copy a chart version to a new revision/version
   octoctl octo chart push <dir>             Validate, SSH-sign, push a chart version, open a PR
