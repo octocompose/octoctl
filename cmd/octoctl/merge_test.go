@@ -728,3 +728,56 @@ func TestOctoChartMergeGitHubMetadata(t *testing.T) {
 	// trailer comes from the PR head commit's author.
 	assert.Contains(t, commitBody, "Co-authored-by: External Contrib <contrib@example.com>")
 }
+
+func TestOctoChartMergeStaleBranchAppliesPatchOnTopOfBase(t *testing.T) {
+	f := setupMergeFixture(t)
+
+	// Two PR branches cut from the same origin/main, each adding a different
+	// release: PR 30 adds r2, PR 31 adds r3. This mirrors pushing two charts
+	// back-to-back before the first one is merged.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-r2", "origin/main")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2")
+	pushPRBranch(t, f.contribRepo, 30, "pr-r2")
+
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-r3", "origin/main")
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r3")
+	require.NoError(t, err)
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r3")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r3")
+	pushPRBranch(t, f.contribRepo, 31, "pr-r3")
+
+	// Merge PR 30 first: origin/main gains r2.
+	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "30")
+	require.NoError(t, err)
+	assert.Contains(t, out, "merged PR #30 into origin/main")
+
+	// Merge PR 31, whose branch predates r2. Its r3 patch applies on top of
+	// the current main; staging the PR tree wholesale used to fail here with
+	// an immutability violation on the r2 files.
+	out, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "31")
+	require.NoError(t, err)
+	assert.Contains(t, out, "apps/myapp/v1.0.0/r3")
+	assert.Contains(t, out, "merged PR #31 into origin/main")
+
+	// Origin main holds both releases, and the PR 31 merge commit adds only
+	// r3 on top of the previous main, signed by the maintainer.
+	originHead := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
+	testutil.VerifySignedBy(t, f.bareOrigin, originHead, f.maintFingerprint)
+
+	for _, p := range []string{
+		"apps/myapp/v1.0.0/r1/chart.cue",
+		"apps/myapp/v1.0.0/r2/chart.cue",
+		"apps/myapp/v1.0.0/r3/chart.cue",
+	} {
+		ok, err := octogit.PathExists(context.Background(), f.bareOrigin, originHead, p)
+		require.NoError(t, err)
+		assert.True(t, ok, "origin/main missing %s", p)
+	}
+
+	diff := testutil.RunGit(t, f.bareOrigin, "diff", "--name-status", "refs/heads/main~1", "refs/heads/main")
+	assert.NotContains(t, diff, "v1.0.0/r2")
+	assert.Contains(t, diff, "apps/myapp/v1.0.0/r3/chart.cue")
+}
