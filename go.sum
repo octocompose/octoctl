@@ -113,6 +113,8 @@ github.com/mitchellh/go-wordwrap v1.0.1 h1:TLuKupo69TCn6TQSyGxwI1EblZZEsQ0vMlAFQ
 github.com/mitchellh/go-wordwrap v1.0.1/go.mod h1:R62XHJLzvMFRBbcrT7m7WgmE1eOyTSsCt+hzestvNj0=
 github.com/octocompose/octo v0.0.0-20261229000100-7d5a71186a18 h1:f7a1bpLwEkGYX3DhN2E89mqgm8WSNO7Go4YRz2nfSYU=
 github.com/octocompose/octo v0.0.0-20261229000100-7d5a71186a18/go.mod h1:WvYAyuR+4Ixwl7X6n3w/QmNeGF+WLHwipZre0uXjYbw=
+github.com/octocompose/octo v0.0.0-20261229000932-f757be6e7c07 h1:N07cZAJpAej2Ji2Kx7/bUil/VNREbP7silMQilZygAY=
+github.com/octocompose/octo v0.0.0-20261229000932-f757be6e7c07/go.mod h1:WvYAyuR+4Ixwl7X6n3w/QmNeGF+WLHwipZre0uXjYbw=
 github.com/opencontainers/go-digest v1.0.1-0.20261015205711-63db54280247 h1:c50vdnxjrjIROnn9BNSSyW0Ip/yb7QTOSB9DCCtfP4s=
 github.com/opencontainers/go-digest v1.0.1-0.20261015205711-63db54280247/go.mod h1:RqnyioA3pIEZMkSbOIcrw32YSgETfn/VrLuEikEdPNU=
 github.com/opencontainers/image-spec v1.1.1 h1:y0fUlFfIZhPF1W537XOLg0/fcx6zcHCJwooC2xJA040=

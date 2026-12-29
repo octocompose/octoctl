@@ -472,7 +472,7 @@ services: opencloud: volumes: [for _, v in _opencloudVolumes {v}]
 _opencloudVolumes: clamav: "clamav-socket:/var/run/clamav"
 ```
 
-- `octo chart push`, `octo chart merge`, and `octo chart version` validate the
+- `octo chart push`, `octo chart merge`, and `octo chart copy` validate the
   base chart, every discovered extension against base, and every key in
   `meta.extensions`.
 
@@ -500,7 +500,7 @@ if list.Contains(octoctl.extensions, "forge") {
   extension names it was built with, and no flag, environment variable or user
   setting changes it.
 - The `*[]` default is required, not stylistic. It keeps the chart valid on its
-  own, so `octo chart push`, `octo verify` and `octo chart version` validate it,
+  own, so `octo chart push`, `octo verify` and `octo chart copy` validate it,
   and an `octoctl` without the name renders the chart without the gated parts.
 - Claiming a name the binary lacks fails with `incompatible list lengths`
   instead of rendering short; claiming one it carries is a match, not an
@@ -632,7 +632,7 @@ channels: {
   released version is a new revision:
 
 ```bash
-octoctl octo chart version packages/library/mariadb/v13.1.2/r1 r2
+octoctl octo chart copy packages/library/mariadb/v13.1.2/r1 r2
 # edit r2/version.cue, then re-point the tags in package.cue
 ```
 
@@ -676,20 +676,20 @@ To create a new packaging revision (`r2`) or a new upstream version
 
 ```bash
 # Packaging fix under the same upstream version
-octoctl octo chart version charts/apps/penpot/v2.19.5/r1 r2
+octoctl octo chart copy charts/apps/penpot/v2.19.5/r1 r2
 
 # New upstream SemVer (also updates appVersion and image version strings)
-octoctl octo chart version charts/apps/penpot/v2.19.5/r2 v2.20.0/r1
+octoctl octo chart copy charts/apps/penpot/v2.19.5/r2 v2.20.0/r1
 ```
 
-Omit the new version and `octo chart version` gathers what goes into it: open
+Omit the new version and `octo chart copy` gathers what goes into it: open
 pull requests publishing the app, local changes under the app directory, and the
 highest upstream SemVer tag of the chart's first service image. It suggests
 `r<N+1>` of the current SemVer, or the upstream tag at `r1` when that tag is
 newer, then prompts for both values:
 
 ```bash
-octoctl octo chart version charts/apps/penpot/v2.19.5/r2
+octoctl octo chart copy charts/apps/penpot/v2.19.5/r2
 ```
 
 Edit the new directory, then validate and publish.

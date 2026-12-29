@@ -70,12 +70,12 @@ func TestAuthorInitAndPushLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "initialized chart myapp (v1.0.0/r1)")
 
-	out, err = runOcto(repoDir, "chart", "version", v1r1, "r2")
+	out, err = runOcto(repoDir, "chart", "copy", v1r1, "r2")
 	require.NoError(t, err)
 	require.Contains(t, out, "v1.0.0/r2")
 	require.FileExists(t, filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r2", "chart.cue"))
 
-	out, err = runOcto(repoDir, "chart", "version", v1r1, "v1.1.0/r1")
+	out, err = runOcto(repoDir, "chart", "copy", v1r1, "v1.1.0/r1")
 	require.NoError(t, err)
 	require.Contains(t, out, "v1.1.0/r1")
 	chartCue, err := os.ReadFile(filepath.Join(repoDir, "apps", "myapp", "v1.1.0", "r1", "chart.cue"))
@@ -1237,7 +1237,7 @@ func TestVendorOctoDirLifecycle(t *testing.T) {
 	require.ErrorIs(t, err, publish.ErrAlreadyPublished)
 
 	// 5. A new version validates and pushes under octo/v1.1.0/r1.
-	_, err = runOcto(repoDir, "chart", "version", v1r1, "v1.1.0/r1")
+	_, err = runOcto(repoDir, "chart", "copy", v1r1, "v1.1.0/r1")
 	require.NoError(t, err)
 	v110r1 := filepath.Join(octoDir, "v1.1.0", "r1")
 	out, err = runOcto(repoDir, "chart", "push", "--dry-run", v110r1)

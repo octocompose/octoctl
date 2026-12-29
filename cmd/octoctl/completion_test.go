@@ -123,14 +123,14 @@ func TestCompletion(t *testing.T) {
 	require.Contains(t, script, "__octoctl_bash_autocomplete_cli")
 	require.Contains(t, script, "_filedir -d")
 	require.Contains(t, script, "__octoctl_complete_dir")
-	require.Contains(t, script, `"chart push"|"chart init"|"chart package"|"chart version"`)
+	require.Contains(t, script, `"chart push"|"chart init"|"chart package"|"chart copy"`)
 	require.Contains(t, script, `"secrets rekey"`)
 
 	zshScript := runCmd("completion", "zsh")
 	require.Contains(t, zshScript, "#compdef octoctl")
 	require.Contains(t, zshScript, "_octoctl_cli")
 	require.Contains(t, zshScript, "_files -/")
-	require.Contains(t, zshScript, `"chart push"|"chart init"|"chart package"|"chart version"`)
+	require.Contains(t, zshScript, `"chart push"|"chart init"|"chart package"|"chart copy"`)
 	require.Contains(t, zshScript, `"secrets rekey"`)
 
 	fishScript := runCmd("completion", "fish")

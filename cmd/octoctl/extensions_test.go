@@ -260,8 +260,8 @@ x-octocompose:
 	require.NoError(t, err)
 	assert.Contains(t, out, "dry-run ok")
 
-	// `octo chart version` copies extensions/ and validates them.
-	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "version", maintAppDir, "r2")
+	// `octo chart copy` copies extensions/ and validates them.
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "copy", maintAppDir, "r2")
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(f.maintRepo, "apps", "cloud", "v1.0.0", "r2", "extensions", "collabora", "collabora.cue"))
 

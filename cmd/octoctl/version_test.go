@@ -95,7 +95,7 @@ func TestChartVersionSmartFindingsAndPrompts(t *testing.T) {
 	// Uncommitted change under apps/demo so the local-changes finding is non-empty.
 	require.NoError(t, os.WriteFile(filepath.Join(fromDir, "extra.txt"), []byte("hi\n"), 0o600))
 
-	out, err := runOcto(repoDir, "v1.0.1\nr1\n", "chart", "version", fromDir)
+	out, err := runOcto(repoDir, "v1.0.1\nr1\n", "chart", "copy", fromDir)
 	require.NoError(t, err)
 	require.Contains(t, out, "open PRs for apps/demo: #12")
 	require.Contains(t, out, "octo/apps/demo/v1.0.1/r1")
@@ -113,7 +113,7 @@ func TestChartVersionSmartNoForgeContinues(t *testing.T) {
 	t.Setenv("OCTOCOMPOSE_FORGE_API", "")
 
 	fromDir := filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1")
-	out, err := runOcto(repoDir, "\n\n", "chart", "version", fromDir)
+	out, err := runOcto(repoDir, "\n\n", "chart", "copy", fromDir)
 	require.NoError(t, err)
 	require.Contains(t, out, "open PRs for apps/demo: unknown")
 	require.Contains(t, out, "local changes under apps/demo: none")
@@ -125,7 +125,7 @@ func TestChartVersionExplicitArgNoPrompts(t *testing.T) {
 	runOcto, repoDir := setupVersionForgeTest(t, nil)
 
 	fromDir := filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1")
-	out, err := runOcto(repoDir, "", "chart", "version", fromDir, "r3")
+	out, err := runOcto(repoDir, "", "chart", "copy", fromDir, "r3")
 	require.NoError(t, err)
 	require.NotContains(t, out, "open PRs for")
 	require.NotContains(t, out, "New version")
@@ -149,7 +149,7 @@ func TestChartVersionUpstreamTagSetsDefault(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(fromDir, "services.cue"), []byte(services), 0o600))
 
 	// Blank answers accept the defaults, which must come from the upstream tag.
-	out, err := runOcto(repoDir, "\n\n", "chart", "version", fromDir)
+	out, err := runOcto(repoDir, "\n\n", "chart", "copy", fromDir)
 	require.NoError(t, err)
 	require.Contains(t, out, "upstream image tag: v2.0.0")
 	require.Contains(t, out, "New version (semver) [v2.0.0]:")
@@ -167,7 +167,7 @@ func TestChartVersionPipedStdinUsesDefaults(t *testing.T) {
 	require.NoError(t, w.Close())
 
 	var out, errBuf bytes.Buffer
-	eng := octo.NewEngine(repoDir, []string{"octo", "chart", "version", filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1")})
+	eng := octo.NewEngine(repoDir, []string{"octo", "chart", "copy", filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1")})
 	eng.GlobalConfigPath = ""
 	eng.In = r
 	eng.Out = &out
@@ -183,7 +183,7 @@ func TestChartVersionShorthandArgSuffixes(t *testing.T) {
 	runOcto, repoDir := setupVersionForgeTest(t, nil)
 
 	fromDir := filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1")
-	out, err := runOcto(repoDir, "", "chart", "version", fromDir, "v2.20")
+	out, err := runOcto(repoDir, "", "chart", "copy", fromDir, "v2.20")
 	require.NoError(t, err)
 	require.Contains(t, out, "created chart version v2.20.0/r1")
 
@@ -199,7 +199,7 @@ func TestChartVersionInteractiveShorthandSuffixes(t *testing.T) {
 	runOcto, repoDir := setupVersionForgeTest(t, nil)
 
 	fromDir := filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1")
-	out, err := runOcto(repoDir, "v1.1\nr1\n", "chart", "version", fromDir)
+	out, err := runOcto(repoDir, "v1.1\nr1\n", "chart", "copy", fromDir)
 	require.NoError(t, err)
 	require.Contains(t, out, "created chart version v1.1.0/r1")
 	require.FileExists(t, filepath.Join(repoDir, "apps", "demo", "v1.1.0", "r1", "chart.cue"))
@@ -220,7 +220,7 @@ func TestChartVersionUpstreamShorthandTagSetsCanonicalDefault(t *testing.T) {
 	services := "package demo\n\nservices: {\n\tapp: {\n\t\timage:   *\"" + regSrv.Listener.Addr().String() + "/library/demo:v1.0.0\" | string\n\t\trestart: *\"always\" | string\n\t\tports:   [\"\\\\(values.port):80\"]\n\t}\n}\n"
 	require.NoError(t, os.WriteFile(filepath.Join(fromDir, "services.cue"), []byte(services), 0o600))
 
-	out, err := runOcto(repoDir, "\n\n", "chart", "version", fromDir)
+	out, err := runOcto(repoDir, "\n\n", "chart", "copy", fromDir)
 	require.NoError(t, err)
 	require.Contains(t, out, "upstream image tag: v2.1")
 	require.Contains(t, out, "New version (semver) [v2.1.0]:")

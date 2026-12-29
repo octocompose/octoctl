@@ -274,7 +274,7 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 		exists, checkErr := target.PathExistsOnBranch(ctx, branch, relDir)
 		if checkErr == nil {
 			if exists {
-				return fmt.Errorf("%w: %s already exists on %s/%s (use `octoctl octo chart version` to bump revision)",
+				return fmt.Errorf("%w: %s already exists on %s/%s (use `octoctl octo chart copy` to bump revision)",
 					ErrAlreadyPublished, relDir, remote, branch)
 			}
 			return nil
@@ -296,7 +296,7 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 		return fmt.Errorf("checking immutability on %s: %w", remoteRef, err)
 	}
 	if exists {
-		return fmt.Errorf("%w: %s already exists on %s/%s (use `octoctl octo chart version` to bump revision)",
+		return fmt.Errorf("%w: %s already exists on %s/%s (use `octoctl octo chart copy` to bump revision)",
 			ErrAlreadyPublished, relDir, remote, branch)
 	}
 

@@ -328,7 +328,7 @@ func TestChartPushMonorepo(t *testing.T) {
 	// Pending changes: library (global), alpha new revision, beta extra file.
 	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "packages", "library"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "packages", "library", "util.cue"), []byte("package library\n\nutil: 1\n"), 0o600))
-	_, err := runOcto(repoDir, "chart", "version", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
+	_, err := runOcto(repoDir, "chart", "copy", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "apps", "beta", "v1.0.0", "r1", "extra.txt"), []byte("hi\n"), 0o600))
 
@@ -399,7 +399,7 @@ func TestChartPushMonorepoNoGlobalChanges(t *testing.T) {
 	api := &fakeForgeAPI{}
 	runOcto, repoDir, _ := setupMonorepoForgeTest(t, api)
 
-	_, err := runOcto(repoDir, "chart", "version", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
+	_, err := runOcto(repoDir, "chart", "copy", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 
 	out, err := runOcto(repoDir, "chart", "push", repoDir)
@@ -417,7 +417,7 @@ func TestChartPushMonorepoRejectsPublishedVersion(t *testing.T) {
 	runOcto, repoDir, bareOrigin := setupMonorepoForgeTest(t, api)
 
 	// Publish alpha v1.0.0/r2 first via the single-dir flow.
-	_, err := runOcto(repoDir, "chart", "version", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
+	_, err := runOcto(repoDir, "chart", "copy", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	_, err = runOcto(repoDir, "chart", "push", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r2"))
 	require.NoError(t, err)
@@ -442,7 +442,7 @@ func TestChartPushMonorepoScopedDir(t *testing.T) {
 	runOcto, repoDir, _ := setupMonorepoForgeTest(t, api)
 
 	// Pending changes in both alpha and beta.
-	_, err := runOcto(repoDir, "chart", "version", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
+	_, err := runOcto(repoDir, "chart", "copy", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "apps", "beta", "v1.0.0", "r1", "extra.txt"), []byte("hi\n"), 0o600))
 

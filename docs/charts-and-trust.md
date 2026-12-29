@@ -105,7 +105,7 @@ charts/
 - **Strict immutability:** Already-released directories under `apps/` and
   package version dirs under `packages/<kind>/<name>/<semver>/r<N>/` are never
   modified - always bump to `r<N+1>` (or a new SemVer) using
-  `octoctl octo chart version`. Enforced by `octo chart push`,
+  `octoctl octo chart copy`. Enforced by `octo chart push`,
   `octo chart merge`, and CI. A package's `package.cue` stays editable: moving a
   tag is a one-line diff there.
 - **Native CUE imports:** Because the repo root is a standard CUE module, apps

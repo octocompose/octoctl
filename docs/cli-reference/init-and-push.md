@@ -110,7 +110,7 @@ directory (or `-P`). It never touches `compose.yaml`/`compose.cue`, `secrets/`,
 | `octoctl octo chart init --repo <dir>`            | Scaffold a charts monorepo root (`cue.mod/module.cue`, `signing/`, `packages/`, `apps/`)                                                                                            |
 | `octoctl octo chart init --vendor <dir>`          | Scaffold a vendor `octo/` module root inside an existing repo (`octo/cue.mod`, `octo/signing/`, `octo/v1.0.0/r1/`)                                                                  |
 | `octoctl octo chart init <dir>`                   | Scaffold a new `<semver>/r<N>` chart directory (`chart.cue`, `config.cue`, `services.cue`, `examples/default/values.yaml`)                                                          |
-| `octoctl octo chart version <from-dir> [new-ver]` | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE; without `new-ver`, report findings and prompt |
+| `octoctl octo chart copy <from-dir> [new-ver]`    | Copy an existing `<semver>/r<N>` dir to a new revision (`r2`) or SemVer (`v2.6.0/r1`), update version strings, and validate with CUE; without `new-ver`, report findings and prompt |
 | `octoctl octo chart package <dir> [--json]`       | Print a package's tag bindings, versions (with variants), and channels; `--json` for scripts                                                                                        |
 
 Use `--module <path>` with `octo chart init` to set the CUE module path
@@ -119,7 +119,7 @@ Use `--module <path>` with `octo chart init` to set the CUE module path
 `user.signingkey`) is used to populate maintainer metadata and the initial
 signer key under `signing/` (under `octo/signing/` with `--vendor`).
 
-Without `<new-ver>`, `octo chart version` first reports, for the app directory
+Without `<new-ver>`, `octo chart copy` first reports, for the app directory
 containing `<from-dir>`: open pull requests whose head branch publishes that app
 (`octo/<app-dir>/...`), local changes under the app directory relative to the
 remote base branch, and the highest SemVer tag of the chart's first service
@@ -163,7 +163,7 @@ Execution steps:
    re-validated against the re-pointed `package.cue` when the PR merges.
 4. Aborts if `<version-dir>` already exists on the remote base branch (checked
    via the forge contents API when the remote maps to a forge, else
-   `git fetch` + `ls-tree`; hinting `octoctl octo chart version`).
+   `git fetch` + `ls-tree`; hinting `octoctl octo chart copy`).
 5. Verifies that `user.signingkey` matches an active key in the repo's
    `signing/` store next to `cue.mod/` (for vendor `octo/` layouts, the module
    path must also equal `<host>/<owner>/<repo>/octo`).

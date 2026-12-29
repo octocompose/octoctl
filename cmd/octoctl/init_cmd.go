@@ -153,9 +153,9 @@ func chartInitCommand(eng *octo.Engine) *cli.Command {
 	}
 }
 
-func chartVersionCommand(eng *octo.Engine) *cli.Command {
+func chartCopyCommand(eng *octo.Engine) *cli.Command {
 	return &cli.Command{
-		Name:      "version",
+		Name:      "copy",
 		Usage:     "Copy an existing <semver>/r<N> chart dir to a new revision or version; without <new-ver> reports open PRs, local changes, and the upstream image tag, then prompts",
 		ArgsUsage: "<from-dir> [new-ver]",
 		Flags: []cli.Flag{
@@ -171,7 +171,7 @@ func chartVersionCommand(eng *octo.Engine) *cli.Command {
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.NArg() < 1 || cmd.NArg() > 2 {
-				return fmt.Errorf("usage: octoctl octo chart version <from-dir> [new-ver]")
+				return fmt.Errorf("usage: octoctl octo chart copy <from-dir> [new-ver]")
 			}
 			return publish.ChartVersion(ctx, eng, publish.VersionOptions{
 				FromDir: shared.ResolvePath(eng.Cwd, cmd.Args().Get(0)),

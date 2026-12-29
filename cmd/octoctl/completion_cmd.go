@@ -104,7 +104,7 @@ func completeCommand(eng *octo.Engine) cli.ShellCompleteFunc {
 // that complete path arguments natively: the request the scripts send drops
 // the word being completed, so the CLI could not expand ~ or variables in it.
 // This covers --project-directory and the positional path arguments of the
-// octo management commands (chart push/init/version/package, secrets rekey,
+// octo management commands (chart push/init/copy/package, secrets rekey,
 // init's dir).
 func configureCompletionCommand(cmd *cli.Command) {
 	for _, shell := range cmd.Commands {
@@ -170,7 +170,7 @@ __%[1]s_bash_autocomplete() {
   # 0=octoctl, 1=octo, 2=group, 3=subcommand, 4=first positional.
   if [ "${COMP_WORDS[1]}" = "octo" ]; then
     case "${COMP_WORDS[2]} ${COMP_WORDS[3]}" in
-    "chart push"|"chart init"|"chart package"|"chart version")
+    "chart push"|"chart init"|"chart package"|"chart copy")
       [ "$COMP_CWORD" -eq 4 ] && { __%[1]s_complete_dir; return; }
       ;;
     "secrets rekey")
@@ -207,7 +207,7 @@ _%[1]s() {
 	# (1-based): 1=octoctl, 2=octo, 3=group, 4=subcommand, 5=first positional.
 	if [ "${words[2]}" = "octo" ]; then
 		case "${words[3]} ${words[4]}" in
-		"chart push"|"chart init"|"chart package"|"chart version")
+		"chart push"|"chart init"|"chart package"|"chart copy")
 			[ "$CURRENT" -eq 5 ] && { _files -/; return; }
 			;;
 		"secrets rekey")
@@ -252,7 +252,7 @@ function __%[1]s_path_arg
         case chart
             if test (count $args) -eq 2
                 switch $args[2]
-                    case push init package version
+                    case push init package copy
                         return 0
                 end
             end
