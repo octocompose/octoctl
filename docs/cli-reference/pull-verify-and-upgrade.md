@@ -44,8 +44,9 @@ Verifies SSH signatures and pinned chart paths.
 - **Standalone (`--repo` with no pinned sources):** Syncs
   `<host>/<owner>/<repo>` - or a local path, absolute or `./`/`../` relative to
   the cwd, which also covers unpushed local commits - into the cache **with all
-  refs (branches and tags)** and verifies **every commit reachable from every
-  ref** against the signer set active at that commit (revocation-cutoff-aware).
+  refs (branches and tags)** and verifies **every commit on the first-parent
+  chain of every ref** against the signer set active at that commit
+  (revocation-cutoff-aware).
   Any unsigned, untrusted, or post-revocation commit fails the run and is named
   by SHA. Afterwards the module as a whole is vetted, then every
   `<semver>/r<N>` chart version at the default-branch tip is CUE-validated and

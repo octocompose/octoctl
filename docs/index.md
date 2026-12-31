@@ -31,7 +31,7 @@ name: my-penpot
 
 x-octocompose:
   charts:
-    - chart: octocompose.dev/v1/apps/penpot/v2.19.5/r2
+    - chart: octocompose.dev/v1/apps/penpot@v2.19.5/r2
       values:
         public_uri: https://penpot.example.com
         smtp:

@@ -182,6 +182,8 @@ Execution steps:
 7. Opens the PR via the forge API (GitHub, GitLab, Gitea/Forgejo, Bitbucket
    Cloud through `git-pkgs/forge`). Auth is resolved as `gh auth token` first,
    `GITHUB_TOKEN` second, then `OCTOCOMPOSE_FORGE_TOKEN`/provider tokens.
+   Environment tokens go only to well-known forges, or to the host named in
+   `OCTOCOMPOSE_FORGE_API`.
    Remotes without a detectable forge get the pushed branch plus a manual-PR
    hint instead.
 8. On an interactive terminal, asks whether to delete the local `<version-dir>`

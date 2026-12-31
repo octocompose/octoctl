@@ -218,8 +218,9 @@ Two independent chains, linked by a hash pin - no key copying, no mirror:
 - Commits are verified natively in Go via `golang.org/x/crypto/ssh` (including
   FIDO2 `sk-ssh-ed25519@openssh.com` hardware keys).
 - `octoctl octo verify --repo <host>/<owner>/<repo>` audits a whole repository:
-  every commit reachable from every ref (branches and tags) must carry a valid
-  SSH signature from a signer active at that commit, and every chart version at
+  every commit on the first-parent chain of every ref (branches and tags) must
+  carry a valid SSH signature from a signer active at that commit (a merge is
+  vouched for by its merge commit), and every chart version at
   the default-branch tip is CUE-validated. Any gap in history is an error, not a
   warning.
 
