@@ -56,3 +56,16 @@
   color: var(--md-default-fg-color);
   font-weight: 400;
 }
+
+/* The site title uses the heading font of the landing page (SIL OFL 1.1). */
+@font-face {
+  font-family: Gabarito;
+  src: url(../assets/fonts/gabarito.woff2) format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+.md-header__topic:first-child,
+.md-nav--primary > .md-nav__title {
+  font-family: Gabarito, sans-serif;
+}
