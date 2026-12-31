@@ -223,13 +223,18 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 	}
 	prog.On(progress.Event{ID: "module", Text: "Clean", Status: progress.Done})
 
-	versionDirs, err := chartVersionDirsAt(ctx, repoDir, headRev, modPrefix)
+	versionDirs, err := shared.ChartVersionDirs(moduleRoot)
 	if err != nil {
 		return err
 	}
-	for i, dir := range versionDirs {
+	for i, verDir := range versionDirs {
+		rel, relErr := filepath.Rel(repoDir, verDir)
+		if relErr != nil {
+			rel = verDir
+		}
+		dir := filepath.ToSlash(rel)
 		prog.On(progress.Event{ID: "charts", Text: dir, Status: progress.Working, Current: int64(i), Total: int64(len(versionDirs))})
-		err = render.ValidateChartDir(filepath.Join(repoDir, filepath.FromSlash(dir)), eng.RuntimeExtensions)
+		err = render.ValidateChartDir(verDir, eng.RuntimeExtensions)
 		if err != nil {
 			prog.On(progress.Event{ID: "charts", Text: dir + " failed", Status: progress.Error})
 			return fmt.Errorf("chart version %s at %s: %w", dir, shared.ShortRev(headRev), err)
@@ -253,36 +258,6 @@ func RemoteRepo(ctx context.Context, eng *octo.Engine, cacheDir string, repo str
 	prog.Done(true)
 
 	return nil
-}
-
-// chartVersionDirsAt lists every <semver>/r<N> chart version dir under apps/ at rev,
-// both at the git root and under the module-root prefix.
-func chartVersionDirsAt(ctx context.Context, repoDir string, rev string, modPrefix string) ([]string, error) {
-	prefixes := []string{""}
-	if modPrefix != "" {
-		prefixes = append(prefixes, modPrefix)
-	}
-
-	var dirs []string
-	for _, prefix := range prefixes {
-		appsPath := shared.PrefixPath(prefix, shared.AppsDir)
-		apps, err := octogit.ListDirs(ctx, repoDir, rev, appsPath)
-		if err != nil {
-			return nil, fmt.Errorf("listing apps at %s: %w", shared.ShortRev(rev), err)
-		}
-		for _, app := range apps {
-			appPath := shared.PrefixPath(prefix, shared.AppsDir+"/"+app)
-			versions, err := shared.DiscoverVersionsAt(ctx, repoDir, rev, appPath)
-			if err != nil {
-				return nil, err
-			}
-			for _, v := range versions {
-				dirs = append(dirs, appPath+"/"+v.String())
-			}
-		}
-	}
-
-	return dirs, nil
 }
 
 func source(ctx context.Context, eng *octo.Engine, cacheDir string, repo string, pin shared.SourcePin) error {

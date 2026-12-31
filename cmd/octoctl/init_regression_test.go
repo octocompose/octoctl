@@ -121,3 +121,16 @@ func TestChartInitWithDigitName(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(data), `"2fauth"`)
 }
+
+func TestVerifyRepoValidatesVendorCharts(t *testing.T) {
+	repoDir, _, _ := testutil.SignedVendorRepo(t, "vendor-repo")
+	globalCfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      github.com/acme/app: "+repoDir+"\n"), 0o600))
+	verify := func() (string, error) {
+		_, errOut, err := runOctoPlain(t, t.TempDir(), globalCfg, "verify", "--progress", "plain", "--repo", "github.com/acme/app", "--cache-dir", t.TempDir())
+		return errOut, err
+	}
+	out, err := verify()
+	require.NoError(t, err)
+	require.Contains(t, out, "charts 2 valid")
+}
