@@ -1102,6 +1102,14 @@ func normalizeHostPaths(root *yaml.Node, cwd string) {
 			normalizeVolumes(mapValue(svc, "volumes"), cwd)
 			normalizeEnvFile(mapValue(svc, "env_file"), cwd)
 			normalizeBuild(mapValue(svc, "build"), cwd)
+			normalizeEnvFile(mapValue(svc, "label_file"), cwd)
+			normalizeScalarPath(mapValue(mapValue(svc, "extends"), "file"), cwd)
+			watch := mapValue(mapValue(svc, "develop"), "watch")
+			if watch != nil && watch.Kind == yaml.SequenceNode {
+				for _, rule := range watch.Content {
+					normalizeScalarPath(mapValue(rule, "path"), cwd)
+				}
+			}
 		}
 	}
 
@@ -1139,8 +1147,8 @@ func normalizeVolumes(node *yaml.Node, cwd string) {
 			}
 			typeNode := mapValue(item, "type")
 			isBind := typeNode != nil && typeNode.Kind == yaml.ScalarNode && typeNode.Value == "bind"
-			if (isBind && !filepath.IsAbs(srcNode.Value)) || isRelativeHostPath(srcNode.Value) {
-				srcNode.Value = filepath.Join(cwd, srcNode.Value)
+			if isBind || isRelativeHostPath(srcNode.Value) {
+				srcNode.Value = resolveRelativePath(cwd, srcNode.Value)
 			}
 		default:
 		}
@@ -1179,22 +1187,63 @@ func normalizeBuild(node *yaml.Node, cwd string) {
 
 	switch node.Kind {
 	case yaml.ScalarNode:
-		node.Value = resolveRelativePath(cwd, node.Value)
+		node.Value = resolveBuildContext(cwd, node.Value)
 	case yaml.MappingNode:
 		ctxNode := mapValue(node, "context")
 		if ctxNode != nil && ctxNode.Kind == yaml.ScalarNode {
-			ctxNode.Value = resolveRelativePath(cwd, ctxNode.Value)
+			ctxNode.Value = resolveBuildContext(cwd, ctxNode.Value)
+		}
+
+		extra := mapValue(node, "additional_contexts")
+		if extra == nil {
+			return
+		}
+		switch extra.Kind {
+		case yaml.MappingNode:
+			for i := 1; i < len(extra.Content); i += 2 {
+				if extra.Content[i].Kind == yaml.ScalarNode {
+					extra.Content[i].Value = resolveBuildContext(cwd, extra.Content[i].Value)
+				}
+			}
+		case yaml.SequenceNode:
+			for _, item := range extra.Content {
+				name, source, ok := strings.Cut(item.Value, "=")
+				if ok {
+					item.Value = name + "=" + resolveBuildContext(cwd, source)
+				}
+			}
+		default:
 		}
 	default:
 	}
+}
+
+func normalizeScalarPath(node *yaml.Node, cwd string) {
+	if node != nil && node.Kind == yaml.ScalarNode {
+		node.Value = resolveRelativePath(cwd, node.Value)
+	}
+}
+
+// resolveBuildContext is resolveRelativePath for build contexts, which can also
+// name a git repository, another service or an image.
+func resolveBuildContext(cwd string, source string) string {
+	for _, prefix := range []string{"git@", "github.com/", "service:", "target:", "docker-image:"} {
+		if strings.HasPrefix(source, prefix) {
+			return source
+		}
+	}
+
+	return resolveRelativePath(cwd, source)
 }
 
 func isRelativeHostPath(p string) bool {
 	return p == "." || p == ".." || strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../")
 }
 
+// resolveRelativePath leaves what the engine expands itself (~ and variables).
 func resolveRelativePath(cwd string, p string) string {
-	if p == "" || filepath.IsAbs(p) || strings.Contains(p, "://") {
+	if p == "" || filepath.IsAbs(p) || strings.Contains(p, "://") ||
+		p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "$") {
 		return p
 	}
 
