@@ -1,0 +1,70 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/octocompose/octoctl/internal/testutil"
+)
+
+func TestChartPushStartsAtRemoteBase(t *testing.T) {
+	runOcto, repoDir, bareOrigin := setupPushForgeTest(t, &fakeForgeAPI{})
+	version := filepath.Join(repoDir, "apps", "myapp", "v1.0.0", "r1")
+	_, err := runOcto(repoDir, "chart", "init", version)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "UNRELATED"), []byte("x"), 0o600))
+	testutil.RunGit(t, repoDir, "add", "UNRELATED")
+	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "unrelated local")
+	// The version itself is committed locally too.
+	testutil.RunGit(t, repoDir, "add", "-A")
+	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "commit chart")
+
+	_, err = runOcto(repoDir, "chart", "push", version)
+	require.NoError(t, err)
+	require.Equal(t, "chore(charts): publish apps/myapp/v1.0.0/r1",
+		testutil.RunGit(t, bareOrigin, "log", "--format=%s", "main..refs/heads/octo/apps/myapp/v1.0.0/r1"))
+	require.NotContains(t, testutil.RunGit(t, bareOrigin, "ls-tree", "-r", "--name-only", "refs/heads/octo/apps/myapp/v1.0.0/r1"), "UNRELATED")
+}
+
+func TestChartPushMonorepoOfCommittedChanges(t *testing.T) {
+	runOcto, repoDir, bareOrigin := setupMonorepoForgeTest(t, &fakeForgeAPI{})
+	excludes := filepath.Join(repoDir, ".git", "info", "exclude")
+	require.NoError(t, os.WriteFile(excludes, []byte("NOTE\n"), 0o600))
+	for _, app := range []string{"alpha", "beta"} {
+		require.NoError(t, os.WriteFile(filepath.Join(repoDir, "apps", app, "NOTE"), []byte("x"), 0o600))
+		// Tracked although locally ignored: it still has to be published.
+		testutil.RunGit(t, repoDir, "add", "-f", "apps/"+app+"/NOTE")
+		testutil.RunGit(t, repoDir, "commit", "-S", "-m", "note "+app)
+	}
+
+	_, err := runOcto(repoDir, "chart", "push", repoDir)
+	require.NoError(t, err)
+	for _, app := range []string{"alpha", "beta"} {
+		require.Equal(t, "apps/"+app+"/NOTE",
+			testutil.RunGit(t, bareOrigin, "diff", "--name-only", "main", "refs/heads/octo/apps/"+app))
+	}
+}
+
+func TestChartPushMonorepoPublishesDeletions(t *testing.T) {
+	runOcto, repoDir, bareOrigin := setupMonorepoForgeTest(t, &fakeForgeAPI{})
+	require.NoError(t, os.RemoveAll(filepath.Join(repoDir, "apps", "beta")))
+
+	_, err := runOcto(repoDir, "chart", "push", repoDir)
+	require.NoError(t, err)
+	branch := testutil.RunGit(t, bareOrigin, "for-each-ref", "--format=%(refname)", "refs/heads/octo")
+	require.NotContains(t, testutil.RunGit(t, bareOrigin, "ls-tree", "-r", "--name-only", branch), "apps/beta")
+}
+
+func TestChartPushMonorepoReportsUnreadableTree(t *testing.T) {
+	runOcto, repoDir, _ := setupMonorepoForgeTest(t, &fakeForgeAPI{})
+	unreadable := filepath.Join(repoDir, "NEW")
+	require.NoError(t, os.Mkdir(unreadable, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o700) }) //nolint:gosec // restored for cleanup
+
+	out, err := runOcto(repoDir, "chart", "push", "--dry-run", repoDir)
+	require.Error(t, err, out)
+	require.ErrorContains(t, err, "NEW")
+}
