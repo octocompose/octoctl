@@ -9,16 +9,18 @@ docs_dir: docs
 
 theme:
   name: material
-  logo: assets/logo-white.png
-  favicon: assets/logo-white.png
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
   palette:
-    - scheme: slate
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
       primary: custom
       accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
-    - scheme: default
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
       primary: custom
       accent: custom
       toggle:
