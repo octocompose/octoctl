@@ -174,13 +174,19 @@ func Chart(ctx context.Context, eng *octo.Engine, dir string, module string, for
 		chartRef = repoMod
 	}
 
+	// A CUE package name cannot start with a digit.
+	packageName := chartName
+	if packageName[0] >= '0' && packageName[0] <= '9' {
+		packageName = "app" + packageName
+	}
+
 	appVersion := strings.TrimPrefix(ver.Semver, "v")
 	files := map[string]string{
 		"chart.cue": fmt.Sprintf("package %s\n\nmeta: {\n\tname:        %q\n\tappVersion:  %q\n\tdescription: %q\n\tmaintainers: [%q]\n}\n",
-			chartName, chartName, appVersion, chartName+" chart", maintainer),
-		"config.cue": fmt.Sprintf("package %s\n\nvalues: {\n\tport: *8080 | int & >0 & <=65535\n}\n", chartName),
+			packageName, chartName, appVersion, chartName+" chart", maintainer),
+		"config.cue": fmt.Sprintf("package %s\n\nvalues: {\n\tport: *8080 | int & >0 & <=65535\n}\n", packageName),
 		"services.cue": fmt.Sprintf("package %s\n\nservices: {\n\tapp: {\n\t\timage:   *\"docker.io/library/nginx:1.27\" | string\n\t\trestart: *\"always\" | string\n\t\tports:   [\"\\(values.port):80\"]\n\t}\n}\n",
-			chartName),
+			packageName),
 		filepath.Join("examples", "default", "values.yaml"): "port: 8080\n",
 	}
 

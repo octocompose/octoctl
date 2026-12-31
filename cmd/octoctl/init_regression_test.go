@@ -106,3 +106,18 @@ func TestInitAddChartPinsEveryTarget(t *testing.T) {
 	}
 	require.Empty(t, testutil.RunGit(t, deployDir, "status", "--porcelain"))
 }
+
+func TestChartInitWithDigitName(t *testing.T) {
+	testutil.GitIdentity(t)
+	repoDir := filepath.Join(t.TempDir(), "charts")
+	_, err := runOctoCmd(t, t.TempDir(), "", "chart", "init", "--repo", repoDir)
+	require.NoError(t, err)
+	version := filepath.Join(repoDir, "apps", "2fauth", "v1.0.0", "r1")
+	_, err = runOctoCmd(t, repoDir, "", "chart", "init", version)
+	require.NoError(t, err)
+	_, err = runOctoCmd(t, repoDir, "", "verify", "--dir", ".")
+	require.NoError(t, err)
+	data, err := os.ReadFile(filepath.Join(version, "chart.cue"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"2fauth"`)
+}
