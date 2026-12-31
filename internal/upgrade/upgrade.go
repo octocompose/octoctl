@@ -92,7 +92,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	var plans []*chartPlan
 	seen := make(map[string]bool)
 	for _, ch := range curRes.Charts {
-		ref, err := shared.ResolveRef(ctx, ch.Ref, curRes.Octoctl.Repos.Rewrite)
+		ref, err := shared.ResolvePinnedRef(ctx, eng.Cwd, ch.Ref, curRes.Octoctl.Repos.Rewrite)
 		if err != nil {
 			return fmt.Errorf("upgrade requires a Git chart reference: %w", err)
 		}

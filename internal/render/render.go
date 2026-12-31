@@ -652,7 +652,7 @@ func loadCharts(
 			continue
 		}
 
-		ref, err := shared.ResolveRef(ctx, spec.Ref, repoRewrites)
+		ref, err := shared.ResolvePinnedRef(ctx, cwd, spec.Ref, repoRewrites)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrRemoteChart, err)
 		}
