@@ -202,7 +202,8 @@ Two independent chains, linked by a hash pin - no key copying, no mirror:
 - Revoked keys keep their `key.pub` and gain an `expiry` file whose first line
   is an RFC 3339 UTC cutoff timestamp (`2006-01-02T15:04:05Z`) and optional
   second line is a reason. Historical commits signed at or before the cutoff
-  remain valid; commits after the cutoff are rejected. Revocation monotonicity
+  remain valid; commits after the cutoff are rejected, including those already
+  in history when the key is revoked. Revocation monotonicity
   and anti-backdating are enforced on the walk.
 - Users bootstrap chart trust once during `octo init` (verifying the full
   first-parent chain, then TOFU confirmation). A deployment's own signer keys

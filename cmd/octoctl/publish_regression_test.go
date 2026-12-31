@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	octogit "github.com/octocompose/octo/git"
+
 	"github.com/octocompose/octoctl/internal/testutil"
 )
 
@@ -67,4 +69,23 @@ func TestChartPushMonorepoReportsUnreadableTree(t *testing.T) {
 	out, err := runOcto(repoDir, "chart", "push", "--dry-run", repoDir)
 	require.Error(t, err, out)
 	require.ErrorContains(t, err, "NEW")
+}
+
+func TestChartRevokeCommitsOnlyTheRevocation(t *testing.T) {
+	f := setupMergeFixture(t)
+	_, secondPub := testutil.GenSSHKeyPair(t, t.TempDir(), "second")
+	testutil.WriteDualSigningKey(t, f.maintRepo, secondPub)
+	testutil.RunGit(t, f.maintRepo, "add", "-A")
+	testutil.RunGit(t, f.maintRepo, "commit", "-S", "-m", "add second key")
+	require.NoError(t, os.WriteFile(filepath.Join(f.maintRepo, "wip"), []byte("x"), 0o600))
+	testutil.RunGit(t, f.maintRepo, "add", "wip")
+
+	_, err := runOctoCmd(t, f.maintRepo, "", "chart", "revoke", testutil.PubKeyFingerprint(t, secondPub))
+	require.NoError(t, err)
+	files := testutil.RunGit(t, f.maintRepo, "show", "--name-only", "--format=", "HEAD")
+	require.Contains(t, files, "expiry")
+	require.NotContains(t, files, "wip")
+	require.FileExists(t, filepath.Join(f.maintRepo, "wip"))
+	_, err = octogit.Verify(t.Context(), octogit.Config{Dir: f.maintRepo}, "", "HEAD")
+	require.NoError(t, err)
 }
