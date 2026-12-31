@@ -1,4 +1,4 @@
-site_name: octoctl
+site_name: OctoCtl
 site_url: https://octocompose.dev/octoctl/
 site_description: >-
   A drop-in Compose wrapper adding CUE charts, age-encrypted secrets,
@@ -31,6 +31,10 @@ theme:
     - navigation.top
     - search.suggest
     - content.code.copy
+
+# The logo links here instead of to the start page of the docs.
+extra:
+  homepage: https://octocompose.dev/
 
 extra_css:
   - stylesheets/extra.css
