@@ -23,7 +23,12 @@ directory (or `-P`); see "Adding a target" below.
 
 With `<chart-ref>` but an existing deployment in `dir` (a compose file is
 already present, no `--force`), `octo init` instead appends one `- chart:` entry
-to the deployment's `x-octocompose.charts` list and writes that chart's pins;
+to the deployment's `x-octocompose.charts` list, asks for its extensions and
+values like a new deployment (or takes `--ext` and `--values`), and creates the
+secrets the deployment does not have yet. Feature values are not asked for. The
+chart version is pinned for every existing target that has none. An already
+pinned repo is verified from its pinned revision and signers, without a new trust
+prompt;
 `compose.cue` deployments are refused (edit `compose.cue` and run `octo pull`).
 The new deployment is written in the `charts:` list form:
 

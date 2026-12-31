@@ -13,6 +13,7 @@ import (
 
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/cuecontext"
+	"go.yaml.in/yaml/v3"
 
 	octogit "github.com/octocompose/octo/git"
 
@@ -63,7 +64,7 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	if !force {
 		_, discErr := config.Discover(destDir, "")
 		if discErr == nil {
-			return addChartToDeployment(ctx, eng, destDir, chartArg, targetName, explicitOp, opts.CacheDir, opts.Yes, dryRun)
+			return addChartToDeployment(ctx, eng, opts)
 		} else if !errors.Is(discErr, config.ErrNotFound) {
 			return discErr
 		}
@@ -222,93 +223,9 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		}
 	}
 
-	// Resolve optional chart extensions and walk effective values and secrets schemas.
-	cueCtx := cuecontext.New()
-	discoveredExts, err := render.DiscoverExtensions(chartDir)
+	selectedExts, valueLines, chartVal, err := selectChart(ctx, eng, opts, chartDir, op.Name(), projectName, formatChoice)
 	if err != nil {
 		return err
-	}
-
-	extFlag := opts.Ext
-	var selectedExts []string
-	var chartVal cue.Value
-
-	if len(discoveredExts) > 0 || len(extFlag) > 0 {
-		if len(discoveredExts) == 0 {
-			return fmt.Errorf("chart %s defines no extensions", chartArg)
-		}
-
-		if len(extFlag) > 0 {
-			selectedExts, err = parseExtensionSelection(extFlag, discoveredExts)
-			if err != nil {
-				return err
-			}
-			chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), selectedExts, destEng.RuntimeExtensions)
-			if err != nil {
-				return err
-			}
-		} else {
-			baseVal, loadErr := render.LoadChartDir(cueCtx, chartDir, op.Name(), nil, destEng.RuntimeExtensions)
-			if loadErr != nil {
-				return loadErr
-			}
-
-			selectedExts, err = selectInitExtensions(eng, baseVal, discoveredExts, opts.Yes)
-			if err != nil {
-				return err
-			}
-
-			if len(selectedExts) > 0 {
-				chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), selectedExts, destEng.RuntimeExtensions)
-				if err != nil {
-					return err
-				}
-			} else {
-				chartVal = baseVal
-			}
-		}
-	} else {
-		chartVal, err = render.LoadChartDir(cueCtx, chartDir, op.Name(), nil, destEng.RuntimeExtensions)
-		if err != nil {
-			return err
-		}
-	}
-
-	var valueLines []string
-	valuesFlag := opts.Values
-	if valuesFlag != "" {
-		valueLines, err = loadValuesFile(eng, valuesFlag, formatChoice)
-		if err != nil {
-			return err
-		}
-		// Validate before writing: render the values against the chart once, so
-		// a bad values file fails here with the chart's own error.
-		err = render.ValidateValuesExample(ctx, chartDir, render.ChartExample{
-			Name: projectName,
-			Kind: render.ExampleValues,
-			Path: shared.ResolvePath(eng.Cwd, valuesFlag),
-		})
-		if err != nil {
-			return fmt.Errorf("invalid values file %s: %w", valuesFlag, err)
-		}
-	} else {
-		valuesVal := chartVal.LookupPath(cue.ParsePath("values"))
-		if valuesVal.Exists() {
-			// Pattern-constrained values fields are keyed by rendered
-			// service name, so proposing services needs the chart filled
-			// with the answers collected so far.
-			propose := func() ([]string, error) {
-				inst, err := filledChartInstance(chartVal, valueLines, formatChoice)
-				if err != nil {
-					return nil, err
-				}
-				return proposedServices(inst)
-			}
-			err = collectValuePrompts(eng, valuesVal, nil, 2, formatChoice, &valueLines, false, map[string]string{}, propose)
-			if err != nil {
-				return err
-			}
-		}
 	}
 
 	// Feature values: prompt every feature active on this target's
@@ -318,18 +235,7 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		return err
 	}
 
-	filled, err := filledChartInstance(chartVal, valueLines, formatChoice)
-	if err != nil {
-		return err
-	}
-	errs, warnings, deprecations, info, refuses := render.CollectMessages(filled)
-	if reason, ok := refuses[op.Name()]; ok {
-		return fmt.Errorf("%w: chart refuses %s: %s", render.ErrDiagnostics, op.Name(), reason)
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("%w: %s", render.ErrDiagnostics, strings.Join(errs, "; "))
-	}
-	err = render.PrintMessages(eng.Out, errs, warnings, deprecations, info)
+	filled, err := checkFilledChart(eng, chartVal, valueLines, formatChoice, op.Name())
 	if err != nil {
 		return err
 	}
@@ -349,7 +255,7 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		return err
 	}
 
-	err = initChartSecrets(eng, workDir, target, chartVal, globalCfg.Age.Recipients, opts.Yes, dryRun)
+	_, err = initChartSecrets(eng, workDir, target, filled, globalCfg.Age.Recipients, opts.Yes, dryRun)
 	if err != nil {
 		return err
 	}
@@ -410,6 +316,119 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 
 	_, err = fmt.Fprintf(eng.Out, "initialized deployment in %s (target: %s)\n", destDir, target)
 	return err
+}
+
+// selectChart resolves one chart's extensions and values from the flags or by
+// prompting. The returned chart has the extensions but not the values.
+func selectChart(ctx context.Context, eng *octo.Engine, opts DeployOptions, chartDir string, opName string, projectName string, format string) ([]string, []string, cue.Value, error) {
+	cueCtx := cuecontext.New()
+	discoveredExts, err := render.DiscoverExtensions(chartDir)
+	if err != nil {
+		return nil, nil, cue.Value{}, err
+	}
+
+	extFlag := opts.Ext
+	var selectedExts []string
+	var chartVal cue.Value
+
+	if len(discoveredExts) > 0 || len(extFlag) > 0 {
+		if len(discoveredExts) == 0 {
+			return nil, nil, cue.Value{}, fmt.Errorf("chart %s defines no extensions", opts.ChartArg)
+		}
+
+		if len(extFlag) > 0 {
+			selectedExts, err = parseExtensionSelection(extFlag, discoveredExts)
+			if err != nil {
+				return nil, nil, cue.Value{}, err
+			}
+			chartVal, err = render.LoadChartDir(cueCtx, chartDir, opName, selectedExts, eng.RuntimeExtensions)
+			if err != nil {
+				return nil, nil, cue.Value{}, err
+			}
+		} else {
+			baseVal, loadErr := render.LoadChartDir(cueCtx, chartDir, opName, nil, eng.RuntimeExtensions)
+			if loadErr != nil {
+				return nil, nil, cue.Value{}, loadErr
+			}
+
+			selectedExts, err = selectInitExtensions(eng, baseVal, discoveredExts, opts.Yes)
+			if err != nil {
+				return nil, nil, cue.Value{}, err
+			}
+
+			if len(selectedExts) > 0 {
+				chartVal, err = render.LoadChartDir(cueCtx, chartDir, opName, selectedExts, eng.RuntimeExtensions)
+				if err != nil {
+					return nil, nil, cue.Value{}, err
+				}
+			} else {
+				chartVal = baseVal
+			}
+		}
+	} else {
+		chartVal, err = render.LoadChartDir(cueCtx, chartDir, opName, nil, eng.RuntimeExtensions)
+		if err != nil {
+			return nil, nil, cue.Value{}, err
+		}
+	}
+
+	var valueLines []string
+	valuesFlag := opts.Values
+	if valuesFlag != "" {
+		valueLines, err = loadValuesFile(eng, valuesFlag, format)
+		if err != nil {
+			return nil, nil, cue.Value{}, err
+		}
+		// Validate before writing: render the values against the chart once, so
+		// a bad values file fails here with the chart's own error.
+		err = render.ValidateValuesExample(ctx, chartDir, render.ChartExample{
+			Name: projectName,
+			Kind: render.ExampleValues,
+			Path: shared.ResolvePath(eng.Cwd, valuesFlag),
+		})
+		if err != nil {
+			return nil, nil, cue.Value{}, fmt.Errorf("invalid values file %s: %w", valuesFlag, err)
+		}
+	} else {
+		valuesVal := chartVal.LookupPath(cue.ParsePath("values"))
+		if valuesVal.Exists() {
+			// Pattern-constrained values fields are keyed by rendered
+			// service name, so proposing services needs the chart filled
+			// with the answers collected so far.
+			propose := func() ([]string, error) {
+				inst, err := filledChartInstance(chartVal, valueLines, format)
+				if err != nil {
+					return nil, err
+				}
+				return proposedServices(inst)
+			}
+			err = collectValuePrompts(eng, valuesVal, nil, 2, format, &valueLines, false, map[string]string{}, propose)
+			if err != nil {
+				return nil, nil, cue.Value{}, err
+			}
+		}
+	}
+
+	return selectedExts, valueLines, chartVal, nil
+}
+
+// checkFilledChart fills the chart with its values and prints its messages,
+// failing on the ones that refuse the deployment.
+func checkFilledChart(eng *octo.Engine, chartVal cue.Value, valueLines []string, format string, opName string) (cue.Value, error) {
+	filled, err := filledChartInstance(chartVal, valueLines, format)
+	if err != nil {
+		return cue.Value{}, err
+	}
+	errs, warnings, deprecations, info, refuses := render.CollectMessages(filled)
+	reason, ok := refuses[opName]
+	if ok {
+		return cue.Value{}, fmt.Errorf("%w: chart refuses %s: %s", render.ErrDiagnostics, opName, reason)
+	}
+	if len(errs) > 0 {
+		return cue.Value{}, fmt.Errorf("%w: %s", render.ErrDiagnostics, strings.Join(errs, "; "))
+	}
+
+	return filled, render.PrintMessages(eng.Out, errs, warnings, deprecations, info)
 }
 
 // Target adds one octocompose/targets/<name>@<op>/ target to the deployment
@@ -822,7 +841,8 @@ func resolveInitOperator(ctx context.Context, eng *octo.Engine, destEng *octo.En
 // addChartToDeployment appends one chart to an existing deployment's
 // compose.yaml by text insertion and writes that chart's pins. compose.cue
 // deployments are refused: edit compose.cue and run `octo pull`.
-func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string, chartArg string, targetName string, explicitOp string, cacheDir string, assumeYes bool, dryRun bool) error {
+func addChartToDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) error {
+	destDir, dryRun := opts.DestDir, opts.DryRun
 	in, err := config.Discover(destDir, "")
 	if err != nil {
 		return err
@@ -855,34 +875,55 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 
 	destEng := eng.Clone(workDir, nil)
 
-	_, target, err := resolveInitOperator(ctx, eng, destEng, globalCfg, targetName, explicitOp)
+	op, target, err := resolveInitOperator(ctx, eng, destEng, globalCfg, opts.TargetName, opts.ExplicitOp)
 	if err != nil {
 		return err
 	}
 
 	var pin *gitChartPin
-	var chartRefForConfig string
-	if isLocalChartRef(chartArg) {
-		chartDir, resErr := resolveLocalChartDir(eng.Cwd, chartArg)
+	var chartDir, chartRefForConfig string
+	if isLocalChartRef(opts.ChartArg) {
+		resolved, resErr := resolveLocalChartDir(eng.Cwd, opts.ChartArg)
 		if resErr != nil {
 			return resErr
 		}
-		_, loadErr := render.LoadChartDir(cuecontext.New(), chartDir, "", nil, eng.RuntimeExtensions)
-		if loadErr != nil {
-			return loadErr
-		}
-		chartRefForConfig = localChartRefForConfig(destDir, chartArg, chartDir)
+		chartDir = resolved
+		chartRefForConfig = localChartRefForConfig(destDir, opts.ChartArg, chartDir)
 	} else {
-		p, fetchErr := fetchGitChartSource(ctx, eng, cacheDir, assumeYes, chartArg, globalCfg, destDir)
+		p, fetchErr := fetchGitChartSource(ctx, eng, opts.CacheDir, opts.Yes, opts.ChartArg, globalCfg, destDir)
 		if fetchErr != nil {
 			return fetchErr
 		}
 		pin = &p
+		chartDir = p.chartDir
 		chartRefForConfig = p.refForCfg
+	}
+
+	extensions, valueLines, chartVal, err := selectChart(ctx, eng, opts, chartDir, op.Name(), filepath.Base(destDir), "yaml")
+	if err != nil {
+		return err
+	}
+	filled, err := checkFilledChart(eng, chartVal, valueLines, "yaml", op.Name())
+	if err != nil {
+		return err
+	}
+
+	data, err := os.ReadFile(in.BaseFile)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", in.BaseFile, err)
+	}
+	data, err = appendChartEntry(data, chartRefForConfig, chartEntryYAML(chartRefForConfig, extensions, valueLines))
+	if err != nil {
+		return fmt.Errorf("adding the chart to %s: %w", in.BaseFile, err)
 	}
 
 	if dryRun {
 		_, err = fmt.Fprintf(eng.Out, "dry-run: would add chart %s to %s (target: %s)\n", chartRefForConfig, destDir, target)
+		return err
+	}
+
+	written, err := initChartSecrets(eng, destDir, target, filled, globalCfg.Age.Recipients, opts.Yes, false)
+	if err != nil {
 		return err
 	}
 
@@ -891,27 +932,44 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 		if err != nil {
 			return err
 		}
-		err = shared.WriteTargetVersion(destDir, target, pin.repo, pin.subpath, pin.version)
-		if err != nil {
-			return err
+		written = append(written, path.Join(shared.DeploymentDir, shared.SourcesDir, pin.repo))
+
+		// Every target renders the same compose file, so each needs the pin.
+		targets := []string{target}
+		entries, err := os.ReadDir(filepath.Join(destDir, shared.DeploymentDir, shared.TargetsDir))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("reading targets of %s: %w", destDir, err)
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || entry.Name() == target {
+				continue
+			}
+			_, err = shared.ReadTargetVersion(destDir, entry.Name(), pin.repo, pin.subpath)
+			if errors.Is(err, shared.ErrNotFound) {
+				targets = append(targets, entry.Name())
+			} else if err != nil {
+				return err
+			}
+		}
+		for _, name := range targets {
+			err = shared.WriteTargetVersion(destDir, name, pin.repo, pin.subpath, pin.version)
+			if err != nil {
+				return err
+			}
+			written = append(written, path.Join(shared.DeploymentDir, shared.TargetsDir, name, "versions", pin.repo))
 		}
 	}
 
-	err = appendChartEntry(in.BaseFile, chartRefForConfig)
+	err = os.WriteFile(in.BaseFile, data, 0o600) //nolint:gosec // compose file path from config discovery
 	if err != nil {
-		return err
+		return fmt.Errorf("writing %s: %w", in.BaseFile, err)
 	}
 
 	composeRel, err := filepath.Rel(destDir, in.BaseFile)
 	if err != nil {
 		return err
 	}
-	written := []string{filepath.ToSlash(composeRel)}
-	if pin != nil {
-		written = append(written,
-			path.Join(shared.DeploymentDir, shared.SourcesDir, pin.repo),
-			path.Join(shared.DeploymentDir, shared.TargetsDir, target, "versions", pin.repo))
-	}
+	written = append(written, filepath.ToSlash(composeRel))
 	_, err = shared.CommitDeployment(ctx, destDir, "init: add chart "+chartRefForConfig, written...)
 	if err != nil {
 		return err
@@ -921,53 +979,96 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 	return err
 }
 
-// appendChartEntry inserts one "- chart: <ref>" line at the end of the
-// x-octocompose.charts sequence in a compose.yaml file, preserving the
-// file's comments and formatting.
-func appendChartEntry(composeFile string, chartRef string) error {
-	data, err := os.ReadFile(composeFile)
+// appendChartEntry inserts entry (see chartEntryYAML) at the end of the
+// x-octocompose.charts list as text, which keeps comments and formatting.
+func appendChartEntry(data []byte, chartRef string, entry string) ([]byte, error) {
+	key, charts, err := chartsNode(data)
 	if err != nil {
-		return fmt.Errorf("reading %s: %w", composeFile, err)
+		return nil, err
 	}
 
 	lines := strings.Split(string(data), "\n")
-	chartsIdx := -1
-	inXOcto := false
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(trimmed, "#") {
-			inXOcto = trimmed == "x-octocompose:"
+	insertAt := key.Line
+	dash := key.Column + 1
+	count := len(charts.Content)
+	switch {
+	case charts.Kind == yaml.SequenceNode && charts.Style&yaml.FlowStyle == 0:
+		dash = charts.Column - 1
+		insertAt = charts.Content[count-1].Line
+		for i := insertAt; i < len(lines); i++ {
+			text := strings.TrimLeft(lines[i], " ")
+			if len(lines[i])-len(text) > dash && strings.TrimSpace(text) != "" {
+				insertAt = i + 1
+				continue
+			}
+			if strings.TrimSpace(text) != "" && !strings.HasPrefix(text, "#") {
+				break
+			}
 		}
-		if inXOcto && trimmed == "charts:" {
-			chartsIdx = i
-			break
-		}
-	}
-	if chartsIdx == -1 {
-		return fmt.Errorf("no x-octocompose.charts list in %s", composeFile)
-	}
-
-	insertAt := chartsIdx + 1
-	for i := chartsIdx + 1; i < len(lines); i++ {
-		line := lines[i]
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		// The charts block runs until the first line indented less than 4 spaces.
-		if !strings.HasPrefix(line, "    ") {
-			break
-		}
-		insertAt = i + 1
+	case charts.Tag == "!!null" && charts.Value == "":
+	default:
+		return nil, errChartsLayout
 	}
 
-	entry := "    - chart: " + formatPromptedValue(chartRef, cue.StringKind, "yaml")
-	lines = append(lines[:insertAt], append([]string{entry}, lines[insertAt:]...)...)
+	var added []string
+	for _, line := range strings.Split(strings.TrimSuffix(entry, "\n"), "\n") {
+		if line != "" {
+			line = strings.Repeat(" ", dash) + strings.TrimPrefix(line, "    ")
+		}
+		added = append(added, line)
+	}
+	out := []byte(strings.Join(slices.Insert(lines, insertAt, added...), "\n"))
 
-	err = os.WriteFile(composeFile, []byte(strings.Join(lines, "\n")), 0o600) //nolint:gosec // compose file path from config discovery
+	_, charts, err = chartsNode(out)
 	if err != nil {
-		return fmt.Errorf("writing %s: %w", composeFile, err)
+		return nil, err
 	}
-	return nil
+	if len(charts.Content) != count+1 {
+		return nil, errChartsLayout
+	}
+	var last struct {
+		Chart string `yaml:"chart"`
+	}
+	err = charts.Content[count].Decode(&last)
+	if err != nil || last.Chart != chartRef {
+		return nil, errChartsLayout
+	}
+
+	return out, nil
+}
+
+var errChartsLayout = errors.New("cannot extend x-octocompose.charts in place; write it as a list with each \"- chart:\" on its own line")
+
+// chartsNode finds the key and value of x-octocompose.charts.
+func chartsNode(data []byte) (*yaml.Node, *yaml.Node, error) {
+	var doc yaml.Node
+	err := yaml.Unmarshal(data, &doc)
+	if err != nil {
+		return nil, nil, fmt.Errorf("parsing compose file: %w", err)
+	}
+
+	var key *yaml.Node
+	node := &doc
+	if len(doc.Content) > 0 {
+		node = doc.Content[0]
+	}
+	for _, name := range []string{"x-octocompose", "charts"} {
+		if node.Kind == yaml.MappingNode && node.Style&yaml.FlowStyle != 0 {
+			return nil, nil, errChartsLayout
+		}
+		key = nil
+		for i := 0; node.Kind == yaml.MappingNode && i+1 < len(node.Content); i += 2 {
+			if node.Content[i].Value == name {
+				key, node = node.Content[i], node.Content[i+1]
+				break
+			}
+		}
+		if key == nil {
+			return nil, nil, errors.New("no x-octocompose.charts list")
+		}
+	}
+
+	return key, node, nil
 }
 
 // loadValuesFile reads a --values file and re-indents it to the values block
@@ -996,15 +1097,17 @@ func loadValuesFile(eng *octo.Engine, valuesFlag string, format string) ([]strin
 	return lines, nil
 }
 
-func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal cue.Value, configRecipients []string, assumeYes bool, dryRun bool) error {
+// initChartSecrets creates the chart secrets the deployment does not have yet
+// and returns the paths it wrote, relative to destDir.
+func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal cue.Value, configRecipients []string, assumeYes bool, dryRun bool) ([]string, error) {
 	secretsVal := chartVal.LookupPath(cue.ParsePath("secrets"))
 	if !secretsVal.Exists() {
-		return nil
+		return nil, nil
 	}
 
 	iter, err := secretsVal.Fields(cue.Optional(true))
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	type secretTask struct {
@@ -1018,6 +1121,14 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 		xOcto := iter.Value().LookupPath(cue.MakePath(cue.Str("x-octocompose")))
 		if !xOcto.Exists() {
 			continue
+		}
+
+		_, err = os.Stat(filepath.Join(destDir, "octocompose", "secrets", name+".age"))
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("checking secret %s: %w", name, err)
 		}
 
 		var task secretTask
@@ -1042,13 +1153,13 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 		}
 	}
 	if len(tasks) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	recOpts := secrets.DefaultRecipientOptions(destDir, target, configRecipients)
 	loadedRecs, err := secrets.LoadRecipients(recOpts)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(loadedRecs) == 0 {
 		recDir := recOpts.DefaultDir
@@ -1064,7 +1175,7 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 		if !create {
 			ans, promptErr := eng.PromptLine(fmt.Sprintf("Generate a new age identity in %s and save its public key to %s? (y/N)", idPath, recPath), "N")
 			if promptErr != nil {
-				return promptErr
+				return nil, promptErr
 			}
 			create = strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes")
 		}
@@ -1074,17 +1185,17 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 			_, _ = fmt.Fprintf(eng.Out, "  - Add a public key (.pub) under octocompose/recipients/<name>/\n")
 			_, _ = fmt.Fprintf(eng.Out, "  - Add a public key (.pub) under %s/\n", recDir)
 			_, _ = fmt.Fprintf(eng.Out, "  - Or set OCTOCOMPOSE_AGE_RECIPIENTS\n")
-			return nil
+			return nil, nil
 		}
 
 		if dryRun {
 			_, _ = fmt.Fprintf(eng.Out, "dry-run: would generate age identity in %s and save public key to %s\n", idPath, recPath)
-			return nil
+			return nil, nil
 		}
 
 		rec, createdIDPath, createdRecPath, genErr := secrets.GenerateIdentity("", "default", false)
 		if genErr != nil {
-			return genErr
+			return nil, genErr
 		}
 		_, _ = fmt.Fprintf(eng.Out, "created age identity in %s (mode 0600, keep private)\n", createdIDPath)
 		_, _ = fmt.Fprintf(eng.Out, "saved public recipient in %s\n", createdRecPath)
@@ -1098,17 +1209,19 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 
 	err = secrets.CheckRecipientMix(loadedRecs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	_, _ = fmt.Fprintf(eng.Out, "Encrypting secrets for %d recipient(s):\n", len(loadedRecs))
+	var written []string
 	for _, lr := range loadedRecs {
 		_, _ = fmt.Fprintf(eng.Out, "  - %s (%s)\n", lr.Name, lr.Source)
 		if !lr.InRepo {
 			pinnedRel, pinErr := secrets.PinRecipient(destDir, lr)
 			if pinErr != nil {
-				return pinErr
+				return nil, pinErr
 			}
+			written = append(written, filepath.ToSlash(pinnedRel))
 			_, _ = fmt.Fprintf(eng.Out, "  pinned recipient to %s\n", pinnedRel)
 		}
 	}
@@ -1120,29 +1233,31 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 		if task.generate != "" {
 			val, genErr := secrets.GenerateSecret(task.generate)
 			if genErr != nil {
-				return fmt.Errorf("generating secret %s: %w", task.name, genErr)
+				return nil, fmt.Errorf("generating secret %s: %w", task.name, genErr)
 			}
 			err = secrets.WriteEncryptedSecret(dest, []byte(val), recipients)
 			if err != nil {
-				return err
+				return nil, err
 			}
+			written = append(written, "octocompose/secrets/"+task.name+".age")
 			_, _ = fmt.Fprintf(eng.Out, "generated and encrypted octocompose/secrets/%s.age (%s)\n", task.name, task.generate)
 			continue
 		}
 
 		val, promptErr := eng.PromptSecret(fmt.Sprintf("Enter %s (leave empty to skip)", task.promptMsg))
 		if promptErr != nil {
-			return promptErr
+			return nil, promptErr
 		}
 		if val == "" {
 			continue
 		}
 		err = secrets.WriteEncryptedSecret(dest, []byte(val), recipients)
 		if err != nil {
-			return err
+			return nil, err
 		}
+		written = append(written, "octocompose/secrets/"+task.name+".age")
 		_, _ = fmt.Fprintf(eng.Out, "encrypted octocompose/secrets/%s.age\n", task.name)
 	}
 
-	return nil
+	return written, nil
 }
