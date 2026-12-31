@@ -50,3 +50,11 @@ func TestChartMergeRefusesToBreakTheChain(t *testing.T) {
 		})
 	}
 }
+
+func TestChartCopyRefusesItsOwnSource(t *testing.T) {
+	runOcto, repoDir, _ := setupMonorepoForgeTest(t, &fakeForgeAPI{})
+	source := filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1")
+	_, err := runOcto(repoDir, "chart", "copy", "--force", source, "v1.0.0/r1")
+	require.ErrorContains(t, err, "is the source")
+	require.FileExists(t, filepath.Join(source, "chart.cue"))
+}

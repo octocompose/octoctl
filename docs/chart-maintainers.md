@@ -678,7 +678,8 @@ To create a new packaging revision (`r2`) or a new upstream version
 # Packaging fix under the same upstream version
 octoctl octo chart copy charts/apps/penpot/v2.19.5/r1 r2
 
-# New upstream SemVer (also updates appVersion and image version strings)
+# New upstream SemVer (also updates appVersion, image tags of the old version
+# in services.cue, and the chart's own refs in examples/)
 octoctl octo chart copy charts/apps/penpot/v2.19.5/r2 v2.20.0/r1
 ```
 

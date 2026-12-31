@@ -3,12 +3,14 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	octogit "github.com/octocompose/octo/git"
 
+	"github.com/octocompose/octoctl/internal/render"
 	"github.com/octocompose/octoctl/internal/testutil"
 )
 
@@ -101,4 +103,46 @@ func TestChartMergeRevalidatesAppsOnModuleChange(t *testing.T) {
 
 	_, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--dry-run", "1")
 	require.ErrorContains(t, err, "validating apps/ after")
+}
+
+func TestChartCopyRewritesOnlyItsOwnVersion(t *testing.T) {
+	runOcto, repoDir, _ := setupMonorepoForgeTest(t, &fakeForgeAPI{})
+	source := filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1")
+	services := `package alpha
+
+services: {
+	app: {
+		image:   *"docker.io/acme/alpha:v1.0.0-alpine" | string
+		restart: *"always" | string
+		environment: {
+			PEER:  "10.1.0.0"
+			PROTO: "1.0.0"
+		}
+	}
+	db: image: "docker.io/acme/db:11.0.0"
+}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(source, "services.cue"), []byte(services), 0o600))
+	ref := render.ReadCueModulePath(repoDir) + "/apps/alpha@"
+	example := filepath.Join("examples", "full", "compose.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(source, example)), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(source, example),
+		[]byte("name: full\nx-octocompose:\n  charts:\n    - chart: "+ref+"v1.0.0/r1\n"), 0o600))
+
+	for _, ver := range []string{"v1.0.0/r2", "v1.2.0/r1"} {
+		_, err := runOcto(repoDir, "chart", "copy", source, ver)
+		require.NoError(t, err)
+		dest := filepath.Join(repoDir, "apps", "alpha", filepath.FromSlash(ver))
+		data, err := os.ReadFile(filepath.Join(dest, example))
+		require.NoError(t, err)
+		require.Contains(t, string(data), "- chart: "+ref+ver+"\n")
+
+		data, err = os.ReadFile(filepath.Join(dest, "services.cue"))
+		require.NoError(t, err)
+		semver, _, _ := strings.Cut(ver, "/")
+		require.Equal(t, strings.Replace(services, "alpha:v1.0.0-", "alpha:"+semver+"-", 1), string(data))
+	}
+	data, err := os.ReadFile(filepath.Join(repoDir, "apps", "alpha", "v1.2.0", "r1", "chart.cue"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"1.2.0"`)
 }
