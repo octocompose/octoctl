@@ -136,7 +136,7 @@ func secretsEncryptCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 			encRes.Declared = declared
 
 			if !cmd.Bool("dry-run") {
-				_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: encrypt "+name)
+				_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: encrypt "+name, ageRel, plainRel)
 				if err != nil {
 					return err
 				}

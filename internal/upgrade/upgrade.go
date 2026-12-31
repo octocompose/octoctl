@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -851,7 +852,11 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		return fmt.Errorf("%w; the upgrade itself completed, live build is %s", bounceErr, builds.Path(eng.Cwd, opts.Target))
 	}
 
-	_, err = shared.CommitDeployment(ctx, eng.Cwd, "upgrade: "+opts.Target)
+	paths := []string{path.Join(shared.DeploymentDir, shared.TargetsDir, opts.Target, "versions")}
+	for _, rp := range writtenRepos {
+		paths = append(paths, path.Join(shared.DeploymentDir, shared.SourcesDir, rp.repo))
+	}
+	_, err = shared.CommitDeployment(ctx, eng.Cwd, "upgrade: "+opts.Target, paths...)
 	if err != nil {
 		return err
 	}

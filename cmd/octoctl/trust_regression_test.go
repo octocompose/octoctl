@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -49,6 +50,34 @@ func TestChartMergeRefusesToBreakTheChain(t *testing.T) {
 			require.Equal(t, base, testutil.RunGit(t, f.bareOrigin, "rev-parse", "main"))
 		})
 	}
+}
+
+func TestDeploymentCommitHoldsOnlyWrittenPaths(t *testing.T) {
+	remote, _, _ := setupSignedChartsRemote(t)
+	rev := testutil.RunGit(t, remote, "rev-parse", "HEAD")
+	deployDir, cacheDir, globalCfg := setupPullDeployment(t, remote, rev)
+	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "secret.txt"), []byte("PW=hunter2\n"), 0o600))
+	testutil.RunGit(t, remote, "commit", "-S", "--allow-empty", "-m", "more")
+
+	_, err := runOctoCmd(t, deployDir, globalCfg, "pull", "--cache-dir", cacheDir)
+	require.NoError(t, err)
+	require.Equal(t, "octocompose/sources/"+testChartsRepo+"/revision",
+		testutil.RunGit(t, deployDir, "show", "--name-only", "--format=", "HEAD"))
+	require.Equal(t, "?? secret.txt", testutil.RunGit(t, deployDir, "status", "--porcelain"))
+
+	// A commit that fails verification is undone without touching other edits:
+	// revoking the only maintainer breaks the chain.
+	head := testutil.RunGit(t, deployDir, "rev-parse", "HEAD")
+	gitignore := filepath.Join(deployDir, ".gitignore")
+	require.NoError(t, os.WriteFile(gitignore, []byte("edited\n"), 0o600))
+	keys, err := octogit.LoadKeys(t.Context(), octogit.Config{Dir: deployDir}, "HEAD")
+	require.NoError(t, err)
+	_, err = runOctoCmd(t, deployDir, globalCfg, "trust", "remove", keys[0].Fingerprint)
+	require.ErrorIs(t, err, octogit.ErrNoKeys)
+	require.Equal(t, head, testutil.RunGit(t, deployDir, "rev-parse", "main"))
+	data, err := os.ReadFile(gitignore)
+	require.NoError(t, err)
+	require.Equal(t, "edited\n", string(data))
 }
 
 func TestChartCopyRefusesItsOwnSource(t *testing.T) {

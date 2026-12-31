@@ -3,6 +3,7 @@ package verify
 import (
 	"context"
 	"fmt"
+	"path"
 
 	"github.com/octocompose/octoctl/internal/shared"
 
@@ -138,7 +139,8 @@ func pullSource(ctx context.Context, eng *octo.Engine, prog progress.Processor, 
 		if err != nil {
 			return err
 		}
-		_, err = shared.CommitDeployment(ctx, eng.Cwd, "pull: update "+repo+" to "+shared.ShortRev(res.Commit.SHA))
+		_, err = shared.CommitDeployment(ctx, eng.Cwd, "pull: update "+repo+" to "+shared.ShortRev(res.Commit.SHA),
+			path.Join(shared.DeploymentDir, shared.SourcesDir, repo))
 		if err != nil {
 			return err
 		}

@@ -109,6 +109,8 @@ and plaintext secrets (`octocompose/secrets/*` and
 `octocompose/targets/*/secrets/*`, with `*.age` re-included) and commits
 everything else - `sources/` pins, `recipients/`, `targets/*/versions/`, and
 encrypted `targets/*/secrets/*.age` - as signed commits on the deployment
-chain. Review host-specific target vars like `remote` before sharing a
+chain. Later commands commit only the files they wrote: your own edits to
+`compose.yaml` or `recipients/` stay uncommitted until you commit them. Review
+host-specific target vars like `remote` before sharing a
 deployment repo, and never place plaintext secrets under `secrets/` directories.
 Per-host overrides always work via engine environment variables.

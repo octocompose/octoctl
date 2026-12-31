@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -524,7 +525,7 @@ func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) error {
 	if dryRun {
 		_, err = fmt.Fprintf(eng.Out, "dry-run: would initialize target %s in %s\n", target, eng.Cwd)
 	} else {
-		_, err = shared.CommitDeployment(ctx, workDir, "init: add target "+target)
+		_, err = shared.CommitDeployment(ctx, workDir, "init: add target "+target, path.Join(shared.DeploymentDir, shared.TargetsDir, target))
 		if err == nil {
 			_, err = fmt.Fprintf(eng.Out, "initialized target %s in %s\n", target, eng.Cwd)
 		}
@@ -871,7 +872,17 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 		return err
 	}
 
-	_, err = shared.CommitDeployment(ctx, destDir, "init: add chart "+chartRefForConfig)
+	composeRel, err := filepath.Rel(destDir, in.BaseFile)
+	if err != nil {
+		return err
+	}
+	written := []string{filepath.ToSlash(composeRel)}
+	if pin != nil {
+		written = append(written,
+			path.Join(shared.DeploymentDir, shared.SourcesDir, pin.repo),
+			path.Join(shared.DeploymentDir, shared.TargetsDir, target, "versions", pin.repo))
+	}
+	_, err = shared.CommitDeployment(ctx, destDir, "init: add chart "+chartRefForConfig, written...)
 	if err != nil {
 		return err
 	}

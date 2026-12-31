@@ -74,7 +74,7 @@ For Git chart references, `octo init`:
 7. Runs chart secret generators/prompts (`x-octocompose.generate` / `prompt`)
    for the base chart and enabled extensions, writing encrypted
    `secrets/<name>.age` files.
-8. Writes `.gitignore` ignoring `builds/` and `octocompose/`.
+8. Writes `.gitignore` ignoring `builds/`, `.env`, and plaintext secrets.
 
 ### Adding a target
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -79,6 +80,7 @@ func AddSigners(ctx context.Context, cwd string, pubLines []string, role string)
 
 	cfg := octogit.Config{Dir: root}
 	added := make([]octogit.Key, 0, len(pubLines))
+	paths := make([]string, 0, len(pubLines))
 	for _, line := range pubLines {
 		pubKey, comment, _, _, err := ssh.ParseAuthorizedKey([]byte(line)) //nolint:dogsled // ssh.ParseAuthorizedKey returns 5 values
 		if err != nil {
@@ -98,9 +100,10 @@ func AddSigners(ctx context.Context, cwd string, pubLines []string, role string)
 		}
 		key.Fingerprint = ssh.FingerprintSHA256(pubKey)
 		added = append(added, key)
+		paths = append(paths, path.Join(shared.SigningDir, key.Role, key.UUID))
 	}
 
-	_, err = shared.CommitDeployment(ctx, root, fmt.Sprintf("trust: add %d %s key(s)", len(added), role))
+	_, err = shared.CommitDeployment(ctx, root, fmt.Sprintf("trust: add %d %s key(s)", len(added), role), paths...)
 	if err != nil {
 		return nil, err
 	}
@@ -134,13 +137,15 @@ func RevokeSigner(ctx context.Context, cwd string, target string, until time.Tim
 		return octogit.Key{}, fmt.Errorf("%w: no deployment signer matches %q (match by fingerprint or UUID)", shared.ErrNotFound, target)
 	}
 
+	paths := make([]string, 0, len(matched))
 	for _, k := range matched {
 		err := octogit.RevokeKey(cfg, k.Ref(), until, reason)
 		if err != nil {
 			return octogit.Key{}, err
 		}
+		paths = append(paths, path.Join(shared.SigningDir, k.Role, k.UUID))
 	}
-	_, err = shared.CommitDeployment(ctx, root, "trust: revoke "+matched[0].Fingerprint)
+	_, err = shared.CommitDeployment(ctx, root, "trust: revoke "+matched[0].Fingerprint, paths...)
 	if err != nil {
 		return octogit.Key{}, err
 	}

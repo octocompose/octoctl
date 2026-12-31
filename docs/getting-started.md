@@ -84,7 +84,7 @@ octoctl octo init octocompose.dev/v1/apps/penpot ./my-penpot
    emitting defaults as commented documentation.
 5. Generating or prompting for chart-defined secrets and encrypting them into
    `octocompose/secrets/*.age` (when recipients are configured).
-6. Writing `.gitignore` (ignoring `builds/` and `octocompose/` by default).
+6. Writing `.gitignore` (ignoring `builds/`, `.env`, and plaintext secrets).
 
 Pass `--yes` to take every default, or `--values <file>` to answer from a file
 instead of the prompts; the examples on the [home page](index.md) use `--yes`. Then

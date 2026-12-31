@@ -192,7 +192,7 @@ func secretsEditCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 				return err
 			}
 			if !cmd.Bool("dry-run") {
-				_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: edit "+name)
+				_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: edit "+name, relPath)
 			}
 			return err
 		},
