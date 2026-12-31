@@ -131,7 +131,7 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	}
 
 	if !isLocalChartRef(chartArg) {
-		p, fetchErr := fetchGitChartSource(ctx, eng, opts.CacheDir, opts.Yes, chartArg, globalCfg)
+		p, fetchErr := fetchGitChartSource(ctx, eng, opts.CacheDir, opts.Yes, chartArg, globalCfg, "")
 		if fetchErr != nil {
 			return fetchErr
 		}
@@ -199,10 +199,6 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	}
 
 	if pin != nil {
-		err = checkRepoBranch(workDir, pin.repo, pin.source.Branch)
-		if err != nil {
-			return err
-		}
 		err = shared.WriteSourcePin(workDir, pin.repo, pin.source)
 		if err != nil {
 			return err
@@ -640,7 +636,7 @@ func localChartRefForConfig(destDir string, chartArg string, chartDir string) st
 
 // fetchGitChartSource syncs and verifies a Git chart ref, records its pin,
 // and resolves the version to pin.
-func fetchGitChartSource(ctx context.Context, eng *octo.Engine, cacheDir string, assumeYes bool, chartArg string, globalCfg config.Octoctl) (gitChartPin, error) {
+func fetchGitChartSource(ctx context.Context, eng *octo.Engine, cacheDir string, assumeYes bool, chartArg string, globalCfg config.Octoctl, deployDir string) (gitChartPin, error) {
 	ref, err := shared.ResolveRef(ctx, chartArg, globalCfg.Repos.Rewrite)
 	if err != nil {
 		return gitChartPin{}, err
@@ -668,14 +664,26 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, cacheDir string,
 		return gitChartPin{}, fmt.Errorf("detecting module root in %s: %w", ref.Repo, err)
 	}
 
-	cfg := octogit.Config{Dir: repoDir, Prefix: modPrefix}
-	res, err := octogit.Verify(ctx, cfg, "", headRev)
+	var pinned shared.SourcePin
+	if deployDir != "" {
+		pinned, err = shared.ReadSourcePin(deployDir, ref.Repo)
+		if err != nil && !errors.Is(err, shared.ErrNotFound) {
+			return gitChartPin{}, err
+		}
+	}
+	isPinned := pinned.Revision != ""
+	if isPinned && pinned.Branch != branch {
+		return gitChartPin{}, fmt.Errorf("deployment pins %s at branch %s, refusing to re-pin to %s: one branch per repo per deployment", ref.Repo, pinned.Branch, branch)
+	}
+
+	cfg := octogit.Config{Dir: repoDir, Prefix: modPrefix, Pin: pinned.SignersHash}
+	res, err := octogit.Verify(ctx, cfg, pinned.Revision, headRev)
 	if err != nil {
 		return gitChartPin{}, fmt.Errorf("verifying chart repo trust chain: %w", err)
 	}
 
 	_, _ = fmt.Fprintf(eng.Out, "Commit %s signed by %s/%s %s\n", shared.ShortRev(headRev), res.Commit.Role, res.Commit.UUID, res.Commit.Fingerprint)
-	if !assumeYes {
+	if !assumeYes && !isPinned {
 		ans, promptErr := eng.PromptLine(fmt.Sprintf("Trust signers from %s/signing/? (y/N)", ref.Repo), "N")
 		if promptErr != nil {
 			return gitChartPin{}, promptErr
@@ -717,9 +725,9 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, cacheDir string,
 		return gitChartPin{}, err
 	}
 
-	var aliases []string
-	if ref.Alias != "" {
-		aliases = []string{ref.Alias}
+	aliases := pinned.Aliases
+	if ref.Alias != "" && !slices.Contains(aliases, ref.Alias) {
+		aliases = append(aliases, ref.Alias)
 	}
 
 	return gitChartPin{
@@ -730,23 +738,6 @@ func fetchGitChartSource(ctx context.Context, eng *octo.Engine, cacheDir string,
 		chartDir:  filepath.Join(repoDir, filepath.FromSlash(chartRel)),
 		refForCfg: ref.Repo + "/" + subpath,
 	}, nil
-}
-
-// checkRepoBranch refuses a chart whose branch differs from the branch already
-// pinned for its repo: a source pin holds one branch per repo.
-func checkRepoBranch(dir string, repo string, branch string) error {
-	pinned, err := shared.ReadSourcePin(dir, repo)
-	if err != nil {
-		if errors.Is(err, shared.ErrNotFound) {
-			return nil
-		}
-		return err
-	}
-	if pinned.Branch == branch {
-		return nil
-	}
-
-	return fmt.Errorf("deployment pins %s at branch %s, refusing to re-pin to %s: one branch per repo per deployment", repo, pinned.Branch, branch)
 }
 
 // resolveInitOperator picks the operator for octo init: explicit flag, global
@@ -839,7 +830,7 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 		}
 		chartRefForConfig = localChartRefForConfig(destDir, chartArg, chartDir)
 	} else {
-		p, fetchErr := fetchGitChartSource(ctx, eng, cacheDir, assumeYes, chartArg, globalCfg)
+		p, fetchErr := fetchGitChartSource(ctx, eng, cacheDir, assumeYes, chartArg, globalCfg, destDir)
 		if fetchErr != nil {
 			return fetchErr
 		}
@@ -853,10 +844,6 @@ func addChartToDeployment(ctx context.Context, eng *octo.Engine, destDir string,
 	}
 
 	if pin != nil {
-		err = checkRepoBranch(destDir, pin.repo, pin.source.Branch)
-		if err != nil {
-			return err
-		}
 		err = shared.WriteSourcePin(destDir, pin.repo, pin.source)
 		if err != nil {
 			return err

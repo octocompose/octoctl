@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,6 +11,7 @@ import (
 	octogit "github.com/octocompose/octo/git"
 
 	"github.com/octocompose/octoctl/internal/publish"
+	"github.com/octocompose/octoctl/internal/shared"
 	"github.com/octocompose/octoctl/internal/testutil"
 )
 
@@ -50,6 +52,41 @@ func TestChartMergeRefusesToBreakTheChain(t *testing.T) {
 			require.Equal(t, base, testutil.RunGit(t, f.bareOrigin, "rev-parse", "main"))
 		})
 	}
+}
+
+func TestInitAddChartVerifiesFromExistingPin(t *testing.T) {
+	remote, _, _ := setupSignedChartsRemote(t)
+	rev := testutil.RunGit(t, remote, "rev-parse", "HEAD")
+	deployDir, _, globalCfg := setupPullDeployment(t, remote, rev)
+	composeYAML := "name: d\nx-octocompose:\n  charts:\n    - chart: example.com/team/charts/apps/demo\n"
+	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte(composeYAML), 0o600))
+	testutil.RunGit(t, deployDir, "add", "-A")
+	testutil.RunGit(t, deployDir, "commit", "-S", "-m", "compose")
+	before, err := shared.ReadSourcePin(deployDir, testChartsRepo)
+	require.NoError(t, err)
+
+	add := func(cfg string) error {
+		_, err := runOctoCmd(t, deployDir, cfg, "init", "--yes", "-o", "docker", "--cache-dir", t.TempDir(), testChartsRepo+"/apps/demo", deployDir)
+		return err
+	}
+
+	// Same repo name, foreign signers.
+	foreign, _, _ := setupSignedChartsRemote(t)
+	data, err := os.ReadFile(globalCfg)
+	require.NoError(t, err)
+	foreignCfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(foreignCfg, []byte(strings.ReplaceAll(string(data), remote, foreign)), 0o600))
+	require.Error(t, add(foreignCfg))
+	after, err := shared.ReadSourcePin(deployDir, testChartsRepo)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+
+	// A descendant of the pinned revision still adds.
+	testutil.RunGit(t, remote, "commit", "-S", "--allow-empty", "-m", "more")
+	require.NoError(t, add(globalCfg))
+	after, err = shared.ReadSourcePin(deployDir, testChartsRepo)
+	require.NoError(t, err)
+	require.Equal(t, testutil.RunGit(t, remote, "rev-parse", "HEAD"), after.Revision)
 }
 
 func TestDeploymentCommitHoldsOnlyWrittenPaths(t *testing.T) {
