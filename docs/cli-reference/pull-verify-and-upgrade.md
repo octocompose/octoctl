@@ -163,7 +163,9 @@ restored, so the deployment is exactly where it was.
      print a warning and continue), then runs `up -d --remove-orphans` from it
      via the selected operator, swapping it into `builds/<target>/` only once
      that succeeds, and prints any chart messages for that step.
-   - If a step fails, rolls back everything written so far: every touched
+   - If a step fails, its build cannot be swapped in, or the upgrade is
+     interrupted (`Ctrl-C`, `SIGTERM`), rolls back everything written so far:
+     every touched
      chart's version pin to its pre-upgrade version, every written repo's source
      pin and signers to the old revision and hash, stops services and restores
      the pre-upgrade data backup if one was taken

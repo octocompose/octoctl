@@ -6,10 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/octocompose/octoctl/internal/shared"
@@ -697,6 +700,11 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		}
 	}
 
+	// An interrupt no longer ends the process here: a running engine gets it
+	// and fails its step, and between two of them the loop rolls back.
+	interrupted, stopSignals := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
 	for _, p := range plans {
 		rp := repos[p.ref.Repo]
 		if !slices.Contains(writtenRepos, rp) {
@@ -715,6 +723,10 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		}
 
 		for _, step := range p.steps {
+			if interrupted.Err() != nil {
+				_, rollbackErr := rollback()
+				return errors.Join(fmt.Errorf("upgrade interrupted before step %s of %s", step.ver.String(), p.chart.Ref), rollbackErr)
+			}
 			stepID := p.chart.Ref + "@" + step.ver.String()
 			prog.On(progress.Event{ID: p.chart.Ref, Text: "Upgrading", Status: progress.Working})
 			prog.On(progress.Event{ID: stepID, ParentID: p.chart.Ref, Text: "Preparing", Status: progress.Working})
@@ -783,6 +795,12 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				}
 			}
 
+			if interrupted.Err() != nil {
+				_ = builds.Discard(eng.Cwd, opts.Target)
+				_, rollbackErr := rollback()
+				return errors.Join(fmt.Errorf("upgrade interrupted before deploying step %s of %s", step.ver.String(), p.chart.Ref), rollbackErr)
+			}
+
 			deployed = true
 			runErr := deploy(ctx, stepEng, staging)
 			if runErr != nil {
@@ -818,7 +836,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 
 			err = builds.Swap(eng.Cwd, opts.Target)
 			if err != nil {
-				return fmt.Errorf("swapping the staged build into %s: %w", builds.Path(eng.Cwd, opts.Target), err)
+				_, rollbackErr := rollback()
+				return errors.Join(fmt.Errorf("swapping the staged build into %s: %w", builds.Path(eng.Cwd, opts.Target), err), rollbackErr)
 			}
 
 			p.lastCompleted = step.ver

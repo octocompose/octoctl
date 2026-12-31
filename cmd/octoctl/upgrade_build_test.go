@@ -20,13 +20,15 @@ import (
 
 // setupDemoUpgrade pins the demo chart at v1.0.0/r1 - planning the two steps
 // v1.1.0/r10 and v2.0.0/r3 - and logs every engine call with its rendered
-// image, failing the up whose image contains $FAIL_ON after logging it.
+// image, failing the up whose image contains $FAIL_ON after logging it. With
+// $BREAK_SWAP naming a marker file, the first up removes the build it ran from.
 func setupDemoUpgrade(t *testing.T) (deployDir string, cacheDir string, callLog string) {
 	t.Helper()
 	t.Setenv("OCTOCOMPOSE_TARGET", "")
 	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
 	t.Setenv("INCUS_REMOTE", "")
 	t.Setenv("FAIL_ON", "")
+	t.Setenv("BREAK_SWAP", "")
 	// Renders outside the upgrade command fall back to the user cache dir.
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 
@@ -69,6 +71,10 @@ fi
 printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 case "$*" in
   *"up -d"*)
+    if [ -n "$BREAK_SWAP" ] && [ ! -e "$BREAK_SWAP" ]; then
+      touch "$BREAK_SWAP"
+      rm -rf "$(dirname "$(dirname "$2")")"
+    fi
     if [ -n "$FAIL_ON" ]; then
       case "$img" in
         *"$FAIL_ON"*) exit 1 ;;
