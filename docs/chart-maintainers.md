@@ -297,6 +297,9 @@ lifecycle: {
   another chart's step from its own `run` list by using that address, and drops
   steps it does not want with `skip`. A chart's own `x-octocompose` must not
   carry `lifecycle` or `skip`; `octoctl` rejects those rather than ignore them.
+  A `skip` address that no chart or deployment declares is an error.
+- A step's own `image` and `volumes` get the same registry rewrites and
+  host-path resolution as the deployment's services.
 - `octoctl` renders each phase to `builds/<target>/octo_phases/<phase>.yaml` and
   runs a step as `run --rm <phase>-<n>` with the project's `compose.yaml` beside
   it, so the step sees the project's volumes, networks and secrets, and

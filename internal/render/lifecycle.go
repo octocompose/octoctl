@@ -11,6 +11,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/mod/semver"
 
+	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/shared"
 )
 
@@ -96,6 +97,10 @@ func collectPhases(decls []lifecycle, skip []string, ctx PhaseContext) ([]phaseR
 
 	skipped := make(map[string]bool, len(skip))
 	for _, address := range skip {
+		_, ok := registry[address]
+		if !ok {
+			return nil, nil, fmt.Errorf("x-octocompose.skip lists step %s, which nothing declares", address)
+		}
 		skipped[address] = true
 	}
 
@@ -353,7 +358,7 @@ func chartLifecycle(inst cue.Value, ref string) (lifecycle, error) {
 }
 
 // writePhases writes one Compose file per non-empty phase into dir/octo_phases.
-func writePhases(dir string, runs []phaseRun, services *yaml.Node) error {
+func writePhases(dir string, runs []phaseRun, services *yaml.Node, cwd string, rewrites map[string]string) error {
 	nonEmpty := make([]phaseRun, 0, len(runs))
 	for _, run := range runs {
 		if len(run.steps) > 0 {
@@ -372,7 +377,7 @@ func writePhases(dir string, runs []phaseRun, services *yaml.Node) error {
 	}
 
 	for _, run := range nonEmpty {
-		data, err := phaseYAML(run, services)
+		data, err := phaseYAML(run, services, cwd, rewrites)
 		if err != nil {
 			return err
 		}
@@ -388,10 +393,10 @@ func writePhases(dir string, runs []phaseRun, services *yaml.Node) error {
 }
 
 // phaseYAML encodes one phase as a Compose file holding only its step services.
-func phaseYAML(run phaseRun, services *yaml.Node) ([]byte, error) {
+func phaseYAML(run phaseRun, services *yaml.Node, cwd string, rewrites map[string]string) ([]byte, error) {
 	svcMap := &yaml.Node{Kind: yaml.MappingNode}
 	for i, ref := range run.steps {
-		service, err := stepService(ref, services)
+		service, err := stepService(ref, services, cwd, rewrites)
 		if err != nil {
 			return nil, err
 		}
@@ -412,9 +417,10 @@ func phaseYAML(run phaseRun, services *yaml.Node) ([]byte, error) {
 	return encodeYAML(doc)
 }
 
-// stepService turns one step fragment into a Compose service, resolving the
+// stepService turns one step fragment into a Compose service, giving its own
+// image and volumes what the deployment's services already got, resolving the
 // service it inherits from and pinning its restart policy.
-func stepService(ref stepRef, services *yaml.Node) (*yaml.Node, error) {
+func stepService(ref stepRef, services *yaml.Node, cwd string, rewrites map[string]string) (*yaml.Node, error) {
 	encoded, err := cueyaml.Encode(ref.value)
 	if err != nil {
 		return nil, fmt.Errorf("encoding step %s: %w", ref.address, err)
@@ -431,6 +437,12 @@ func stepService(ref stepRef, services *yaml.Node) (*yaml.Node, error) {
 	}
 
 	service := doc.Content[0]
+	image := mapValue(service, "image")
+	if image != nil {
+		image.Value = config.RewriteImage(image.Value, rewrites)
+	}
+	normalizeVolumes(mapValue(service, "volumes"), cwd)
+
 	inherited := mapValue(service, "service")
 	if inherited != nil {
 		from := mapValue(services, inherited.Value)

@@ -344,6 +344,8 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 		overlays:    overlays,
 		runs:        runs,
 		services:    mapValue(root, "services"),
+		cwd:         cwd,
+		rewrites:    effectiveOctoctl.Registries.Rewrite,
 	})
 	if err != nil {
 		return Result{}, err
@@ -1424,6 +1426,8 @@ type buildOutput struct {
 	overlays    []Overlay
 	runs        []phaseRun
 	services    *yaml.Node
+	cwd         string
+	rewrites    map[string]string
 }
 
 // writeBuildOutput writes the rendered build: the compose file, the feature
@@ -1505,7 +1509,7 @@ func writeBuildOutput(buildDir string, out buildOutput) (string, []string, error
 		overlayPaths = append(overlayPaths, p)
 	}
 
-	err = writePhases(buildDir, out.runs, out.services)
+	err = writePhases(buildDir, out.runs, out.services, out.cwd, out.rewrites)
 	if err != nil {
 		return "", nil, err
 	}
