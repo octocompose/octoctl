@@ -3,7 +3,7 @@
 AI-specific and meta rules for working in this repository.
 
 To get an idea about the project read [README.md](README.md)
-and the user docs and specs in `docs/`.
+and the user docs in `docs/`.
 
 ## Rule hierarchy
 

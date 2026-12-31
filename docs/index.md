@@ -134,7 +134,6 @@ octoctl down
 | [Chart Maintainers](chart-maintainers.md)         | Authoring, `@init(...)` defaults, versioning, signing, and publishing charts |
 | [Environment Variables](environment-variables.md) | Complete reference of `OCTOCOMPOSE_*` and engine env vars                    |
 | [FAQ](faq.md)                                     | Engine differences: healthchecks, `service_healthy`, init prompts            |
-| [Specs](specs/index.md)                           | Specs in development: the control-plane stack, SSH auth, and the Git tree    |
 
 ## Contributing
 

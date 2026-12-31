@@ -61,9 +61,3 @@ nav:
   - Chart Maintainers: chart-maintainers.md
   - Environment Variables: environment-variables.md
   - FAQ: faq.md
-  - Specs:
-      - Overview: specs/index.md
-      - Terms: specs/terms.md
-      - The Ecosystem: specs/ecosystem.md
-      - SSH Authentication: specs/ssh-authentication.md
-      - The Git Tree: specs/git-tree.md
