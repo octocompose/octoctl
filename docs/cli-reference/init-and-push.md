@@ -162,7 +162,7 @@ Execution steps:
    any other chart version (the `ver` package and its `variants`); apps are
    re-validated against the re-pointed `package.cue` when the PR merges.
 4. Aborts if `<version-dir>` already exists on the remote base branch (checked
-   via the forge contents API when the remote maps to a forge, else
+   via the forge contents API when the remote maps to a forge, then with
    `git fetch` + `ls-tree`; hinting `octoctl octo chart copy`).
 5. Verifies that `user.signingkey` matches an active key in the repo's
    `signing/` store next to `cue.mod/` (for vendor `octo/` layouts, the module

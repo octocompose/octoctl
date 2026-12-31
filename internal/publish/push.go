@@ -274,18 +274,15 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 		return nil // no remote configured: nothing to check against
 	}
 
-	// The forge check is best-effort for reads: on any forge error (e.g. a
-	// rejected API token in CI) fall through to the git fetch + ls-tree check,
-	// which uses the same remote via git credentials.
+	// Only a hit from the forge is conclusive: a private repo without a token
+	// answers "not found" too. Everything else falls through to the git fetch +
+	// ls-tree check, which uses the same remote via git credentials.
 	target, err := octoforge.Resolve(ctx, remoteURL, octoforge.Opts{RequireAuth: false})
 	if err == nil {
 		exists, checkErr := target.PathExistsOnBranch(ctx, branch, relDir)
-		if checkErr == nil {
-			if exists {
-				return fmt.Errorf("%w: %s already exists on %s/%s (use `octoctl octo chart copy` to bump revision)",
-					ErrAlreadyPublished, relDir, remote, branch)
-			}
-			return nil
+		if checkErr == nil && exists {
+			return fmt.Errorf("%w: %s already exists on %s/%s (use `octoctl octo chart copy` to bump revision)",
+				ErrAlreadyPublished, relDir, remote, branch)
 		}
 	}
 
