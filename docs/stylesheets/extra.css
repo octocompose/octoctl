@@ -1,0 +1,58 @@
+/* Ayu Dark with the logo blue (#4193b9) as the accent. */
+:root {
+  --md-primary-fg-color: #0a0e14;
+  --md-primary-fg-color--light: #131721;
+  --md-primary-fg-color--dark: #01060e;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: #b3b1ad;
+}
+
+[data-md-color-scheme="default"] {
+  --md-accent-fg-color: #4193b9;
+  --md-accent-fg-color--transparent: #4193b91a;
+  /* The logo dark blue; #4193b9 is below 4.5:1 on white. */
+  --md-typeset-a-color: #08558c;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-accent-fg-color: #ffb454;
+  --md-accent-fg-color--transparent: #ffb4541a;
+  --md-typeset-a-color: #4193b9;
+
+  --md-default-fg-color: #b3b1ad;
+  --md-default-fg-color--light: #b3b1adb3;
+  --md-default-fg-color--lighter: #b3b1ad52;
+  --md-default-fg-color--lightest: #b3b1ad1f;
+  --md-default-bg-color: #0a0e14;
+  --md-default-bg-color--light: #0a0e148a;
+  --md-default-bg-color--lighter: #0a0e1442;
+  --md-default-bg-color--lightest: #0a0e1412;
+
+  --md-code-fg-color: #b3b1ad;
+  --md-code-bg-color: #131721;
+  --md-code-bg-color--light: #131721e6;
+  --md-code-bg-color--lighter: #1317218a;
+  --md-code-hl-color: #4193b9;
+  --md-code-hl-color--light: #4193b91a;
+  --md-code-hl-number-color: #ffee99;
+  --md-code-hl-special-color: #f07178;
+  --md-code-hl-function-color: #ffb454;
+  --md-code-hl-constant-color: #95e6cb;
+  --md-code-hl-keyword-color: #59c2ff;
+  --md-code-hl-string-color: #c2d94c;
+
+  --md-typeset-mark-color: #4193b94d;
+  --md-typeset-table-color: #b3b1ad1f;
+  --md-typeset-table-color--light: #b3b1ad09;
+  --md-footer-bg-color: #01060e;
+  --md-footer-bg-color--dark: #01060e;
+}
+
+.md-header {
+  border-bottom: 0.15rem solid #4193b9;
+}
+
+[data-md-color-scheme="slate"] .md-typeset :is(h1, h2) {
+  color: var(--md-default-fg-color);
+  font-weight: 400;
+}

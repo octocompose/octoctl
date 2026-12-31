@@ -14,6 +14,10 @@ below and never reaches the engine. Everything else - including top-level
 the selected Compose engine (to pass an engine flag spelled like a global
 option, put it after the subcommand: octoctl up --target x).
 
+"octoctl octo" takes the same leading global options after octo and answers
+--version/-v/version with the octoctl version line, so the management CLI can
+be aliased: alias octo='octoctl octo'.
+
 OctoCompose commands:
   octoctl octo init [<chart-ref> [dir]]     Initialize a deployment from a chart, or add a target
   octoctl octo pull [--repo <repo>]         Fetch and verify pinned chart sources
@@ -29,8 +33,9 @@ OctoCompose commands:
   octoctl octo trust add <source>          Add a deployment signer key (file, key line, or github:<user>)
   octoctl octo trust remove <signer>       Revoke a deployment signer key (time-bounded expiry)
   octoctl octo trust list                  List the deployment's own signer keys
+  octoctl octo targets                     List the deployment's targets
   octoctl octo chart init [--repo] <dir>    Scaffold a new chart or charts monorepo root
-  octoctl octo chart version <from> [new]   Copy a chart version to a new revision/version
+  octoctl octo chart copy <from> [new]      Copy a chart version to a new revision/version
   octoctl octo chart push <dir>             Validate, SSH-sign, push a chart version, open a PR
   octoctl octo chart merge <pr-id>          Validate, SSH-sign, and merge a chart pull request
   octoctl octo chart revoke <signer>        Revoke a chart repository SSH signer key

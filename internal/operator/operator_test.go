@@ -3,7 +3,9 @@ package operator_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,6 +36,7 @@ func testRender(ctx context.Context, opts octo.RenderOptions) (octo.RenderResult
 	}
 
 	return octo.RenderResult{
+		Project:     res.Project,
 		ComposeFile: res.ComposeFile,
 		Overlays:    res.Overlays,
 		EnvSecrets:  res.EnvSecrets,
@@ -578,7 +581,8 @@ esac
 		{Phase: "post-upgrade", Address: "third", Service: "post-upgrade-3"},
 	}, res.Steps)
 
-	require.NoError(t, eng.RunPhase(context.Background(), "default@incus", op, res, "pre-upgrade"))
+	err = eng.RunPhase(context.Background(), "default@incus", op, res, "pre-upgrade", octo.RunPhaseOptions{})
+	require.NoError(t, err)
 
 	phaseFile := filepath.Join(res.BuildDir, "octo_phases", "pre-upgrade.yaml")
 	logBytes, err := os.ReadFile(argLog)
@@ -586,7 +590,7 @@ esac
 	require.Contains(t, string(logBytes), "-f "+res.ComposeFile+" -f "+phaseFile+" --os-env run --rm pre-upgrade-1\n")
 
 	// The step loop stops at the first non-zero exit and names the step.
-	runErr := eng.RunPhase(context.Background(), "default@incus", op, res, "post-upgrade")
+	runErr := eng.RunPhase(context.Background(), "default@incus", op, res, "post-upgrade", octo.RunPhaseOptions{})
 	require.Error(t, runErr)
 	require.Contains(t, runErr.Error(), "post-upgrade step second (post-upgrade-2")
 	require.Contains(t, runErr.Error(), "post-upgrade.yaml")
@@ -628,6 +632,99 @@ services:
 	require.NoError(t, err)
 	require.Empty(t, res.Steps)
 
-	require.NoError(t, eng.RunPhase(context.Background(), "default@incus", op, res, "post-upgrade"))
+	err = eng.RunPhase(context.Background(), "default@incus", op, res, "post-upgrade", octo.RunPhaseOptions{})
+	require.NoError(t, err)
 	require.NoFileExists(t, argLog)
+}
+
+func TestRunPhaseKeepGoingRunsEveryStepAndCapturesOutput(t *testing.T) {
+	cwd := t.TempDir()
+	binDir := t.TempDir()
+	argLog := filepath.Join(cwd, "args.log")
+
+	writeCompose(t, cwd, `
+name: phase-app
+x-octocompose:
+  lifecycle:
+    steps:
+      first:
+        image:   docker.io/library/busybox:1.36
+        volumes: ["data:/data"]
+        command: ["sh", "-c", "true"]
+      second:
+        image:   docker.io/library/busybox:1.36
+        volumes: ["data:/data"]
+        command: ["sh", "-c", "exit 3"]
+      third:
+        image:   docker.io/library/busybox:1.36
+        volumes: ["data:/data"]
+        command: ["sh", "-c", "true"]
+    run:
+      test: ["first", "second", "third"]
+volumes:
+  data: {}
+services:
+  web:
+    image: docker.io/library/nginx:1.27
+`)
+	writeFakeBin(t, binDir, "incus-compose", `
+printf 'ARGS=%s\n' "$*" >> "`+argLog+`"
+case "$*" in
+  *"run --rm --no-deps test-2"*) echo "boom"; exit 3 ;;
+  *"run --rm --no-deps"*) echo "step says hi" ;;
+esac
+`)
+	t.Setenv("PATH", binDir)
+
+	eng := octo.NewEngine(cwd, []string{"up", "-d"})
+	eng.GlobalConfigPath = ""
+	eng.RenderFunc = testRender
+	var streamed bytes.Buffer
+	eng.Out = &streamed
+
+	op, err := operator.NewOperator("incus", eng)
+	require.NoError(t, err)
+
+	res, err := eng.Render(context.Background(), "default@incus")
+	require.NoError(t, err)
+
+	results := make(chan octo.StepResult, len(res.Steps))
+	runErr := eng.RunPhase(context.Background(), "default@incus", op, res, "test", octo.RunPhaseOptions{
+		NoDeps: true, KeepGoing: true, Results: results,
+	})
+	require.EqualError(t, runErr, "1 of 3 test steps failed")
+
+	// A plain count, not the step's exit error: an aggregated run must not
+	// propagate a step's exit code to the process exit status.
+	var exitErr *exec.ExitError
+	require.False(t, errors.As(runErr, &exitErr))
+
+	var got []octo.StepResult
+	for r := range results {
+		got = append(got, r)
+	}
+	require.Equal(t, []octo.StepResult{
+		{Address: "first", Ok: true, Exit: 0, Output: "step says hi\n"},
+		{Address: "second", Ok: false, Exit: 3, Output: "boom\n"},
+		{Address: "third", Ok: true, Exit: 0, Output: "step says hi\n"},
+	}, got)
+
+	// Output still streams to the engine's writer while being captured.
+	require.Contains(t, streamed.String(), "step says hi")
+	require.Contains(t, streamed.String(), "boom")
+
+	// Every step ran with --no-deps, in declared order, past the failure.
+	logBytes, err := os.ReadFile(argLog)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
+	require.Len(t, lines, 3)
+	require.Contains(t, lines[0], "run --rm --no-deps test-1")
+	require.Contains(t, lines[1], "run --rm --no-deps test-2")
+	require.Contains(t, lines[2], "run --rm --no-deps test-3")
+
+	// The phase run leaves the engine's own state alone.
+	require.Equal(t, []string{"up", "-d"}, eng.Args)
+	require.Empty(t, eng.Files)
+	require.Same(t, &streamed, eng.Out)
+	require.Same(t, os.Stderr, eng.Err)
 }

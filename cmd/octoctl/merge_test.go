@@ -60,7 +60,7 @@ func setupMergeFixture(t *testing.T) mergeTestFixture {
 	testutil.RunGit(t, maintRepo, "config", "gpg.format", "ssh")
 	testutil.RunGit(t, maintRepo, "config", "user.signingkey", maintPriv)
 	testutil.RunGit(t, maintRepo, "remote", "add", "origin", bareOrigin)
-	testutil.WriteSigningKey(t, maintRepo, "maintainer", maintPub)
+	testutil.WriteDualSigningKey(t, maintRepo, maintPub)
 
 	// Bootstrap existing released apps on main: flat apps/myapp/v1.0.0/r1 and
 	// nested apps/vendor/demo/v1.0.0/r1.
@@ -163,7 +163,7 @@ func TestOctoChartMergeSquashAndVerify(t *testing.T) {
 
 	// External contributor creates an unsigned PR branch adding apps/myapp/v1.0.0/r2.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-r2")
-	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2")
@@ -208,7 +208,7 @@ func TestOctoChartMergeStrategyMergeAndFF(t *testing.T) {
 
 	// 1. Unsigned PR merged with --strategy merge creates a signed 2-parent merge commit.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-merge")
-	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2")
@@ -236,7 +236,7 @@ func TestOctoChartMergeStrategyMergeAndFF(t *testing.T) {
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-ff", "origin/main")
 	testutil.RunGit(t, f.contribRepo, "config", "gpg.format", "ssh")
 	testutil.RunGit(t, f.contribRepo, "config", "user.signingkey", f.maintPriv)
-	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r3")
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r3")
 	require.NoError(t, err)
 	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r3")
 	testutil.RunGit(t, f.contribRepo, "commit", "-S", "-m", "feat(myapp): add r3")
@@ -289,7 +289,7 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 
 	// 4. Failing examples/full/compose.yaml in a new version fails validation.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-bad-example", "origin/main")
-	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	badEx := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r2", "examples", "full", "compose.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(badEx), 0o750))
@@ -304,7 +304,7 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 
 	// 5. Failing examples/default/values.yaml (bad values key) fails validation too.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-bad-values", "origin/main")
-	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	badValues := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r2", "examples", "default", "values.yaml")
 	require.NoError(t, os.WriteFile(badValues, []byte("port: 999999\n"), 0o600))
@@ -318,7 +318,7 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 
 	// 6. A new nested release apps/vendor/demo/v1.0.0/r2 is accepted as new.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-nested-new", "origin/main")
-	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "vendor", "demo", "v1.0.0", "r1"), "r2")
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "vendor", "demo", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	testutil.RunGit(t, f.contribRepo, "add", "apps/vendor/demo/v1.0.0/r2")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(demo): add nested r2")
@@ -341,7 +341,7 @@ func TestOctoChartMergeImmutabilityAndCUEGuards(t *testing.T) {
 
 	// 8. A compose.yaml example with a bare (unpinned) ref is rejected.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-bare-ref", "origin/main")
-	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	bareEx := filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r2", "examples", "full", "compose.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(bareEx), 0o750))
@@ -591,7 +591,7 @@ func TestOctoChartMergeWithRepoFlag(t *testing.T) {
 	f := setupMergeFixture(t)
 
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-remote", "origin/main")
-	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2 via remote")
@@ -626,7 +626,7 @@ func TestOctoChartMergeDryRunAndSignersWarning(t *testing.T) {
 	aliceFingerprint := testutil.PubKeyFingerprint(t, newMaintPub)
 
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-signer", "origin/main")
-	testutil.WriteSigningKey(t, f.contribRepo, "maintainer", newMaintPub)
+	testutil.WriteDualSigningKey(t, f.contribRepo, newMaintPub)
 	testutil.RunGit(t, f.contribRepo, "add", "signing")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "chore(signing): add alice")
 	pushPRBranch(t, f.contribRepo, 6, "pr-signer")
@@ -658,7 +658,7 @@ func TestOctoChartMergeGitHubMetadata(t *testing.T) {
 	testutil.RunGit(t, f.maintRepo, "config", "url."+f.bareOrigin+".insteadOf", "https://github.com/octocompose/charts.git")
 
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-gh", "origin/main")
-	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2")
@@ -727,4 +727,57 @@ func TestOctoChartMergeGitHubMetadata(t *testing.T) {
 	// The forge's normalized user carries no numeric ID, so the Co-authored-by
 	// trailer comes from the PR head commit's author.
 	assert.Contains(t, commitBody, "Co-authored-by: External Contrib <contrib@example.com>")
+}
+
+func TestOctoChartMergeStaleBranchAppliesPatchOnTopOfBase(t *testing.T) {
+	f := setupMergeFixture(t)
+
+	// Two PR branches cut from the same origin/main, each adding a different
+	// release: PR 30 adds r2, PR 31 adds r3. This mirrors pushing two charts
+	// back-to-back before the first one is merged.
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-r2", "origin/main")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2")
+	pushPRBranch(t, f.contribRepo, 30, "pr-r2")
+
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-r3", "origin/main")
+	_, err = runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r3")
+	require.NoError(t, err)
+	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r3")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r3")
+	pushPRBranch(t, f.contribRepo, 31, "pr-r3")
+
+	// Merge PR 30 first: origin/main gains r2.
+	out, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "30")
+	require.NoError(t, err)
+	assert.Contains(t, out, "merged PR #30 into origin/main")
+
+	// Merge PR 31, whose branch predates r2. Its r3 patch applies on top of
+	// the current main; staging the PR tree wholesale used to fail here with
+	// an immutability violation on the r2 files.
+	out, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "31")
+	require.NoError(t, err)
+	assert.Contains(t, out, "apps/myapp/v1.0.0/r3")
+	assert.Contains(t, out, "merged PR #31 into origin/main")
+
+	// Origin main holds both releases, and the PR 31 merge commit adds only
+	// r3 on top of the previous main, signed by the maintainer.
+	originHead := testutil.RunGit(t, f.bareOrigin, "rev-parse", "refs/heads/main")
+	testutil.VerifySignedBy(t, f.bareOrigin, originHead, f.maintFingerprint)
+
+	for _, p := range []string{
+		"apps/myapp/v1.0.0/r1/chart.cue",
+		"apps/myapp/v1.0.0/r2/chart.cue",
+		"apps/myapp/v1.0.0/r3/chart.cue",
+	} {
+		ok, err := octogit.PathExists(context.Background(), f.bareOrigin, originHead, p)
+		require.NoError(t, err)
+		assert.True(t, ok, "origin/main missing %s", p)
+	}
+
+	diff := testutil.RunGit(t, f.bareOrigin, "diff", "--name-status", "refs/heads/main~1", "refs/heads/main")
+	assert.NotContains(t, diff, "v1.0.0/r2")
+	assert.Contains(t, diff, "apps/myapp/v1.0.0/r3/chart.cue")
 }

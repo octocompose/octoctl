@@ -152,7 +152,7 @@ func seedForgePR(t *testing.T, api *mergeForgeAPI, num int, headSHA string) {
 func pushAppPR(t *testing.T, f mergeTestFixture, prID int, branch string) string {
 	t.Helper()
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", branch)
-	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
 	testutil.RunGit(t, f.contribRepo, "commit", "-m", "feat(myapp): add r2")
@@ -234,7 +234,7 @@ func TestOctoChartMergeFFReportsMerged(t *testing.T) {
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-ff", "origin/main")
 	testutil.RunGit(t, f.contribRepo, "config", "gpg.format", "ssh")
 	testutil.RunGit(t, f.contribRepo, "config", "user.signingkey", f.maintPriv)
-	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "version", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
+	_, err := runMergeOcto(f.contribRepo, "", "", "chart", "copy", filepath.Join(f.contribRepo, "apps", "myapp", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
 	testutil.RunGit(t, f.contribRepo, "add", "apps/myapp/v1.0.0/r2")
 	testutil.RunGit(t, f.contribRepo, "commit", "-S", "-m", "feat(myapp): add r2")

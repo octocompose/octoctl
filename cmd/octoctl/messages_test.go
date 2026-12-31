@@ -202,7 +202,7 @@ func TestOctoUpgradeSurfacesStepMessages(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
 		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	testutil.WriteSigningKey(t, mirrorDir, "maintainer", alicePub)
+	testutil.WriteDualSigningKey(t, mirrorDir, alicePub)
 
 	writeDemoChartVersion(t, mirrorDir, "v1.0.0/r1", "1.0.0", "", "")
 	testutil.RunGit(t, mirrorDir, "add", "-A")

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/octocompose/octoctl/internal/shared"
@@ -38,7 +39,7 @@ func setupSignedChartsRemote(t *testing.T) (string, string, string) {
 	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "cue.mod", "module.cue"),
 		[]byte("module: \"example.com/team/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	testutil.WriteSigningKey(t, repoDir, "maintainer", pubLine)
+	testutil.WriteDualSigningKey(t, repoDir, pubLine)
 
 	commitChartVersion(t, repoDir, "apps", "demo", "v1.0.0", "r1", "1.0.0")
 	testutil.RunGit(t, repoDir, "add", "-A")
@@ -94,6 +95,21 @@ func runOctoCmd(t *testing.T, cwd string, globalCfg string, args ...string) (str
 	return out.String(), err
 }
 
+// runOctoPlain is runOctoCmd with plain progress, returning stdout and stderr.
+// Verify reports entirely through the progress channel, so its output lands on
+// stderr.
+func runOctoPlain(t *testing.T, cwd string, globalCfg string, args ...string) (string, string, error) {
+	t.Helper()
+
+	var out, errBuf bytes.Buffer
+	eng := octo.NewEngine(cwd, append([]string{"octo"}, args...))
+	eng.GlobalConfigPath = globalCfg
+	eng.Out = &out
+	eng.Err = &errBuf
+	err := run(context.Background(), eng)
+	return out.String(), errBuf.String(), err
+}
+
 func TestOctoPullAndVerify(t *testing.T) {
 	remoteDir, privPath, pubLine := setupSignedChartsRemote(t)
 	fp := testutil.PubKeyFingerprint(t, pubLine)
@@ -135,11 +151,31 @@ func TestOctoPullAndVerify(t *testing.T) {
 	// Standalone: verify an arbitrary repo by --repo, with no deployment pins at all.
 	// Whole-repo mode: every commit on every ref, plus tip chart validation.
 	standaloneCache := t.TempDir()
-	out, err = runOctoCmd(t, t.TempDir(), globalCfg, "verify", "--repo", testChartsRepo, "--cache-dir", standaloneCache)
+	_, errOut, err := runOctoPlain(t, t.TempDir(), globalCfg, "verify", "--progress", "plain", "--repo", testChartsRepo, "--cache-dir", standaloneCache)
 	require.NoError(t, err)
-	require.Contains(t, out, testChartsRepo+": 2 refs verified, 1 active key(s), tip "+rev2[:12]+" (main) signed by maintainer/")
-	require.Contains(t, out, fp)
-	require.Contains(t, out, "2 chart versions valid at "+rev2[:12])
+	require.Contains(t, errOut, "refs 2 refs verified, 2 active key(s)")
+	require.Contains(t, errOut, "tip "+rev2[:12]+" (main) signed by signer/")
+	require.Contains(t, errOut, fp)
+	require.Contains(t, errOut, "charts 2 valid")
+
+	// Standalone via a local path: --repo resolves absolute and ../ relative
+	// forms against the cwd, same verification as the repository name.
+	absCache := t.TempDir()
+	_, errOut, err = runOctoPlain(t, t.TempDir(), globalCfg, "verify", "--progress", "plain", "--repo", remoteDir, "--cache-dir", absCache)
+	require.NoError(t, err)
+	require.Contains(t, errOut, "tip "+rev2[:12])
+	require.Contains(t, errOut, fp)
+
+	relCwd := t.TempDir()
+	relRepo, err := filepath.Rel(relCwd, remoteDir)
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(relRepo, "../"), "test layout should reach the repo via ..: %s", relRepo)
+	relCache := t.TempDir()
+	_, errOut, err = runOctoPlain(t, relCwd, globalCfg, "verify", "--progress", "plain", "--repo", relRepo, "--cache-dir", relCache)
+	require.NoError(t, err)
+	require.Contains(t, errOut, "tip "+rev2[:12])
+	require.Contains(t, errOut, fp)
+	require.Contains(t, errOut, "charts 2 valid")
 
 	// Standalone without --repo and without pins asks for --repo.
 	_, err = runOctoCmd(t, t.TempDir(), globalCfg, "verify")
@@ -231,10 +267,11 @@ func TestOctoVerifyRepoWholeRepo(t *testing.T) {
 	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      "+testChartsRepo+": "+remoteDir+"\n"), 0o600))
 
 	cacheDir := t.TempDir()
-	out, err := runOctoCmd(t, t.TempDir(), globalCfg, "verify", "--repo", testChartsRepo, "--cache-dir", cacheDir)
+	_, errOut, err := runOctoPlain(t, t.TempDir(), globalCfg, "verify", "--progress", "plain", "--repo", testChartsRepo, "--cache-dir", cacheDir)
 	require.NoError(t, err)
-	require.Contains(t, out, "4 refs verified")
-	require.Contains(t, out, "1 chart versions valid at ")
+	require.Contains(t, errOut, "refs 4 refs verified, 2 active key(s)")
+	require.Contains(t, errOut, "tip ")
+	require.Contains(t, errOut, "charts 1 valid")
 
 	// An unsigned commit buried on the side branch fails the whole run, naming the SHA.
 	testutil.RunGit(t, remoteDir, "checkout", "feature")
@@ -272,15 +309,16 @@ func TestOctoVerifyDirLocalVet(t *testing.T) {
 	_, err = runOcto(repoDir, "chart", "init", filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1"))
 	require.NoError(t, err)
 
-	out, err := runOcto(repoDir, "verify", "--dir", repoDir)
+	_, errOut, err := runOctoPlain(t, repoDir, "", "verify", "--progress", "plain", "--dir", repoDir)
 	require.NoError(t, err)
-	require.Contains(t, out, "module vets clean, 1 chart versions valid")
+	require.Contains(t, errOut, "module Clean")
+	require.Contains(t, errOut, "charts 1 valid")
 
 	// Broken cross-file reference under packages/ fails the vet, naming it.
 	pkgKindDir := filepath.Join(repoDir, "packages", "library")
 	require.NoError(t, os.MkdirAll(pkgKindDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(pkgKindDir, "broken.cue"), []byte("package library\n\nx: missingField\n"), 0o600))
-	_, err = runOcto(repoDir, "verify", "--dir", repoDir)
+	_, _, err = runOctoPlain(t, repoDir, "", "verify", "--progress", "plain", "--dir", repoDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "library")
 }

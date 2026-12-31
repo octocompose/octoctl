@@ -258,32 +258,43 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 
 	// Step 4: perform the merge in the isolated worktree.
 	var verifiedFF octogit.Commit
+	// stagedRev is the rev whose tree the index holds after this step: the PR
+	// head for ff, otherwise the three-way merge of base and PR head, so a
+	// stale PR branch applies its patch on top of the current base instead of
+	// replacing the base tree wholesale.
+	stagedRev := fetchHead
 	switch strategy {
-	case "squash":
-		// Stage the PR tree on top of the base commit (the squash result).
-		err = octogit.StageTreeAsIndex(ctx, workDir, fetchHead)
+	case "squash", "merge":
+		mergedSHA, conflicts, mergeErr := octogit.MergeTrees(ctx, workDir, baseSHA, fetchHead)
+		if mergeErr != nil {
+			return fmt.Errorf("merging PR #%d into %s: %w", prID, baseBranch, mergeErr)
+		}
+		if len(conflicts) > 0 {
+			return fmt.Errorf("PR #%d conflicts with %s: %s changed on both sides (rebase the PR branch onto %s and push again)",
+				prID, baseBranch, strings.Join(conflicts, ", "), baseBranch)
+		}
+		stagedRev = mergedSHA
+		err = octogit.StageTreeAsIndex(ctx, workDir, stagedRev)
 		if err != nil {
-			return fmt.Errorf("squash-merging PR #%d into %s: %w", prID, baseBranch, err)
+			return fmt.Errorf("staging the merged tree of PR #%d into %s: %w", prID, baseBranch, err)
 		}
-		differs, diffErr := octogit.IndexDiffersFromHead(ctx, workDir)
-		if diffErr != nil {
-			return diffErr
-		}
-		if !differs {
-			return fmt.Errorf("PR #%d introduces no changes against %s", prID, baseBranch)
-		}
-	case "merge":
-		// Stage the PR tree; the commit below gets both parents.
-		err = octogit.StageTreeAsIndex(ctx, workDir, fetchHead)
-		if err != nil {
-			return fmt.Errorf("merging PR #%d into %s: %w", prID, baseBranch, err)
-		}
-		alreadyMerged, ancErr := octogit.IsAncestor(ctx, workDir, fetchHead, baseSHA)
-		if ancErr != nil {
-			return ancErr
-		}
-		if alreadyMerged {
-			return fmt.Errorf("PR #%d is already merged into %s", prID, baseBranch)
+		if strategy == "squash" {
+			differs, diffErr := octogit.IndexDiffersFromHead(ctx, workDir)
+			if diffErr != nil {
+				return diffErr
+			}
+			if !differs {
+				return fmt.Errorf("PR #%d introduces no changes against %s", prID, baseBranch)
+			}
+		} else {
+			// The commit below gets both parents.
+			alreadyMerged, ancErr := octogit.IsAncestor(ctx, workDir, fetchHead, baseSHA)
+			if ancErr != nil {
+				return ancErr
+			}
+			if alreadyMerged {
+				return fmt.Errorf("PR #%d is already merged into %s", prID, baseBranch)
+			}
 		}
 	case "ff":
 		ffOK, ancErr := octogit.IsAncestor(ctx, workDir, baseSHA, fetchHead)
@@ -305,13 +316,27 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 
 	// Step 5: pre-push validation (signing key, immutability, CUE, package pointers, signers).
 	if strategy != "ff" {
-		_, err = verifyLocalSigningKey(workDir, baseKeys)
+		// The merge commit carries the whole PR diff as one commit, so one
+		// role: maintainer when the diff touches signing/ or _acl (store
+		// edit), signer otherwise.
+		role := "signer"
+		for _, p := range []string{shared.SigningDir, shared.ACLFile} {
+			entries, dentErr := diffMergeEntries(ctx, workDir, baseSHA, stagedRev, strategy == "ff", shared.PrefixPath(modPrefix, p))
+			if dentErr != nil {
+				return dentErr
+			}
+			if len(entries) > 0 {
+				role = "maintainer"
+				break
+			}
+		}
+		_, err = verifyLocalSigningKey(workDir, baseKeys, role)
 		if err != nil {
 			return err
 		}
 	}
 
-	newApps, err := checkMergeImmutability(ctx, workDir, baseSHA, fetchHead, strategy == "ff", modPrefix)
+	newApps, err := checkMergeImmutability(ctx, workDir, baseSHA, stagedRev, strategy == "ff", modPrefix)
 	if err != nil {
 		return err
 	}
@@ -332,7 +357,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 	}
 
-	pkgChanges, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, strategy == "ff", shared.PrefixPath(modPrefix, shared.PackagesDir))
+	pkgChanges, err := diffMergeEntries(ctx, workDir, baseSHA, stagedRev, strategy == "ff", shared.PrefixPath(modPrefix, shared.PackagesDir))
 	if err != nil {
 		return err
 	}
@@ -348,7 +373,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 	}
 
-	signerChanges, err := inspectSignerChanges(ctx, workDir, baseSHA, fetchHead, strategy == "ff", modPrefix)
+	signerChanges, err := inspectSignerChanges(ctx, workDir, baseSHA, stagedRev, strategy == "ff", modPrefix)
 	if err != nil {
 		return err
 	}
@@ -362,7 +387,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		}
 	}
 
-	allChanges, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, strategy == "ff")
+	allChanges, err := diffMergeEntries(ctx, workDir, baseSHA, stagedRev, strategy == "ff")
 	if err != nil {
 		return err
 	}
@@ -574,9 +599,9 @@ func verifyFFCommits(ctx context.Context, cfg octogit.Config, baseSHA string, fe
 }
 
 // diffMergeEntries lists the name-status changes of the merge: baseSHA against
-// HEAD for fast-forward, or against the staged PR tree (fetchHead) otherwise.
-func diffMergeEntries(ctx context.Context, workDir string, baseSHA string, fetchHead string, isFF bool, paths ...string) ([]diffEntry, error) {
-	other := fetchHead
+// HEAD for fast-forward, or against the staged tree (stagedRev) otherwise.
+func diffMergeEntries(ctx context.Context, workDir string, baseSHA string, stagedRev string, isFF bool, paths ...string) ([]diffEntry, error) {
+	other := stagedRev
 	if isFF {
 		other = "HEAD"
 	}
@@ -591,7 +616,7 @@ func diffMergeEntries(ctx context.Context, workDir string, baseSHA string, fetch
 	return entries, nil
 }
 
-func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string, fetchHead string, isFF bool, modPrefix string) ([]string, error) {
+func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string, stagedRev string, isFF bool, modPrefix string) ([]string, error) {
 	// Monorepos keep chart versions under apps/ and package versions under
 	// packages/<kind>/; vendor repos keep both under the module root itself
 	// (octo/vX/rN), excluding cue.mod/signing.
@@ -599,7 +624,7 @@ func checkMergeImmutability(ctx context.Context, workDir string, baseSHA string,
 	if modPrefix != "" {
 		pathspec = []string{modPrefix}
 	}
-	entries, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, isFF, pathspec...)
+	entries, err := diffMergeEntries(ctx, workDir, baseSHA, stagedRev, isFF, pathspec...)
 	if err != nil {
 		return nil, err
 	}
@@ -821,9 +846,9 @@ func validateAllApps(repoRoot string, modPrefix string, runtimeExtensions []stri
 	return err
 }
 
-func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, fetchHead string, isFF bool, modPrefix string) ([]signerChange, error) {
+func inspectSignerChanges(ctx context.Context, workDir string, baseSHA string, stagedRev string, isFF bool, modPrefix string) ([]signerChange, error) {
 	signersGitPath := shared.PrefixPath(modPrefix, shared.SigningDir)
-	entries, err := diffMergeEntries(ctx, workDir, baseSHA, fetchHead, isFF, signersGitPath)
+	entries, err := diffMergeEntries(ctx, workDir, baseSHA, stagedRev, isFF, signersGitPath)
 	if err != nil {
 		return nil, err
 	}

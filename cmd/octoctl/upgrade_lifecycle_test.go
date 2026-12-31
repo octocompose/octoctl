@@ -88,7 +88,7 @@ func newUpgradeFixturePinned(t *testing.T, pinVer, prepareCommand, failService, 
 	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "cue.mod", "module.cue"),
 		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	testutil.WriteSigningKey(t, repoDir, "maintainer", pub)
+	testutil.WriteDualSigningKey(t, repoDir, pub)
 
 	writeDemoChartVersion(t, repoDir, "v1.0.0/r1", "1.0.0", "", "")
 	writeChartLifecycle(t, repoDir, "v1.0.0/r1", "prepare", "", "")

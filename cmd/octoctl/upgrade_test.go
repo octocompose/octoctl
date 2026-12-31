@@ -60,7 +60,7 @@ func TestOctoUpgradeSteppedWithTrustRotationAndPreflightAbort(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
 		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	testutil.WriteSigningKey(t, mirrorDir, "maintainer", alicePub)
+	testutil.WriteDualSigningKey(t, mirrorDir, alicePub)
 
 	// Commit 1: v1.0.0/r1 signed by Alice.
 	writeDemoChartVersion(t, mirrorDir, "v1.0.0/r1", "1.0.0", "", "")
@@ -99,7 +99,7 @@ x-octocompose:
 	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "v1.2.0/r1")
 
 	// Commit 3: Alice adds Bob to signers/ (signed by Alice).
-	testutil.WriteSigningKey(t, mirrorDir, "maintainer", bobPub)
+	testutil.WriteDualSigningKey(t, mirrorDir, bobPub)
 	testutil.RunGit(t, mirrorDir, "add", "-A")
 	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "add signer bob")
 
@@ -186,7 +186,7 @@ printf '%s | %s\n' "$*" "$img" >> "`+callLog+`"
 	cfg := octogit.Config{Dir: mirrorDir}
 	keys, err := octogit.LoadKeys(t.Context(), cfg, "HEAD")
 	require.NoError(t, err)
-	require.Len(t, keys, 2)
+	require.Len(t, keys, 4)
 	byFingerprint := map[string]octogit.Key{}
 	for _, k := range keys {
 		byFingerprint[k.Fingerprint] = k
@@ -235,7 +235,7 @@ func TestOctoUpgradeChartDeclaringInitFailsAtPreflight(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
 		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	testutil.WriteSigningKey(t, mirrorDir, "maintainer", alicePub)
+	testutil.WriteDualSigningKey(t, mirrorDir, alicePub)
 
 	writeDemoChartVersion(t, mirrorDir, "v1.0.0/r1", "1.0.0", "", "")
 	testutil.RunGit(t, mirrorDir, "add", "-A")
@@ -318,7 +318,7 @@ func TestOctoUpgradeFirstStepFailureRollsBackSourceAndSigners(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
 		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	testutil.WriteSigningKey(t, mirrorDir, "maintainer", alicePub)
+	testutil.WriteDualSigningKey(t, mirrorDir, alicePub)
 
 	writeDemoChartVersion(t, mirrorDir, "v1.0.0/r1", "1.0.0", "", "")
 	testutil.RunGit(t, mirrorDir, "add", "-A")
@@ -326,7 +326,7 @@ func TestOctoUpgradeFirstStepFailureRollsBackSourceAndSigners(t *testing.T) {
 	rev1 := testutil.RunGit(t, mirrorDir, "rev-parse", "HEAD")
 
 	// Rotate signers: Alice adds Bob, Bob revokes Alice and publishes v1.1.0/r1.
-	testutil.WriteSigningKey(t, mirrorDir, "maintainer", bobPub)
+	testutil.WriteDualSigningKey(t, mirrorDir, bobPub)
 	testutil.RunGit(t, mirrorDir, "add", "-A")
 	testutil.RunGit(t, mirrorDir, "commit", "-S", "-m", "add signer bob")
 

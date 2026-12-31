@@ -1,0 +1,17 @@
+{
+  "steps": [
+    {
+      "name": "first",
+      "ok": true,
+      "exit": 0,
+      "output": "step says hi\n"
+    },
+    {
+      "name": "second",
+      "ok": false,
+      "exit": 3,
+      "output": "boom\n"
+    }
+  ]
+}
+

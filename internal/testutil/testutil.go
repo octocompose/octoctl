@@ -38,7 +38,9 @@ func RepoRoot(t *testing.T) string {
 	// Not t.Context(): the first caller may be a t.Cleanup, whose one is canceled.
 	rootOnce.Do(func() {
 		out := &bytes.Buffer{}
-		cmd := exec.CommandContext(context.Background(), "go", "list", "-m", "-f", "{{ .Dir }}") //nolint:gosec // locates go.mod
+		// Name the module explicitly: bare "go list -m" lists every module of
+		// a go.work workspace, which would concatenate both checkout paths.
+		cmd := exec.CommandContext(context.Background(), "go", "list", "-m", "-f", "{{ .Dir }}", "github.com/octocompose/octoctl") //nolint:gosec // locates go.mod
 		cmd.Stdout = out
 		require.NoError(t, cmd.Run(), "cannot determine the path of the go.mod")
 
@@ -225,14 +227,17 @@ func SigningHash(t *testing.T, repoDir string, rev string) string {
 	return string(h)
 }
 
-// WriteSigningKey writes an SSH public key to the signing/ directory in the
-// new format: signing/<role>/<uuid>/1/key.pub. Returns the key UUID.
-func WriteSigningKey(t *testing.T, repoDir string, role string, pubLine string) string {
+// WriteDualSigningKey writes pubLine under both maintainer and signer with one
+// UUID, mirroring the octoctl scaffold, so the key can author genesis store
+// edits and history commits. Returns the key UUID.
+func WriteDualSigningKey(t *testing.T, repoDir string, pubLine string) string {
 	t.Helper()
 	keyUUID := uuid.New().String()
-	keyDir := filepath.Join(repoDir, "signing", role, keyUUID, "1")
-	require.NoError(t, os.MkdirAll(keyDir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(keyDir, "key.pub"), []byte(pubLine+"\n"), 0o644)) //nolint:gosec // public key, world-readable on purpose
+	for _, role := range []string{"maintainer", "signer"} {
+		keyDir := filepath.Join(repoDir, shared.SigningDir, role, keyUUID, "1")
+		require.NoError(t, os.MkdirAll(keyDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(keyDir, "key.pub"), []byte(pubLine+"\n"), 0o644)) //nolint:gosec // public key, world-readable on purpose
+	}
 	return keyUUID
 }
 
@@ -260,12 +265,13 @@ func RevokeKey(t *testing.T, repoDir string, fingerprint string, until time.Time
 	cfg := octogit.Config{Dir: repoDir}
 	keys, err := octogit.LoadKeys(t.Context(), cfg, "HEAD")
 	require.NoError(t, err)
+	matched := 0
 	for _, k := range keys {
 		if k.Fingerprint == fingerprint {
 			err := octogit.RevokeKey(cfg, k.Ref(), until, reason)
 			require.NoError(t, err)
-			return
+			matched++
 		}
 	}
-	t.Fatalf("key with fingerprint %s not found", fingerprint)
+	require.NotZero(t, matched, "key with fingerprint %s not found", fingerprint)
 }

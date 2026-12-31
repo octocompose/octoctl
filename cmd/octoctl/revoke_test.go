@@ -60,7 +60,7 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "cue.mod", "module.cue"),
 		[]byte("module: \"example.com/team/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	aliceUUID := testutil.WriteSigningKey(t, repoDir, "maintainer", alicePub)
+	aliceUUID := testutil.WriteDualSigningKey(t, repoDir, alicePub)
 	testutil.RunGit(t, repoDir, "add", "-A")
 	runGitAt(t, repoDir, t0, "commit", "-S", "-m", "init alice")
 
@@ -70,7 +70,7 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 
 	// Alice adds Bob at t1.
 	t1 := t0.Add(time.Hour)
-	testutil.WriteSigningKey(t, repoDir, "maintainer", bobPub)
+	testutil.WriteDualSigningKey(t, repoDir, bobPub)
 	testutil.RunGit(t, repoDir, "add", "-A")
 	runGitAt(t, repoDir, t1, "commit", "-S", "-m", "add bob")
 	handoffSHA := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
@@ -133,7 +133,7 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 	cfg := octogit.Config{Dir: repoDir}
 	res, err := octogit.Verify(t.Context(), cfg, "", revHead)
 	require.NoError(t, err)
-	require.Len(t, res.Keys, 2)
+	require.Len(t, res.Keys, 4)
 	var aliceKey *octogit.Key
 	for i := range res.Keys {
 		if res.Keys[i].Fingerprint == aliceFingerprint {
@@ -163,7 +163,7 @@ func TestOctoPullSignersHashAndRevocation(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(remoteDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(remoteDir, "cue.mod", "module.cue"),
 		[]byte("module: \"example.com/team/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	testutil.WriteSigningKey(t, remoteDir, "maintainer", alicePub)
+	testutil.WriteDualSigningKey(t, remoteDir, alicePub)
 	commitChartVersion(t, remoteDir, "apps", "demo", "v1.0.0", "r1", "1.0.0")
 	testutil.RunGit(t, remoteDir, "add", "-A")
 	runGitAt(t, remoteDir, t0, "commit", "-S", "-m", "v1.0.0/r1")
@@ -181,7 +181,7 @@ func TestOctoPullSignersHashAndRevocation(t *testing.T) {
 
 	// Alice adds Bob at t1, Bob revokes Alice with until = t1 at t2.
 	t1 := t0.Add(time.Hour)
-	bobUUID := testutil.WriteSigningKey(t, remoteDir, "maintainer", bobPub)
+	bobUUID := testutil.WriteDualSigningKey(t, remoteDir, bobPub)
 	_ = bobUUID
 	testutil.RunGit(t, remoteDir, "add", "-A")
 	runGitAt(t, remoteDir, t1, "commit", "-S", "-m", "add bob")
@@ -191,6 +191,7 @@ func TestOctoPullSignersHashAndRevocation(t *testing.T) {
 	// Write expiry for alice's key.
 	aliceUUID := findKeyUUID(t, remoteDir, testutil.PubKeyFingerprint(t, alicePub))
 	writeExpiry(t, remoteDir, "maintainer", aliceUUID, t1, "rotated")
+	writeExpiry(t, remoteDir, "signer", aliceUUID, t1, "rotated")
 	testutil.RunGit(t, remoteDir, "add", "-A")
 	runGitAt(t, remoteDir, t2, "commit", "-S", "-m", "revoke alice")
 	revRevoked := testutil.RunGit(t, remoteDir, "rev-parse", "HEAD")
@@ -252,11 +253,11 @@ func TestOctoInitVerifiesFullChainAndWritesSignersHash(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(badRepo, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(badRepo, "cue.mod", "module.cue"),
 		[]byte("module: \"example.com/team/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	aliceUUID := testutil.WriteSigningKey(t, badRepo, "maintainer", alicePub)
+	aliceUUID := testutil.WriteDualSigningKey(t, badRepo, alicePub)
 	testutil.RunGit(t, badRepo, "add", "-A")
 	testutil.RunGit(t, badRepo, "commit", "-S", "-m", "init")
 
-	testutil.WriteSigningKey(t, badRepo, "maintainer", bobPub)
+	testutil.WriteDualSigningKey(t, badRepo, bobPub)
 	// Illegally remove alice's key (monotonicity violation).
 	require.NoError(t, os.RemoveAll(filepath.Join(badRepo, "signing", "maintainer", aliceUUID)))
 	testutil.RunGit(t, badRepo, "add", "-A")
@@ -290,12 +291,43 @@ func TestOctoChartPushRejectsRevokedLocalKey(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "cue.mod", "module.cue"),
 		[]byte("module: \"example.com/team/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	aliceUUID := testutil.WriteSigningKey(t, repoDir, "maintainer", alicePub)
-	testutil.WriteSigningKey(t, repoDir, "maintainer", bobPub)
+	aliceUUID := testutil.WriteDualSigningKey(t, repoDir, alicePub)
+	testutil.WriteDualSigningKey(t, repoDir, bobPub)
+	writeExpiry(t, repoDir, "signer", aliceUUID, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), "revoked")
 	writeExpiry(t, repoDir, "maintainer", aliceUUID, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), "revoked")
 
 	writeDemoChartVersion(t, repoDir, "v1.0.0/r1", "1.0.0", "", "")
 
 	_, err := runOctoCmd(t, repoDir, "", "chart", "push", "--dry-run", filepath.Join(repoDir, "apps", "demo", "v1.0.0", "r1"))
 	require.ErrorIs(t, err, octogit.ErrRevokedSigner)
+}
+
+// TestOctoChartRevokeRefusesSignerOnlyKey covers the revoke pre-check: a
+// revocation commit is a store edit, so the local key needs an active
+// maintainer entry, not just any active entry.
+func TestOctoChartRevokeRefusesSignerOnlyKey(t *testing.T) {
+	keysDir := t.TempDir()
+	alicePriv, alicePub := testutil.GenSSHKeyPair(t, keysDir, "alice")
+	_, bobPub := testutil.GenSSHKeyPair(t, keysDir, "bob")
+
+	repoDir := t.TempDir()
+	testutil.RunGit(t, repoDir, "init", "-b", "main")
+	testutil.RunGit(t, repoDir, "config", "user.name", "Maintainer")
+	testutil.RunGit(t, repoDir, "config", "user.email", "maint@example.com")
+	testutil.RunGit(t, repoDir, "config", "gpg.format", "ssh")
+	testutil.RunGit(t, repoDir, "config", "user.signingkey", alicePriv)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "cue.mod"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "cue.mod", "module.cue"),
+		[]byte("module: \"example.com/team/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
+	testutil.WriteDualSigningKey(t, repoDir, alicePub)
+	testutil.WriteDualSigningKey(t, repoDir, bobPub)
+	testutil.RunGit(t, repoDir, "add", "-A")
+	testutil.RunGit(t, repoDir, "commit", "-S", "-m", "init")
+
+	// The local key loses its maintainer entry (uncommitted; the pre-check
+	// reads the working-tree store).
+	require.NoError(t, os.RemoveAll(filepath.Join(repoDir, "signing", "maintainer")))
+	_, err := runOctoCmd(t, repoDir, "", "chart", "revoke", "--dry-run", testutil.PubKeyFingerprint(t, bobPub))
+	require.ErrorIs(t, err, octogit.ErrUnauthorizedStoreEdit)
 }

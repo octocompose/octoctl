@@ -47,7 +47,7 @@ func CommitDeployment(ctx context.Context, cwd string, msg string) (bool, error)
 	}
 	active := false
 	for _, k := range keys {
-		if k.Fingerprint == fingerprint && !k.Revoked(time.Now()) {
+		if k.Fingerprint == fingerprint && (k.Role == "signer" || k.Role == "maintainer") && !k.Revoked(time.Now()) {
 			active = true
 			break
 		}

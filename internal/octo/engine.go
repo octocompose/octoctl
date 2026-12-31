@@ -1,11 +1,14 @@
 package octo
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -219,6 +222,8 @@ type RenderOptions struct {
 
 // RenderResult is what the render step hands back to the engine.
 type RenderResult struct {
+	// Project is the rendered Compose project name, for engine probes.
+	Project     string
 	ComposeFile string
 	// Overlays are the feature overlay paths, sorted by feature name; they
 	// follow ComposeFile in every engine invocation.
@@ -256,27 +261,91 @@ func (r RenderResult) PhaseFile(phase string) string {
 	return filepath.Join(r.BuildDir, "octo_phases", phase+".yaml")
 }
 
-// RunPhase runs one lifecycle phase's steps in order, and stops at the first
+// StepResult is the outcome of one attempted lifecycle step.
+type StepResult struct {
+	Address string
+	Ok      bool
+	Exit    int // -1 when the step returned no exit code
+	Output  string
+}
+
+// RunPhaseOptions is what one RunPhase call reads beyond the phase itself.
+// The zero value streams steps as before: no capture, stop at the first
 // failure.
-func (e *Engine) RunPhase(ctx context.Context, target string, op Operator, res RenderResult, phase string) error {
-	args, files := e.Args, e.Files
+type RunPhaseOptions struct {
+	NoDeps    bool
+	KeepGoing bool
+	// Results receives one StepResult per attempted step, output included,
+	// and is closed before RunPhase returns. Nil disables capture entirely.
+	// The caller sizes it for the phase's steps so sends never block.
+	Results chan<- StepResult
+}
+
+// RunPhase runs one lifecycle phase's steps in order. When opts.Results is
+// non-nil each attempted step's outcome is captured, output included, and sent
+// on it while still streaming to the engine's Out/Err; a nil channel leaves
+// the stream untouched. The error is the first failure, %w-wrapped unless
+// keepGoing, which returns a plain count so an aggregated run never propagates
+// a step's exit code.
+func (e *Engine) RunPhase(ctx context.Context, target string, op Operator, res RenderResult, phase string, opts RunPhaseOptions) error {
+	if opts.Results != nil {
+		defer close(opts.Results)
+	}
+
+	args, files, out, errW := e.Args, e.Files, e.Out, e.Err
 	defer func() {
 		e.Args = args
 		e.Files = files
+		e.Out = out
+		e.Err = errW
 	}()
 
+	ran, failed := 0, 0
 	for _, step := range res.Steps {
 		if step.Phase != phase {
 			continue
 		}
+		ran++
 
-		e.Args = []string{"run", "--rm", step.Service}
+		e.Args = []string{"run", "--rm"}
+		if opts.NoDeps {
+			e.Args = append(e.Args, "--no-deps")
+		}
+		e.Args = append(e.Args, step.Service)
 		e.Files = append(res.Files(), res.PhaseFile(phase))
 
+		var buf bytes.Buffer
+		if opts.Results != nil {
+			e.Out = io.MultiWriter(out, &buf)
+			e.Err = io.MultiWriter(errW, &buf)
+		}
+
 		err := op.Run(ctx, target)
-		if err != nil {
+		e.Out = out
+		e.Err = errW
+
+		if opts.Results != nil {
+			exit := 0
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				exit = exitErr.ExitCode()
+			} else if err != nil {
+				exit = -1
+			}
+			opts.Results <- StepResult{Address: step.Address, Ok: err == nil, Exit: exit, Output: buf.String()}
+		}
+		if err == nil {
+			continue
+		}
+
+		failed++
+		if !opts.KeepGoing {
 			return fmt.Errorf("%s step %s (%s in %s): %w", phase, step.Address, step.Service, res.PhaseFile(phase), err)
 		}
+	}
+
+	if failed > 0 {
+		return fmt.Errorf("%d of %d %s steps failed", failed, ran, phase)
 	}
 
 	return nil
@@ -356,7 +425,12 @@ func (e *Engine) EnsureRendered(ctx context.Context, target string) (RenderResul
 						return RenderResult{}, fileErr
 					}
 
-					return RenderResult{ComposeFile: files[0], Overlays: files[1:], BuildDir: targetDir}, nil
+					return RenderResult{
+						Project:     filepath.Base(filepath.Dir(files[0])),
+						ComposeFile: files[0],
+						Overlays:    files[1:],
+						BuildDir:    targetDir,
+					}, nil
 				}
 				// environment: secrets are decrypted per invocation, so fall
 				// through to a fresh render instead of reusing the build.

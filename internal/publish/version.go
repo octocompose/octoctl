@@ -28,7 +28,7 @@ type VersionOptions struct {
 	DryRun  bool
 }
 
-// ChartVersion drives `octo chart version`. With an explicit new-ver arg it
+// ChartVersion drives `octo chart copy`. With an explicit new-ver arg it
 // behaves exactly like before; without one it gathers findings (open PRs for
 // the app, local changes under the app dir, upstream image tag), prints them,
 // and prompts for the new version and revision (defaults when stdin is piped).

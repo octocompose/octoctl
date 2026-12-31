@@ -1,4 +1,4 @@
-# `octo pull`, `octo verify`, and `octo upgrade`
+# `octo pull`, `octo verify`, `octo upgrade`, and `octo test`
 
 ## `octoctl octo pull`
 
@@ -31,7 +31,7 @@ verifies their SSH signature chain.
 ## `octoctl octo verify`
 
 ```bash
-octoctl octo verify [--repo <host>/<owner>/<repo> | --dir <dir>] [--cache-dir <dir>]
+octoctl octo verify [--repo <host>/<owner>/<repo> | <local-path> | --dir <dir>] [--cache-dir <dir>]
 ```
 
 Verifies SSH signatures and pinned chart paths.
@@ -42,26 +42,31 @@ Verifies SSH signatures and pinned chart paths.
   per-target version recorded under `octocompose/targets/*/versions/` exists at
   that revision.
 - **Standalone (`--repo` with no pinned sources):** Syncs
-  `<host>/<owner>/<repo>` into the cache **with all refs (branches and tags)**
-  and verifies **every commit reachable from every ref** against the signer set
-  active at that commit (revocation-cutoff-aware). Any unsigned, untrusted, or
-  post-revocation commit fails the run and is named by SHA. Afterwards, every
-  `<semver>/r<N>` chart version at the default-branch tip is CUE-validated,
+  `<host>/<owner>/<repo>` - or a local path, absolute or `./`/`../` relative to
+  the cwd, which also covers unpushed local commits - into the cache **with all
+  refs (branches and tags)** and verifies **every commit reachable from every
+  ref** against the signer set active at that commit (revocation-cutoff-aware).
+  Any unsigned, untrusted, or post-revocation commit fails the run and is named
+  by SHA. Afterwards the module as a whole is vetted, then every
+  `<semver>/r<N>` chart version at the default-branch tip is CUE-validated and
   every package under `packages/` is validated (its `package.cue` bindings plus
-  every version dir), then the module as a whole is vetted
-  (`module vets clean at <sha>`). Output:
-  `<repo>: N commits across M refs verified, K active signer(s), tip <sha> (<branch>) signed by <name> <fp>`
-  followed by `K chart versions valid at <sha>` and
-  `J package versions valid at <sha>`.
+  every version dir) - the same phase order and progress events as `--dir`,
+  plus a leading `refs` phase. All output goes through the progress channel
+  (stderr): the tree carries the counts (`refs: M refs verified, K active
+  key(s)`, `charts: N valid`, `packages: J valid`) and the tip record
+  `tip <sha> (<branch>) signed by <role>/<uuid> <fp>` prints as an info line.
+  stdout stays empty, and `--progress=quiet` - the default when stderr is not
+  a TTY - silences everything, including the tip line.
 - **Local module (`--dir`):** Vets a chart module on the working tree - every
   CUE package under it, every `<semver>/r<N>` chart version, and every package
   under `packages/` - with no git or trust checks, since uncommitted work has no
-  signatures yet. Mutually exclusive with `--repo`. Output:
-  `<dir>: module vets clean, K chart versions valid, J package versions valid`.
+  signatures yet. Mutually exclusive with `--repo`. Output goes through the
+  progress channel like `--repo` (phases `module`, `charts`, `packages`, with
+  counts in the Done lines); stdout stays empty.
 
 | Flag                           | Description                                                                            |
 | ------------------------------ | -------------------------------------------------------------------------------------- |
-| `--repo <host>/<owner>/<repo>` | Filter to one pinned source, or verify an arbitrary chart repo standalone              |
+| `--repo <host>/<owner>/<repo>` | Filter to one pinned source, or verify a chart repo or local path standalone           |
 | `--dir <dir>`                  | Vet a local chart module on the working tree (`--repo` and `--dir` cannot be combined) |
 | `--cache-dir <dir>`            | Override local Git chart cache directory (`$OCTOCOMPOSE_CACHE_DIR`)                    |
 
@@ -186,3 +191,30 @@ context, so version-gated steps never run there.
 manual-gated steps join the phase files. With no version steps (already up to
 date), `--force` still renders and runs `pre-upgrade`/`post-upgrade` phases -
 the manual out-of-band migration run.
+
+## `octoctl octo test`
+
+```bash
+octoctl [--target <name>[@<op>]] octo test [--json] [--verbose]
+```
+
+Runs the deployment's `test` lifecycle phase against the running stack. Every
+step runs: a passing step prints `ok <address>`, a failing step prints its
+captured output and exit code. Test steps run with `--no-deps` - a test
+observes the deployment, it does not create it - so the command refuses when
+the project is not up rather than starting it to answer a different question.
+
+Exit codes, for CI:
+
+| Code | Meaning                                                           |
+| ---- | ----------------------------------------------------------------- |
+| 0    | Every test step passed, or the deployment declares no test steps   |
+| 1    | At least one test step failed; every step still ran                |
+| 2    | Refused: the project is not up on the target                       |
+
+| Flag                           | Description                                               |
+| ------------------------------ | --------------------------------------------------------- |
+| `-t`, `--target <name>[@<op>]` | Target to test                                             |
+| `-o`, `--operator <op>`        | Compose operator                                          |
+| `--json`                       | Emit `{"steps": [{"name", "ok", "exit", "output"}]}`       |
+| `--verbose`                    | Stream every step's output as it runs                     |

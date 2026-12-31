@@ -260,8 +260,8 @@ x-octocompose:
 	require.NoError(t, err)
 	assert.Contains(t, out, "dry-run ok")
 
-	// `octo chart version` copies extensions/ and validates them.
-	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "version", maintAppDir, "r2")
+	// `octo chart copy` copies extensions/ and validates them.
+	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "copy", maintAppDir, "r2")
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(f.maintRepo, "apps", "cloud", "v1.0.0", "r2", "extensions", "collabora", "collabora.cue"))
 
@@ -361,7 +361,7 @@ func TestOctoUpgradeAbortsWhenExtensionDropped(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(mirrorDir, "cue.mod"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(mirrorDir, "cue.mod", "module.cue"),
 		[]byte("module: \"github.com/octocompose/charts\"\nlanguage: version: \"v0.18.0\"\n"), 0o600))
-	testutil.WriteSigningKey(t, mirrorDir, "maintainer", pub)
+	testutil.WriteDualSigningKey(t, mirrorDir, pub)
 
 	// v1.0.0/r1 has extensions/extra/.
 	writeDemoChartVersion(t, mirrorDir, "v1.0.0/r1", "1.0.0", "", "")

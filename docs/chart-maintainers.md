@@ -269,9 +269,9 @@ lifecycle: {
 
 - Nine phase names, and no others: `pre-install`, `post-install`, `pre-upgrade`,
   `post-upgrade`, `pre-rollback`, `post-rollback`, `pre-delete`, `post-delete`,
-  `test`. Only `pre-upgrade` and `post-upgrade` have a caller today
-  (`octo upgrade`); the rest are declared, validated and rendered, and run once
-  install, delete, rollback and test land.
+  `test`. Only `pre-upgrade`, `post-upgrade` and `test` have callers today
+  (`octo upgrade` and `octo test`); install, delete and rollback are declared,
+  validated and rendered, and run once their parts land.
 - A step carries `image` and `volumes`, or `service` to inherit both from one of
   the chart's services. It also takes `command` (required), `entrypoint`,
   `user`, `working_dir`, `environment`, `secrets`, `networks` and `depends_on`,
@@ -305,6 +305,24 @@ lifecycle: {
 - The first failing step stops the phase, and the error names the step and the
   phase file, which is also the command to re-run it by hand:
   `-f builds/<target>/octo_phases/post-upgrade.yaml run --rm post-upgrade-1`.
+- `octo test` is the exception: it runs every `test` step against the running
+  stack and reports them all - a passing step prints `ok <address>`, a failing
+  one prints its captured output and exit code - and exits 1 if any failed.
+  Test steps run with `--no-deps` (a test observes, it does not create), the
+  command refuses with exit 2 when the project is not up rather than starting
+  it, and a deployment with no `test` steps exits 0 with
+  `no test steps declared`. A chart's test verifies what the deployment
+  promises, like the zone a pdns chart created:
+
+  ```cue
+  lifecycle: {
+  	steps: zoneExists: {
+  		service: "web"
+  		command: ["sh", "-c", "pdnsutil zone list-all | grep -qx example.com."]
+  	}
+  	run: test: ["zoneExists"]
+  }
+  ```
 - A step runs every time its phase runs; making it idempotent is the chart's job
   ("create if not exists", a migration tool's own state).
 - `pre_start`/`post_start` are Compose Spec hooks (compose-spec #656): `octoctl`
@@ -454,7 +472,7 @@ services: opencloud: volumes: [for _, v in _opencloudVolumes {v}]
 _opencloudVolumes: clamav: "clamav-socket:/var/run/clamav"
 ```
 
-- `octo chart push`, `octo chart merge`, and `octo chart version` validate the
+- `octo chart push`, `octo chart merge`, and `octo chart copy` validate the
   base chart, every discovered extension against base, and every key in
   `meta.extensions`.
 
@@ -482,7 +500,7 @@ if list.Contains(octoctl.extensions, "forge") {
   extension names it was built with, and no flag, environment variable or user
   setting changes it.
 - The `*[]` default is required, not stylistic. It keeps the chart valid on its
-  own, so `octo chart push`, `octo verify` and `octo chart version` validate it,
+  own, so `octo chart push`, `octo verify` and `octo chart copy` validate it,
   and an `octoctl` without the name renders the chart without the gated parts.
 - Claiming a name the binary lacks fails with `incompatible list lengths`
   instead of rendering short; claiming one it carries is a match, not an
@@ -614,7 +632,7 @@ channels: {
   released version is a new revision:
 
 ```bash
-octoctl octo chart version packages/library/mariadb/v13.1.2/r1 r2
+octoctl octo chart copy packages/library/mariadb/v13.1.2/r1 r2
 # edit r2/version.cue, then re-point the tags in package.cue
 ```
 
@@ -658,20 +676,20 @@ To create a new packaging revision (`r2`) or a new upstream version
 
 ```bash
 # Packaging fix under the same upstream version
-octoctl octo chart version charts/apps/penpot/v2.19.5/r1 r2
+octoctl octo chart copy charts/apps/penpot/v2.19.5/r1 r2
 
 # New upstream SemVer (also updates appVersion and image version strings)
-octoctl octo chart version charts/apps/penpot/v2.19.5/r2 v2.20.0/r1
+octoctl octo chart copy charts/apps/penpot/v2.19.5/r2 v2.20.0/r1
 ```
 
-Omit the new version and `octo chart version` gathers what goes into it: open
+Omit the new version and `octo chart copy` gathers what goes into it: open
 pull requests publishing the app, local changes under the app directory, and the
 highest upstream SemVer tag of the chart's first service image. It suggests
 `r<N+1>` of the current SemVer, or the upstream tag at `r1` when that tag is
 newer, then prompts for both values:
 
 ```bash
-octoctl octo chart version charts/apps/penpot/v2.19.5/r2
+octoctl octo chart copy charts/apps/penpot/v2.19.5/r2
 ```
 
 Edit the new directory, then validate and publish.

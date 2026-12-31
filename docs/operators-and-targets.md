@@ -53,6 +53,19 @@ octoctl -P ./stack -t staging@docker octo init  # a staging target on Docker, ru
 copying the pinned chart versions from the name's other targets (or, failing
 that, from any target). Nothing else is touched.
 
+## Listing targets
+
+```bash
+octoctl octo targets                    # from the deployment root
+octoctl octo -P ./stack targets         # or point -P at the deployment
+```
+
+Prints every `octocompose/targets/<name>@<operator>/` directory, sorted, one
+per line - the same names `-t`/`--target` completion offers. Directories
+without a `<name>@<operator>` shape are skipped, and a deployment without
+targets prints nothing. Outside a deployment repository the command errors
+like the other deployment commands.
+
 Once a second `<name>@*` directory exists, a plain `octoctl up` for that name is
 ambiguous and fails; select the target with `-o <op>`, `-t <name>@<op>`, or
 `OCTOCOMPOSE_OPERATOR`. `octo init` prints one of two notes accordingly:

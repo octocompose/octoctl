@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/octocompose/octo/progress"
+
 	"github.com/octocompose/octoctl/internal/octo"
 )
 
@@ -44,14 +46,16 @@ tags: "v15": v15.#Service
 	return root
 }
 
+// runLocalDir runs LocalDir with plain progress and returns stderr, where all
+// of its output goes.
 func runLocalDir(t *testing.T, dir string) (string, error) {
 	t.Helper()
 
-	var out bytes.Buffer
+	var errBuf bytes.Buffer
 	eng := octo.NewEngine(t.TempDir(), nil)
-	eng.Out = &out
+	eng.Progress = progress.Plain(&errBuf)
 	err := LocalDir(eng, dir)
-	return out.String(), err
+	return errBuf.String(), err
 }
 
 func TestLocalDirCountsAppsAndPackageVersions(t *testing.T) {
@@ -74,9 +78,11 @@ import v1 "example.com/team/charts/packages/media/db/jellyfin/v1.0.0/r1:ver"
 tags: "v1": v1.#Service
 `), 0o600))
 
-	out, err := runLocalDir(t, dir)
+	errOut, err := runLocalDir(t, dir)
 	require.NoError(t, err)
-	assert.Contains(t, out, "module vets clean, 1 chart versions valid, 2 package versions valid")
+	assert.Contains(t, errOut, "module Clean")
+	assert.Contains(t, errOut, "charts 1 valid")
+	assert.Contains(t, errOut, "packages 2 valid")
 }
 
 func TestLocalDirLibraryStructuralRejections(t *testing.T) {

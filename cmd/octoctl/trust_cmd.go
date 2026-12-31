@@ -119,7 +119,7 @@ func chartCommand(eng *octo.Engine) *cli.Command {
 		Usage:    "Chart authoring and repository maintenance commands",
 		Commands: []*cli.Command{
 			chartInitCommand(eng),
-			chartVersionCommand(eng),
+			chartCopyCommand(eng),
 			chartPackageCommand(eng),
 			pushCommand(eng),
 			mergeCommand(eng),
