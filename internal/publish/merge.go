@@ -305,9 +305,9 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		if !ffOK {
 			return fmt.Errorf("fast-forwarding %s to PR #%d: not a fast-forward", baseBranch, prID)
 		}
-		verifiedFF, err = verifyFFCommits(ctx, cfg, baseSHA, fetchHead)
+		verifiedFF, err = verifyMergeChain(ctx, cfg, baseSHA, fetchHead)
 		if err != nil {
-			return err
+			return fmt.Errorf("fast-forward verification failed: %w", err)
 		}
 		err = octogit.ResetHardTo(ctx, workDir, fetchHead)
 		if err != nil {
@@ -379,7 +379,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		return err
 	}
 	if len(signerChanges) > 0 {
-		candKeys, loadErr := octogit.LoadKeys(ctx, cfg, "HEAD")
+		candKeys, loadErr := octogit.LoadKeys(ctx, cfg, stagedRev)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -433,7 +433,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 			return fmt.Errorf("creating signed commit: %w", err)
 		}
 
-		verified, err = octogit.VerifySignature(ctx, cfg, "HEAD")
+		verified, err = verifyMergeChain(ctx, cfg, baseSHA, "HEAD")
 		if err != nil {
 			return fmt.Errorf("self-verifying merge commit: %w", err)
 		}
@@ -449,12 +449,8 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		return fmt.Errorf("pushing to %s/%s: %w", targetLabel, baseBranch, err)
 	}
 
-	signer := verified.Role + "/" + verified.UUID
-	if signer == "/" {
-		signer = verified.Fingerprint
-	}
-	_, err = fmt.Fprintf(eng.Out, "merged PR #%d into %s/%s (%s, signed by %s %s)\n",
-		prID, targetLabel, baseBranch, shared.ShortRev(headSHA), signer, verified.Fingerprint)
+	_, err = fmt.Fprintf(eng.Out, "merged PR #%d into %s/%s (%s, signed by %s/%s %s)\n",
+		prID, targetLabel, baseBranch, shared.ShortRev(headSHA), verified.Role, verified.UUID, verified.Fingerprint)
 	if err != nil {
 		return err
 	}
@@ -583,17 +579,16 @@ func extractHostAndOwnerRepo(repo string) (string, string) {
 	return host, rest
 }
 
-func verifyFFCommits(ctx context.Context, cfg octogit.Config, baseSHA string, fetchHead string) (octogit.Commit, error) {
-	// Verify the chain from base to fetchHead against the signing tree pinned
-	// at baseSHA.
+// verifyMergeChain verifies baseSHA..head against the signing tree at baseSHA.
+func verifyMergeChain(ctx context.Context, cfg octogit.Config, baseSHA string, head string) (octogit.Commit, error) {
 	pin, err := octogit.LoadPinHash(ctx, cfg, baseSHA)
 	if err != nil {
 		return octogit.Commit{}, fmt.Errorf("pinning signing tree at %s: %w", shared.ShortRev(baseSHA), err)
 	}
 	cfg.Pin = pin
-	res, err := octogit.Verify(ctx, cfg, baseSHA, fetchHead)
+	res, err := octogit.Verify(ctx, cfg, baseSHA, head)
 	if err != nil {
-		return octogit.Commit{}, fmt.Errorf("fast-forward verification failed: %w", err)
+		return octogit.Commit{}, err
 	}
 
 	return res.Commit, nil
