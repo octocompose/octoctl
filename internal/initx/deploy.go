@@ -1130,7 +1130,7 @@ func initChartSecrets(eng *octo.Engine, destDir string, target string, chartVal 
 			continue
 		}
 
-		val, promptErr := eng.PromptLine(fmt.Sprintf("Enter %s (leave empty to skip)", task.promptMsg), "")
+		val, promptErr := eng.PromptSecret(fmt.Sprintf("Enter %s (leave empty to skip)", task.promptMsg))
 		if promptErr != nil {
 			return promptErr
 		}

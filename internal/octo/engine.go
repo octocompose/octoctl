@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/octocompose/octo/progress"
+	"golang.org/x/term"
 
 	"github.com/octocompose/octoctl/internal/config"
 	"github.com/octocompose/octoctl/internal/shared"
@@ -591,6 +592,26 @@ func (e *Engine) Interactive() bool {
 		return false
 	}
 	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+// PromptSecret prompts for one line without echoing it when e.In is a terminal.
+func (e *Engine) PromptSecret(label string) (string, error) {
+	f, ok := e.In.(*os.File)
+	if !ok || !term.IsTerminal(int(f.Fd())) {
+		return e.PromptLine(label, "")
+	}
+
+	_, err := fmt.Fprintf(e.Out, "%s: ", label)
+	if err != nil {
+		return "", err
+	}
+	val, err := term.ReadPassword(int(f.Fd()))
+	_, _ = fmt.Fprintln(e.Out)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", label, err)
+	}
+
+	return strings.TrimSpace(string(val)), nil
 }
 
 // PromptLine writes a prompt to e.Out and reads one trimmed line from e.In, falling back to defaultVal.
