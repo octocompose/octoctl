@@ -129,7 +129,8 @@ func acquire(ctx context.Context, path string, shared bool) (*Lock, error) {
 		}
 
 		mu.Lock()
-		if _, ok := held[path]; ok {
+		_, ok = held[path]
+		if ok {
 			// Another goroutine took it first; the map is the authority.
 			mu.Unlock()
 			_ = file.Unlock()

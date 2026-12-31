@@ -150,10 +150,12 @@ func (o *Operator) targetEnv(target string) ([]string, bool, error) {
 
 // ContextName returns the docker context for the target, honoring DOCKER_CONTEXT/DOCKER_HOST.
 func (o *Operator) ContextName(_ context.Context, target string) (string, error) {
-	if envCtx, _ := os.LookupEnv("DOCKER_CONTEXT"); strings.TrimSpace(envCtx) != "" {
+	envCtx, _ := os.LookupEnv("DOCKER_CONTEXT")
+	if strings.TrimSpace(envCtx) != "" {
 		return strings.TrimSpace(envCtx), nil
 	}
-	if host, _ := os.LookupEnv("DOCKER_HOST"); strings.TrimSpace(host) != "" {
+	host, _ := os.LookupEnv("DOCKER_HOST")
+	if strings.TrimSpace(host) != "" {
 		return strings.TrimSpace(host), nil
 	}
 	return octo.ReadVar(o.eng.TargetDir(target), "context")

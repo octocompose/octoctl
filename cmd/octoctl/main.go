@@ -120,7 +120,8 @@ func run(ctx context.Context, eng *octo.Engine) error {
 			}
 			eng.Cwd = dir
 		}
-		if _, class := octo.ClassifyArgs(rest2, nil); class == octo.ClassVersion {
+		_, class := octo.ClassifyArgs(rest2, nil)
+		if class == octo.ClassVersion {
 			return printOctoVersion(eng.Out)
 		}
 		eng.RenderFunc = engineRender

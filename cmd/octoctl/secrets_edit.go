@@ -296,7 +296,8 @@ func addressSecretFile(cwd string, scopeTarget string, secretPath string, name s
 
 	createPath := agePath
 	if scopeTarget != "" {
-		if inner, ok := strings.CutPrefix(filepath.ToSlash(filepath.Clean(agePath)), "octocompose/secrets/"); ok && inner != "" {
+		inner, ok := strings.CutPrefix(filepath.ToSlash(filepath.Clean(agePath)), "octocompose/secrets/")
+		if ok && inner != "" {
 			createPath = path.Join("octocompose", "targets", scopeTarget, "secrets", inner)
 		}
 	}

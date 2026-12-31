@@ -146,10 +146,12 @@ func (o *Operator) targetEnv(target string) ([]string, bool, error) {
 
 // ContextName returns the podman connection for the target, honoring CONTAINER_CONNECTION/CONTAINER_HOST.
 func (o *Operator) ContextName(_ context.Context, target string) (string, error) {
-	if envConn, _ := os.LookupEnv("CONTAINER_CONNECTION"); strings.TrimSpace(envConn) != "" {
+	envConn, _ := os.LookupEnv("CONTAINER_CONNECTION")
+	if strings.TrimSpace(envConn) != "" {
 		return strings.TrimSpace(envConn), nil
 	}
-	if host, _ := os.LookupEnv("CONTAINER_HOST"); strings.TrimSpace(host) != "" {
+	host, _ := os.LookupEnv("CONTAINER_HOST")
+	if strings.TrimSpace(host) != "" {
 		return strings.TrimSpace(host), nil
 	}
 	return octo.ReadVar(o.eng.TargetDir(target), "connection")

@@ -570,11 +570,12 @@ func EngineCommands() []string {
 }
 
 func knownClass(cmd string, overrides map[string]Class) (Class, bool) {
-	if class, ok := overrides[cmd]; ok {
+	class, ok := overrides[cmd]
+	if ok {
 		return class, true
 	}
 
-	class, ok := knownClasses[cmd]
+	class, ok = knownClasses[cmd]
 	return class, ok
 }
 

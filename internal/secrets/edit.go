@@ -200,7 +200,8 @@ func writeEncrypted(root *os.Root, cwd string, rel string, plaintext []byte, con
 		return result, nil
 	}
 
-	if dir := path.Dir(rel); dir != "." {
+	dir := path.Dir(rel)
+	if dir != "." {
 		err := root.MkdirAll(dir, 0o750)
 		if err != nil {
 			return EditResult{}, fmt.Errorf("creating secret dir %s: %w", dir, err)

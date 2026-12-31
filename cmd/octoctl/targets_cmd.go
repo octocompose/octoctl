@@ -26,7 +26,8 @@ func targetsCommand(eng *octo.Engine) *cli.Command {
 				return err
 			}
 			for _, target := range targets {
-				if _, err := fmt.Fprintln(eng.Out, target); err != nil {
+				_, err := fmt.Fprintln(eng.Out, target)
+				if err != nil {
 					return err
 				}
 			}

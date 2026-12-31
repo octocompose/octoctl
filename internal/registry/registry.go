@@ -72,7 +72,8 @@ func ParseImageRef(image string) (registry.Reference, error) {
 
 	host := "docker.io"
 	rest := raw
-	if i := strings.IndexByte(raw, '/'); i > 0 && (strings.ContainsAny(raw[:i], ".:") || raw[:i] == "localhost") {
+	i := strings.IndexByte(raw, '/')
+	if i > 0 && (strings.ContainsAny(raw[:i], ".:") || raw[:i] == "localhost") {
 		host = raw[:i]
 		rest = raw[i+1:]
 	}
@@ -85,10 +86,12 @@ func ParseImageRef(image string) (registry.Reference, error) {
 
 	// Split off any :tag or @digest; the tag list is what matters.
 	repo := rest
-	if i := strings.IndexByte(rest, '@'); i >= 0 {
+	i = strings.IndexByte(rest, '@')
+	if i >= 0 {
 		repo = rest[:i]
 	}
-	if i := strings.LastIndexByte(repo, ':'); i >= 0 {
+	i = strings.LastIndexByte(repo, ':')
+	if i >= 0 {
 		repo = repo[:i]
 	}
 	if repo == "" {

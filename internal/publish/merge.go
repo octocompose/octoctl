@@ -103,7 +103,8 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		if localRoot == "" {
 			return fmt.Errorf("no cue.mod/module.cue found above %s (pass --repo <host>/<owner>/<repo> to merge outside a local checkout)", eng.Cwd)
 		}
-		if _, err := octogit.ShowToplevel(localRoot); err != nil {
+		_, err := octogit.ShowToplevel(localRoot)
+		if err != nil {
 			return fmt.Errorf("%s is not a Git repository", localRoot)
 		}
 
@@ -757,7 +758,8 @@ func validatePackageChanges(workDir string, modPrefix string, changes []diffEntr
 		// The package is the nearest ancestor dir holding package.cue.
 		pkgDir := ""
 		for d := filepath.Dir(abs); strings.HasPrefix(d, packagesRoot+string(filepath.Separator)); d = filepath.Dir(d) {
-			if _, statErr := os.Stat(filepath.Join(d, "package.cue")); statErr == nil {
+			_, statErr := os.Stat(filepath.Join(d, "package.cue"))
+			if statErr == nil {
 				pkgDir = d
 				break
 			}
@@ -777,7 +779,8 @@ func validatePackageChanges(workDir string, modPrefix string, changes []diffEntr
 
 		switch {
 		case len(segments) == 1 && segments[0] == "package.cue":
-			if _, done := validated[pkgDir]; done {
+			_, done := validated[pkgDir]
+			if done {
 				continue
 			}
 			err := render.ValidatePackageManifest(pkgDir)
@@ -791,7 +794,8 @@ func validatePackageChanges(workDir string, modPrefix string, changes []diffEntr
 				return fmt.Errorf("%s: version dir %s has no r<N> revision", e.path, segments[0])
 			}
 			verDir := filepath.Join(pkgDir, segments[0], segments[1])
-			if _, done := validated[verDir]; done {
+			_, done := validated[verDir]
+			if done {
 				continue
 			}
 			err := render.ValidatePackageVersionDir(verDir, runtimeExtensions)

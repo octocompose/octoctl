@@ -431,9 +431,12 @@ func collectMatchPatterns(n ast.Node, pats *[]*regexp.Regexp) {
 	case *ast.UnaryExpr:
 		// =~"..." parses as a unary MAT over the pattern literal.
 		if n.Op == token.MAT {
-			if lit, ok := n.X.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				if p, err := literal.Unquote(lit.Value); err == nil {
-					if re, err := regexp.Compile(p); err == nil {
+			lit, ok := n.X.(*ast.BasicLit)
+			if ok && lit.Kind == token.STRING {
+				p, err := literal.Unquote(lit.Value)
+				if err == nil {
+					re, err := regexp.Compile(p)
+					if err == nil {
 						*pats = append(*pats, re)
 					}
 				}
@@ -522,7 +525,8 @@ func formatPromptedValue(input string, kind cue.Kind, format string) string {
 // would change its type from string to something else.
 func readsAsNonStringYAML(s string) bool {
 	var v any
-	if err := yaml.Unmarshal([]byte(s), &v); err != nil {
+	err := yaml.Unmarshal([]byte(s), &v)
+	if err != nil {
 		return false
 	}
 	if v == nil {
@@ -663,7 +667,8 @@ func patternProbe(fv cue.Value) (cue.Value, bool) {
 		return cue.Value{}, false
 	}
 	for patterns.Next() {
-		if tpl := patterns.Value(); tpl.IncompleteKind() == cue.StructKind {
+		tpl := patterns.Value()
+		if tpl.IncompleteKind() == cue.StructKind {
 			return tpl, true
 		}
 	}
@@ -684,8 +689,10 @@ func containsGatedPrompt(v cue.Value, answers map[string]string) bool {
 	}
 	for iter.Next() {
 		fv := iter.Value()
-		if dep, ok := initOnAttr(fv); ok {
-			if _, answered := answers[strings.TrimPrefix(dep, "values.")]; !answered {
+		dep, ok := initOnAttr(fv)
+		if ok {
+			_, answered := answers[strings.TrimPrefix(dep, "values.")]
+			if !answered {
 				return true
 			}
 		}
@@ -705,7 +712,8 @@ func containsPatternPrompt(v cue.Value) bool {
 	if v.IncompleteKind() != cue.StructKind {
 		return false
 	}
-	if probe, ok := patternProbe(v); ok && hasInitPrompt(probe) {
+	probe, ok := patternProbe(v)
+	if ok && hasInitPrompt(probe) {
 		return true
 	}
 	iter, err := v.Fields(cue.Optional(true))
@@ -729,7 +737,8 @@ func hasInitPrompt(v cue.Value) bool {
 		return false
 	}
 	for iter.Next() {
-		if forcePrompt, _ := initPromptAttr(iter.Value()); forcePrompt {
+		forcePrompt, _ := initPromptAttr(iter.Value())
+		if forcePrompt {
 			return true
 		}
 	}
@@ -745,7 +754,8 @@ func hasInitPrompt(v cue.Value) bool {
 func promptPatternServices(eng *octo.Engine, fv cue.Value, childPath []string, baseLevels int, format string, commentAll bool, answers map[string]string, propose func() ([]string, error)) ([]string, error) {
 	for _, doc := range fv.Doc() {
 		for _, line := range strings.Split(strings.TrimSpace(doc.Text()), "\n") {
-			if t := strings.TrimSpace(line); t != "" {
+			t := strings.TrimSpace(line)
+			if t != "" {
 				_, _ = fmt.Fprintf(eng.Out, "# %s\n", t)
 			}
 		}

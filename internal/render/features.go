@@ -85,7 +85,8 @@ func applyFeature(name string, fc map[string]any, rendered []string, charts []Ch
 
 	cueCtx := cuecontext.New()
 	feat := featDef
-	if raw, ok := fc["values"]; ok {
+	raw, ok := fc["values"]
+	if ok {
 		feat = featDef.FillPath(cue.ParsePath("#Values"), cueCtx.Encode(raw))
 	}
 	values := feat.LookupPath(cue.ParsePath("#Values"))
@@ -302,7 +303,8 @@ func loadFeatureDefinition(featDir string, name string) (cue.Value, error) {
 	var revs []string
 	for _, e := range entries {
 		if e.IsDir() && strings.HasPrefix(e.Name(), "r") {
-			if _, nerr := strconv.Atoi(e.Name()[1:]); nerr == nil {
+			_, nerr := strconv.Atoi(e.Name()[1:])
+			if nerr == nil {
 				revs = append(revs, e.Name())
 			}
 		}
@@ -387,7 +389,8 @@ func mergeNodeIntoService(svc, fragment *yaml.Node) {
 	for i := 0; i+1 < len(fragment.Content); i += 2 {
 		key := fragment.Content[i].Value
 		val := fragment.Content[i+1]
-		if idx, ok := existing[key]; ok {
+		idx, ok := existing[key]
+		if ok {
 			existingVal := svc.Content[idx+1]
 			if existingVal.Kind == yaml.MappingNode && val.Kind == yaml.MappingNode {
 				mergeNodeIntoService(existingVal, val)
@@ -435,7 +438,8 @@ func MergeLabels(svcNode *yaml.Node, labels map[string]string) {
 	slices.Sort(keys)
 	for _, k := range keys {
 		v := labels[k]
-		if idx, ok := existing[k]; ok {
+		idx, ok := existing[k]
+		if ok {
 			labelsNode.Content[idx+1] = &yaml.Node{Kind: yaml.ScalarNode, Value: v}
 		} else {
 			labelsNode.Content = append(labelsNode.Content,

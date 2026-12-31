@@ -201,7 +201,8 @@ func Build(ctx context.Context, opts Options) (Result, error) {
 
 			decls = append(decls, decl)
 			chartErrs, w, d, inf, refuses := CollectMessages(inst)
-			if reason, ok := refuses[operator]; ok {
+			reason, ok := refuses[operator]
+			if ok {
 				return Result{}, fmt.Errorf("%w: chart %s refuses %s: %s", ErrDiagnostics, lc.spec.Ref, operator, reason)
 			}
 			if len(chartErrs) > 0 {
@@ -1576,7 +1577,8 @@ func VetModule(moduleRoot string) error {
 			return fmt.Errorf("package %s: %w", inst.ImportPath, inst.Err)
 		}
 		val := cuecontext.New().BuildInstance(inst)
-		if err := val.Validate(); err != nil {
+		err := val.Validate()
+		if err != nil {
 			return fmt.Errorf("package %s: %w", inst.ImportPath, err)
 		}
 	}

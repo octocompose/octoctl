@@ -439,7 +439,8 @@ func stepService(ref stepRef, services *yaml.Node) (*yaml.Node, error) {
 		}
 
 		for _, key := range []string{"image", "volumes"} {
-			if v := mapValue(from, key); v != nil {
+			v := mapValue(from, key)
+			if v != nil {
 				setMapNode(service, key, v)
 			}
 		}

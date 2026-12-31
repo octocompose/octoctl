@@ -153,11 +153,15 @@ func gatherVersionFindings(ctx context.Context, fromDir string, runtimeExtension
 	remoteURL := octogit.RemoteURLRaw(gitRoot, "origin")
 	if remoteURL == "" {
 		f.prNote = "no origin remote configured"
-	} else if target, resolveErr := octoforge.Resolve(ctx, remoteURL, octoforge.Opts{RequireAuth: false}); resolveErr != nil {
-		f.prNote = resolveErr.Error()
-	} else if prs, listErr := target.ListOpenPRs(ctx); listErr != nil {
-		f.prNote = listErr.Error()
 	} else {
+		var prs []octoforge.PRInfo
+		target, err := octoforge.Resolve(ctx, remoteURL, octoforge.Opts{RequireAuth: false})
+		if err == nil {
+			prs, err = target.ListOpenPRs(ctx)
+		}
+		if err != nil {
+			f.prNote = err.Error()
+		}
 		prPrefix := shared.PublishBranchPrefix + f.appPrefix + "/"
 		for _, pr := range prs {
 			if strings.HasPrefix(pr.HeadRef, prPrefix) {
@@ -174,9 +178,11 @@ func gatherVersionFindings(ctx context.Context, fromDir string, runtimeExtension
 	f.changes = findLocalChanges(ctx, gitRoot, base, f.appPrefix)
 
 	// Check 3: upstream registry tag of the chart's main image.
-	if img, imgErr := chartMainImage(fromDir, runtimeExtensions); imgErr == nil && img != "" {
+	img, imgErr := chartMainImage(fromDir, runtimeExtensions)
+	if imgErr == nil && img != "" {
 		f.upstreamImg = img
-		if tag, tagErr := registry.LatestTag(ctx, img); tagErr == nil {
+		tag, tagErr := registry.LatestTag(ctx, img)
+		if tagErr == nil {
 			f.upstream = tag
 		}
 	}

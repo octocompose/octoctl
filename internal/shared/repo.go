@@ -89,12 +89,13 @@ func ParseRepoFromURL(rawURL string) (string, string) {
 // on disk (vendor module roots keep versions directly under the module root).
 func ChartVersionDirs(moduleRoot string) ([]string, error) {
 	appsDir := filepath.Join(moduleRoot, AppsDir)
-	if _, err := os.Stat(appsDir); err != nil {
+	_, err := os.Stat(appsDir)
+	if err != nil {
 		appsDir = moduleRoot
 	}
 
 	var dirs []string
-	err := filepath.WalkDir(appsDir, func(dir string, d fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(appsDir, func(dir string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if os.IsNotExist(walkErr) && dir == appsDir {
 				return nil

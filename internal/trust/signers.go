@@ -32,7 +32,8 @@ func ResolveSource(ctx context.Context, cwd string, source string) ([]string, er
 		return nil, fmt.Errorf("empty key source")
 	}
 
-	if user, ok := strings.CutPrefix(trimmed, "github:"); ok {
+	user, ok := strings.CutPrefix(trimmed, "github:")
+	if ok {
 		api := strings.TrimSpace(os.Getenv("OCTOCOMPOSE_GITHUB_API"))
 		token, _ := octoforge.ResolveToken(ctx, "github.com", "github")
 		keys, err := octoforge.FetchGitHubSigningKeys(ctx, api, user, token)
@@ -71,7 +72,8 @@ func AddSigners(ctx context.Context, cwd string, pubLines []string, role string)
 	if role != "maintainer" && role != "signer" {
 		return nil, fmt.Errorf("invalid role %q (expected maintainer or signer)", role)
 	}
-	if err := requireMaintainer(ctx, root); err != nil {
+	err = requireMaintainer(ctx, root)
+	if err != nil {
 		return nil, err
 	}
 
@@ -90,7 +92,8 @@ func AddSigners(ctx context.Context, cwd string, pubLines []string, role string)
 			Pub:     pubLine,
 			Comment: strings.TrimSpace(comment),
 		}
-		if err := octogit.AddKey(cfg, key); err != nil {
+		err = octogit.AddKey(cfg, key)
+		if err != nil {
 			return nil, err
 		}
 		key.Fingerprint = ssh.FingerprintSHA256(pubKey)
@@ -111,7 +114,8 @@ func RevokeSigner(ctx context.Context, cwd string, target string, until time.Tim
 	if err != nil {
 		return octogit.Key{}, err
 	}
-	if err := requireMaintainer(ctx, root); err != nil {
+	err = requireMaintainer(ctx, root)
+	if err != nil {
 		return octogit.Key{}, err
 	}
 
@@ -131,7 +135,8 @@ func RevokeSigner(ctx context.Context, cwd string, target string, until time.Tim
 	}
 
 	for _, k := range matched {
-		if err := octogit.RevokeKey(cfg, k.Ref(), until, reason); err != nil {
+		err := octogit.RevokeKey(cfg, k.Ref(), until, reason)
+		if err != nil {
 			return octogit.Key{}, err
 		}
 	}

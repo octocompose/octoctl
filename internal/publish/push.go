@@ -40,7 +40,8 @@ type PushOptions struct {
 // Push validates, signs, and pushes a chart version dir, or a whole monorepo
 // when the dir does not end in <semver>/r<N>, opening one PR per publish branch.
 func Push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
-	if _, ok := shared.ParseTrailingVersion(opts.VersionDir); !ok {
+	_, ok := shared.ParseTrailingVersion(opts.VersionDir)
+	if !ok {
 		return pushAll(ctx, eng, opts)
 	}
 	return push(ctx, eng, opts)
@@ -506,7 +507,8 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 				continue
 			}
 			relDir := chartDir + "/" + ver.String()
-			if _, done := checked[relDir]; done {
+			_, done := checked[relDir]
+			if done {
 				continue
 			}
 			checked[relDir] = struct{}{}
@@ -665,7 +667,8 @@ func verOf(verPath string) shared.Version {
 // pushers, so a predictable fallback would defeat it.
 func randomHex(n int) (string, error) {
 	buf := make([]byte, n)
-	if _, err := rand.Read(buf); err != nil {
+	_, err := rand.Read(buf)
+	if err != nil {
 		return "", fmt.Errorf("reading random bytes for branch name: %w", err)
 	}
 	return hex.EncodeToString(buf), nil
@@ -755,7 +758,8 @@ func stagePaths(workDir string, srcRoot string, paths []string) error {
 		info, err := os.Stat(src)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				if rmErr := os.RemoveAll(dst); rmErr != nil {
+				rmErr := os.RemoveAll(dst)
+				if rmErr != nil {
 					return fmt.Errorf("removing deleted %s: %w", p, rmErr)
 				}
 				continue

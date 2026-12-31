@@ -229,7 +229,8 @@ func checkCuePackage(file string, want string) error {
 	if err != nil {
 		return fmt.Errorf("parsing %s: %w", file, err)
 	}
-	if got := f.PackageName(); got != want {
+	got := f.PackageName()
+	if got != want {
 		return fmt.Errorf("%s declares package %q, expected %q", file, got, want)
 	}
 	return nil
