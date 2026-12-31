@@ -587,6 +587,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	newStepEngine := func() *octo.Engine {
 		e := eng.Clone(eng.Cwd, []string{"up", "-d", "--remove-orphans"})
 		e.CacheDir = opts.CacheDir
+		e.SetContextResolver(opts.ContextResolver)
 
 		return e
 	}
@@ -628,7 +629,6 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		if backupName != "" {
 			stopEng := newStepEngine()
 			stopEng.Args = []string{"stop"}
-			stopEng.SetContextResolver(opts.ContextResolver)
 			stopOp, opErr := operator.NewOperator(opts.OpName, stopEng)
 			if opErr != nil {
 				return true, opErr
@@ -639,7 +639,6 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			}
 
 			restoreEng := newStepEngine()
-			restoreEng.SetContextResolver(opts.ContextResolver)
 			restoreOp, opErr := operator.NewOperator(opts.OpName, restoreEng)
 			if opErr != nil {
 				return true, opErr
@@ -673,8 +672,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			return true, err
 		}
 		rbEng := newStepEngine()
-		rbEng.SetContextResolver(opts.ContextResolver)
-		if bounceErr := bounce(ctx, rbEng); bounceErr != nil {
+		bounceErr := bounce(ctx, rbEng)
+		if bounceErr != nil {
 			return true, fmt.Errorf("recreating containers from the restored build: %w", bounceErr)
 		}
 		return true, nil
@@ -682,7 +681,6 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 
 	if !opts.NoBackup && curRes.Octoctl.Backup != "off" {
 		backupEng := newStepEngine()
-		backupEng.SetContextResolver(opts.ContextResolver)
 		backupOp, opErr := operator.NewOperator(opts.OpName, backupEng)
 		if opErr != nil {
 			return opErr
@@ -766,7 +764,6 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				backupDone = true
 				backupEng := newStepEngine()
 				backupEng.Files = preBackupFiles
-				backupEng.SetContextResolver(opts.ContextResolver)
 				backupOp, opErr := operator.NewOperator(opts.OpName, backupEng)
 				if opErr != nil {
 					_ = builds.Discard(eng.Cwd, opts.Target)
@@ -847,8 +844,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	}
 
 	bounceEng := newStepEngine()
-	bounceEng.SetContextResolver(opts.ContextResolver)
-	if bounceErr := bounce(ctx, bounceEng); bounceErr != nil {
+	bounceErr := bounce(ctx, bounceEng)
+	if bounceErr != nil {
 		return fmt.Errorf("%w; the upgrade itself completed, live build is %s", bounceErr, builds.Path(eng.Cwd, opts.Target))
 	}
 
