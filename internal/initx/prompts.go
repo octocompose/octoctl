@@ -202,7 +202,7 @@ func collectValuePrompts(eng *octo.Engine, val cue.Value, path []string, baseLev
 		opts := stringOptions(fv)
 
 		// A published-port binding (lib/ports) asks where to publish the
-		// container port — the binding's key — with the explicit-empty
+		// container port - the binding's key - with the explicit-empty
 		// answer ("" or '') leaving the port unpublished.
 		promptLabel := label
 		if publish {
