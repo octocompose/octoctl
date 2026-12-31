@@ -1,5 +1,5 @@
 site_name: octoctl
-site_url: https://octocompose.dev
+site_url: https://octocompose.dev/octoctl/
 site_description: >-
   A drop-in Compose wrapper adding CUE charts, age-encrypted secrets,
   registry rewriting, and safe stepped upgrades across Incus, Podman, and Docker.
@@ -12,19 +12,26 @@ theme:
   logo: assets/logo-white.png
   favicon: assets/logo-white.png
   palette:
-    - scheme: default
-      toggle:
-        icon: material/brightness-7
-        name: Switch to dark mode
     - scheme: slate
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
   features:
     - navigation.indexes
     - navigation.top
     - search.suggest
     - content.code.copy
+
+extra_css:
+  - stylesheets/extra.css
 
 markdown_extensions:
   - tables
