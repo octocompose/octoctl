@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -110,20 +111,32 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		chartRefForConfig = localChartRefForConfig(destDir, chartArg, chartDir)
 	}
 
-	err := shared.PrepareInitDir(eng.Out, eng.Cwd, destDir, force, dryRun)
+	// Refuse a bad destination now, but replace it only once the new deployment
+	// is complete: everything is built in a scratch dir and moved in at the end.
+	checkOut := io.Discard
+	scratchParent := filepath.Dir(destDir)
+	if dryRun {
+		checkOut = eng.Out
+		scratchParent = ""
+	}
+	err := shared.PrepareInitDir(checkOut, eng.Cwd, destDir, force, true)
 	if err != nil {
 		return err
 	}
-
-	workDir := destDir
-	if dryRun {
-		scratch, tmpErr := os.MkdirTemp("", "octoctl-init-dryrun-*")
-		if tmpErr != nil {
-			return fmt.Errorf("creating dry-run scratch dir: %w", tmpErr)
+	if !dryRun {
+		err = os.MkdirAll(scratchParent, 0o750)
+		if err != nil {
+			return fmt.Errorf("creating %s: %w", scratchParent, err)
 		}
-		defer func() { _ = os.RemoveAll(scratch) }()
-		workDir = scratch
 	}
+	workDir, err := os.MkdirTemp(scratchParent, ".octoctl-init-*")
+	if err != nil {
+		return fmt.Errorf("creating scratch dir: %w", err)
+	}
+	defer func() {
+		_ = os.RemoveAll(workDir)
+		_ = os.Remove(workDir + ".lock")
+	}()
 
 	globalCfg, err := config.LoadGlobal(eng.GlobalConfigPath)
 	if err != nil {
@@ -361,9 +374,19 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	if err != nil {
 		return err
 	}
-	err = octogit.StageAll(ctx, workDir)
+	entries, err := os.ReadDir(workDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading %s: %w", workDir, err)
+	}
+	for _, entry := range entries {
+		if entry.Name() == ".git" {
+			continue
+		}
+		// By name: the user's own git excludes must not drop a generated file.
+		err = octogit.Stage(ctx, workDir, entry.Name())
+		if err != nil {
+			return err
+		}
 	}
 	sha, err := octogit.CommitSigned(ctx, workDir, "Initial deployment")
 	if err != nil {
@@ -374,6 +397,17 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		return fmt.Errorf("verifying deployment genesis commit: %w", err)
 	}
 
+	err = shared.PrepareInitDir(eng.Out, eng.Cwd, destDir, force, false)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		err = os.Rename(filepath.Join(workDir, entry.Name()), filepath.Join(destDir, entry.Name()))
+		if err != nil {
+			return fmt.Errorf("moving the deployment into %s: %w", destDir, err)
+		}
+	}
+
 	_, err = fmt.Fprintf(eng.Out, "initialized deployment in %s (target: %s)\n", destDir, target)
 	return err
 }
@@ -382,7 +416,7 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 // in eng.Cwd. It never touches the compose file, secrets/, signers, recipients,
 // sources, or other targets; chart version pins are copied, not verified - that
 // stays with up/upgrade.
-func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) error {
+func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) (retErr error) {
 	_, err := config.Discover(eng.Cwd, "")
 	if err != nil {
 		if errors.Is(err, config.ErrNotFound) {
@@ -471,10 +505,19 @@ func Target(ctx context.Context, eng *octo.Engine, opts TargetOptions) error {
 				return err
 			}
 		} else {
-			err = os.RemoveAll(targetDir) //nolint:gosec // user-supplied target name
+			// Outside targets/, so nothing lists it as a target meanwhile.
+			replaced := filepath.Join(eng.Cwd, shared.DeploymentDir, ".replaced-"+target)
+			err = os.Rename(targetDir, replaced) //nolint:gosec // user-supplied target name
 			if err != nil {
-				return fmt.Errorf("deleting target dir %s: %w", targetDir, err)
+				return fmt.Errorf("moving target dir %s aside: %w", targetDir, err)
 			}
+			defer func() {
+				if retErr == nil {
+					retErr = os.RemoveAll(replaced)
+					return
+				}
+				retErr = errors.Join(retErr, os.RemoveAll(targetDir), os.Rename(replaced, targetDir))
+			}()
 		}
 	}
 

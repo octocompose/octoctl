@@ -117,6 +117,55 @@ func TestDeploymentCommitHoldsOnlyWrittenPaths(t *testing.T) {
 	require.Equal(t, "edited\n", string(data))
 }
 
+func TestInitForceKeepsDeploymentOnFailure(t *testing.T) {
+	testutil.GitIdentity(t)
+	remote, _, _ := setupSignedChartsRemote(t)
+	globalCfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(globalCfg, []byte("octoctl:\n  repos:\n    rewrite:\n      "+testChartsRepo+": "+remote+"\n"), 0o600))
+	base := t.TempDir()
+	deployDir := filepath.Join(base, "stack")
+	precious := filepath.Join(deployDir, "precious")
+	require.NoError(t, os.MkdirAll(deployDir, 0o750))
+	require.NoError(t, os.WriteFile(precious, []byte("x"), 0o600))
+
+	force := func(args ...string) error {
+		_, err := runOctoCmd(t, base, globalCfg, append([]string{"init", "--yes", "--force", "--format", "yaml", "-o", "docker", "--cache-dir", t.TempDir()}, args...)...)
+		return err
+	}
+	require.Error(t, force("localhost:1/o/r/apps/x@v1.0.0", deployDir))
+	require.FileExists(t, precious)
+	require.Error(t, force("--values", "missing.yaml", testChartsRepo+"/apps/demo", deployDir))
+	require.FileExists(t, precious)
+
+	require.NoError(t, force(testChartsRepo+"/apps/demo", deployDir))
+	require.NoFileExists(t, precious)
+	require.Empty(t, testutil.RunGit(t, deployDir, "status", "--porcelain"))
+	entries, err := os.ReadDir(base)
+	require.NoError(t, err)
+	for _, e := range entries {
+		require.NotContains(t, e.Name(), "octoctl-init")
+	}
+}
+
+func TestInitTargetForceKeepsTargetOnFailure(t *testing.T) {
+	deployDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(deployDir, "compose.yaml"), []byte("name: d\nservices: {a: {image: nginx}}\n"), 0o600))
+	vars := filepath.Join(deployDir, "octocompose", "targets", "default@docker", "context")
+	require.NoError(t, os.MkdirAll(filepath.Dir(vars), 0o750))
+	require.NoError(t, os.WriteFile(vars, []byte("prod\n"), 0o600))
+	testutil.DeploymentRepo(t, deployDir)
+
+	// Unregistered key: the closing commit fails after the target was replaced.
+	priv, _ := testutil.GenSSHKeyPair(t, t.TempDir(), "other")
+	testutil.RunGit(t, deployDir, "config", "user.signingkey", priv)
+
+	_, err := runOctoCmd(t, deployDir, "", "init", "--yes", "--force", "-o", "docker")
+	require.ErrorContains(t, err, "not an active deployment signer")
+	data, err := os.ReadFile(vars)
+	require.NoError(t, err)
+	require.Equal(t, "prod\n", string(data))
+}
+
 func TestChartCopyRefusesItsOwnSource(t *testing.T) {
 	runOcto, repoDir, _ := setupMonorepoForgeTest(t, &fakeForgeAPI{})
 	source := filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1")

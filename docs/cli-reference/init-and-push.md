@@ -76,6 +76,9 @@ For Git chart references, `octo init`:
    `secrets/<name>.age` files.
 8. Writes `.gitignore` ignoring `builds/`, `.env`, and plaintext secrets.
 
+The deployment is built next to `dir` and moved in once it is complete, so a
+failed `--force` leaves the existing directory as it was.
+
 ### Adding a target
 
 ```bash
