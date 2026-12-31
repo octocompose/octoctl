@@ -89,3 +89,16 @@ func TestChartRevokeCommitsOnlyTheRevocation(t *testing.T) {
 	_, err = octogit.Verify(t.Context(), octogit.Config{Dir: f.maintRepo}, "", "HEAD")
 	require.NoError(t, err)
 }
+
+func TestChartMergeRevalidatesAppsOnModuleChange(t *testing.T) {
+	f := setupMergeFixture(t)
+	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr")
+	module := filepath.Join(f.contribRepo, "cue.mod", "module.cue")
+	require.NoError(t, os.WriteFile(module, []byte("module: \"example.com/broken/charts\"\nlanguage: version: \"v0.99.0\"\n"), 0o600))
+	testutil.RunGit(t, f.contribRepo, "add", "-A")
+	testutil.RunGit(t, f.contribRepo, "commit", "-m", "bump language")
+	pushPRBranch(t, f.contribRepo, 1, "pr")
+
+	_, err := runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--dry-run", "1")
+	require.ErrorContains(t, err, "validating apps/ after")
+}

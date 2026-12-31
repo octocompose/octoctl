@@ -367,10 +367,15 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		if err != nil {
 			return err
 		}
-
+	}
+	moduleChanges, err := diffMergeEntries(ctx, workDir, baseSHA, stagedRev, strategy == "ff", shared.PrefixPath(modPrefix, shared.CueModDir))
+	if err != nil {
+		return err
+	}
+	if len(pkgChanges) > 0 || len(moduleChanges) > 0 {
 		err = validateAllApps(workDir, modPrefix, eng.RuntimeExtensions)
 		if err != nil {
-			return fmt.Errorf("validating apps/ after package update: %w", err)
+			return fmt.Errorf("validating apps/ after package or module update: %w", err)
 		}
 	}
 
