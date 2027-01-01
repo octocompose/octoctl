@@ -1,9 +1,11 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -125,7 +127,12 @@ func GlobalConfigPath() (string, error) {
 	return filepath.Join(dir, "octocompose", "config.yaml"), nil
 }
 
-// LoadGlobal reads optional user-level octoctl defaults from path.
+// globalFile is the layout of the global config file.
+type globalFile struct {
+	Octoctl Octoctl `yaml:"octoctl"`
+}
+
+// LoadGlobal reads optional user-level octoctl defaults from path; unknown keys are an error.
 func LoadGlobal(path string) (Octoctl, error) {
 	if path == "" {
 		return Octoctl{}, nil
@@ -139,11 +146,11 @@ func LoadGlobal(path string) (Octoctl, error) {
 		return Octoctl{}, fmt.Errorf("reading global config %s: %w", path, err)
 	}
 
-	var doc struct {
-		Octoctl Octoctl `yaml:"octoctl"`
-	}
-	err = yaml.Unmarshal(data, &doc)
-	if err != nil {
+	var doc globalFile
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	err = dec.Decode(&doc)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return Octoctl{}, fmt.Errorf("parsing global config %s: %w", path, err)
 	}
 

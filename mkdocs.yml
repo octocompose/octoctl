@@ -57,17 +57,21 @@ plugins:
 
 nav:
   - Home: index.md
+  - Why octoctl: why-octoctl.md
   - Getting Started: getting-started.md
-  - CLI Reference:
-      - Overview: cli-reference/index.md
-      - init and push: cli-reference/init-and-push.md
-      - pull, verify and upgrade: cli-reference/pull-verify-and-upgrade.md
-      - config, trust and self-update: cli-reference/config-and-trust.md
   - Configuration: configuration.md
   - Operators and Targets: operators-and-targets.md
-  - Features: features.md
   - Secrets: secrets.md
   - Charts and Trust: charts-and-trust.md
-  - Chart Maintainers: chart-maintainers.md
+  - Features: features.md
+  - CLI Reference:
+      - cli-reference/index.md
+      - octo init: cli-reference/init.md
+      - pull, verify and upgrade: cli-reference/pull-verify-and-upgrade.md
+      - config, trust and self-update: cli-reference/config-and-trust.md
+      - octo chart: cli-reference/chart.md
+  - For Chart Authors:
+      - Chart Authoring: chart-authoring.md
+      - Chart Maintainers: chart-maintainers.md
   - Environment Variables: environment-variables.md
   - FAQ: faq.md

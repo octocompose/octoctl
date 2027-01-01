@@ -1,47 +1,91 @@
 # FAQ
 
-## Does `depends_on: condition: service_healthy` work on every operator?
+## Do I need a chart?
 
-Yes. `docker compose` and `podman compose` implement it directly, and
-`incus-compose` honors it through a sidecar. Support depends on the Compose
-implementation behind each operator, not on the engine alone, so verify a new
-operator before chart authors rely on it.
+No. `octoctl up -d` works with any `compose.yaml`. You still get operator overlays,
+`.age` secrets and image mirrors.
 
-**Chart guidance:** always declare an explicit `healthcheck` on services that
-others depend on with `service_healthy`. It is what makes the dependency wait
-actually work, and it is harmless where the engine would ignore it.
+## Can I stop using octoctl?
 
-## Why not rely on the image's built-in `HEALTHCHECK` (`disable: false`)?
+Yes. `octoctl octo config show` prints the Compose file the engine gets. Save it,
+provide the secret files yourself, and run the engine directly.
 
-Docker inherits a Dockerfile `HEALTHCHECK` when the compose service has none.
-`podman-compose` does not: a service with `healthcheck: {disable: false}` and no
-`test` renders as "no healthcheck configured", and any
-`condition: service_healthy` dependent then fails with
-`dependency failed to start: container X has no healthcheck configured`. Some
-images (e.g. the Immich postgres image) ship no `HEALTHCHECK` at all. Declare
-the `test` explicitly in the chart.
+## Why does octoctl say several targets match?
 
-## Why does the machine-learning healthcheck need a long `start_period`?
+The deployment has, for example, `default@docker` and `default@podman`. Pass
+`-o docker`, or set `OCTOCOMPOSE_OPERATOR`. See
+[How the target is chosen](operators-and-targets.md#how-the-target-is-chosen).
 
-The ML image's `HEALTHCHECK CMD python3 healthcheck.py` ships no timing options,
-so the runtime defaults (`start_period: 0`) apply. Model loading takes minutes,
-so the container is marked unhealthy before `/ping` answers. Charts should set
-an explicit `start_period` (e.g. `10m`) on slow-starting services.
+## Why does my flag not reach octoctl?
 
-## What does `octo init` ask about, and can prompts show options and help text?
+`octoctl` only reads `-t`, `-o`, `-P` and `--progress` **before** the command.
+Everything after it belongs to the engine:
 
-`octo init` prompts only for values that are required (no `*default`) or marked
-`@init(prompt)`; everything else is emitted as commented lines in the generated
-`compose.yaml`. A field marked `@init(on="values.x.y")` is conditional: it is
-prompted only when `values.x.y` was answered `true`, and emitted commented
-otherwise. Fields with a CUE doc comment show that comment above the prompt, and
-string-disjunction fields (e.g. `*"cpu" | "vaapi" | ...`) show their allowed
-values inline:
-
-```text
-# Hardware-accelerated video transcoding (docker/hwaccel.transcoding.yml).
-values.transcoding ("cpu"|"nvenc"|"quicksync"|"rkmpp"|"vaapi"|"vaapi-wsl") [cpu]:
+```bash
+octoctl -t prod@incus up -d   # octoctl gets -t
+octoctl up -d -t 5            # the engine gets -t
 ```
 
-A blank answer keeps the pre-filled default; answering `""` or `''` clears a
-string default (only valid if `""` is part of the field's type).
+## Why does octo init ask only about some values?
+
+It asks for what the chart requires or marks as worth asking. The rest is in your
+`compose.yaml` as comments, with defaults. Press Enter to keep a suggestion, or
+type `""` to clear it.
+
+## Does `service_healthy` work on every engine?
+
+Yes, as long as the service has a `healthcheck` in the Compose file. Do not rely
+on the one in the image, because `podman-compose` ignores it. Chart authors find
+more in [Healthchecks](chart-authoring.md#healthchecks).
+
+## Why do I need an SSH key?
+
+A chart deployment is a Git repository that lists in `signing/` which keys may
+change it. Every commit has to be signed by one of them. Commands such as
+`octo upgrade` and `octo pull` check that and refuse a commit from anyone else, even
+if they can push to your repository. `up` does not check it, see
+[What is verified, when](charts-and-trust.md#what-is-verified-when).
+
+Only SSH keys work there, GPG keys do not. Most people already have an SSH key, and
+verifying needs no key server. A separate key for signing is fine:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/id_signing
+```
+
+Without a chart you need no key.
+
+## Do I have to add the key to GitHub, GitLab or Forgejo?
+
+Not for `octoctl`, which only looks at `signing/`. Add the **public** key
+(`~/.ssh/id_ed25519.pub`) if you want the forge to show your commits as verified:
+
+| Forge         | Where                                                                                   |
+| ------------- | --------------------------------------------------------------------------------------- |
+| [GitHub][gh]  | Settings > SSH and GPG keys > New SSH key, key type **Signing Key**                     |
+| [GitLab][gl]  | Edit profile > Access > SSH keys > Add new key, usage type **Authentication & Signing** |
+| [Forgejo][fj] | Settings > SSH / GPG keys > add the key, then **Verify** and run the command it shows   |
+
+- On GitHub, a key you use to log in does not count. Add it a second time as signing
+  key. `octoctl octo trust add github:<user>` also finds signing keys only.
+- The email in your commits has to belong to your account.
+
+[gh]: https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account
+[gl]: https://docs.gitlab.com/user/project/repository/signed_commits/ssh/
+[fj]: https://docs.codeberg.org/security/ssh-key/
+
+## A command refuses my deployment repository. Why?
+
+`octoctl` verifies the whole history of the deployment before it changes
+anything. One unsigned commit is enough to fail:
+
+```text
+error: verifying deployment repository ...: commit 2b7e568b...: commit is not SSH-signed
+```
+
+If it is the last commit, sign it again. Then turn on signing for the repository:
+
+```bash
+git commit --amend --no-edit -S
+git config commit.gpgsign true
+```

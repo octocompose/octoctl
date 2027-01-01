@@ -198,9 +198,9 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 	if err != nil {
 		return fmt.Errorf("resolving transport URL for %s: %w", remote, err)
 	}
-	err = octogit.PushRef(ctx, workDir, transportURL, remote, "HEAD", publishBranch, true)
+	err = pushPublishBranch(ctx, eng, gitRoot, workDir, transportURL, remote, publishBranch)
 	if err != nil {
-		return fmt.Errorf("pushing %s to %s: %w", publishBranch, remote, err)
+		return err
 	}
 
 	_, err = openPublishPR(ctx, eng, remoteURL, publishBranch, baseBranch, gitPath, title, body, opts.Draft)
@@ -235,6 +235,43 @@ func maybeDeleteLocalChart(eng *octo.Engine, versionDir string, gitPath string) 
 
 	_, err = fmt.Fprintf(eng.Out, "deleted local %s\n", gitPath)
 	return err
+}
+
+// fetchBase updates the remote-tracking ref of the base branch only. Fetching
+// the publish branches too would defeat the lease check of the push: it
+// compares the remote with what was last seen here. A base missing on the
+// remote is left to the caller, which finds no tracking ref.
+func fetchBase(ctx context.Context, gitRoot string, remote string, base string) error {
+	err := octogit.Fetch(ctx, gitRoot, octogit.FetchOptions{Remote: remote, RefSpec: trackingRefSpec(remote, base)})
+	// octo passes on the go-git error, which octoctl must not import.
+	if err != nil && !strings.Contains(err.Error(), "couldn't find remote ref") {
+		return fmt.Errorf("fetching %s from %s: %w", base, remote, err)
+	}
+	return nil
+}
+
+// pushPublishBranch pushes HEAD of workDir, a clone of gitRoot, to the publish
+// branch. A branch somebody else changed is refused.
+func pushPublishBranch(ctx context.Context, eng *octo.Engine, gitRoot string, workDir string, transportURL string, remote string, branch string) error {
+	err := octogit.PushRef(ctx, workDir, transportURL, remote, "HEAD", branch, true)
+	if errors.Is(err, octogit.ErrLeaseRejected) {
+		return fmt.Errorf("pushing %s to %s: %w; to overwrite it, run git fetch %s and push again", branch, remote, err, remote)
+	}
+	if err != nil {
+		return fmt.Errorf("pushing %s to %s: %w", branch, remote, err)
+	}
+
+	// The push ran in a clone, so record the pushed branch here as git push
+	// does: the next push may overwrite it, unless somebody else changed it.
+	err = octogit.Fetch(ctx, gitRoot, octogit.FetchOptions{Remote: remote, RefSpec: trackingRefSpec(remote, branch)})
+	if err != nil {
+		_, err = fmt.Fprintf(eng.Err, "warning: pushed %s, but could not record it locally: %v\n", branch, err)
+	}
+	return err
+}
+
+func trackingRefSpec(remote string, branch string) string {
+	return fmt.Sprintf("+refs/heads/%s:refs/remotes/%s/%s", branch, remote, branch)
 }
 
 // openPublishPR opens (or finds) the PR for the publish branch via the forge.
@@ -280,9 +317,9 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 		}
 	}
 
-	err = octogit.Fetch(ctx, repoRoot, octogit.FetchOptions{Remote: remote})
+	err = fetchBase(ctx, repoRoot, remote, branch)
 	if err != nil {
-		return fmt.Errorf("fetching remote %s: %w", remote, err)
+		return err
 	}
 
 	remoteRef := fmt.Sprintf("refs/remotes/%s/%s", remote, branch)
@@ -410,13 +447,13 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 
 	remoteURL := octogit.RemoteURLRaw(gitRoot, remote)
 
+	baseBranch := resolveMergeBaseBranch(gitRoot, remote, opts.Base, "")
 	if remoteURL != "" {
-		err = octogit.Fetch(ctx, gitRoot, octogit.FetchOptions{Remote: remote})
+		err = fetchBase(ctx, gitRoot, remote, baseBranch)
 		if err != nil {
-			return fmt.Errorf("fetching remote %s: %w", remote, err)
+			return err
 		}
 	}
-	baseBranch := resolveMergeBaseBranch(gitRoot, remote, opts.Base, "")
 
 	scope, err := filepath.Rel(gitRoot, dir)
 	if err != nil {
@@ -721,9 +758,9 @@ func pushBucketFlow(ctx context.Context, eng *octo.Engine, gitRoot string, remot
 	if err != nil {
 		return 0, fmt.Errorf("resolving transport URL for %s: %w", remote, err)
 	}
-	err = octogit.PushRef(ctx, workDir, transportURL, remote, "HEAD", b.branch, true)
+	err = pushPublishBranch(ctx, eng, gitRoot, workDir, transportURL, remote, b.branch)
 	if err != nil {
-		return 0, fmt.Errorf("pushing %s to %s: %w", b.branch, remote, err)
+		return 0, err
 	}
 
 	body := "Changed paths:\n\n"

@@ -181,6 +181,16 @@ func TestChartPushOpensPR(t *testing.T) {
 	require.Contains(t, out, "opened PR #1: https://forge.test/acme/charts/pull/1")
 	require.Len(t, api.prs, 1)
 
+	// Somebody else changed the branch: refuse until it was fetched.
+	otherSHA := commitAsOther(t, bareOrigin, "octo/apps/myapp/v1.0.0/r1")
+	_, err = runOcto(repoDir, "chart", "push", v1r1)
+	require.ErrorIs(t, err, octogit.ErrLeaseRejected)
+	require.ErrorContains(t, err, "git fetch origin")
+	require.Equal(t, otherSHA, testutil.RunGit(t, bareOrigin, "rev-parse", publishRef))
+	testutil.RunGit(t, repoDir, "fetch", "-q", "origin")
+	_, err = runOcto(repoDir, "chart", "push", v1r1)
+	require.NoError(t, err)
+
 	// Once the version lands on the base branch, the forge contents check
 	// rejects the push with publish.ErrAlreadyPublished.
 	api.mu.Lock()
@@ -188,6 +198,65 @@ func TestChartPushOpensPR(t *testing.T) {
 	api.mu.Unlock()
 	_, err = runOcto(repoDir, "chart", "push", v1r1)
 	require.ErrorIs(t, err, publish.ErrAlreadyPublished)
+}
+
+// commitAsOther adds a commit to branch on origin from another clone and
+// returns its SHA.
+func commitAsOther(t *testing.T, bareOrigin string, branch string) string {
+	t.Helper()
+	other := filepath.Join(t.TempDir(), "other")
+	testutil.RunGit(t, bareOrigin, "clone", "-q", "-b", branch, bareOrigin, other)
+	testutil.RunGit(t, other, "-c", "user.name=Other", "-c", "user.email=other@example.com", "-c", "commit.gpgsign=false",
+		"commit", "-q", "--allow-empty", "-m", "review fix")
+	testutil.RunGit(t, other, "push", "-q", "origin", "HEAD")
+	return testutil.RunGit(t, other, "rev-parse", "HEAD")
+}
+
+// TestChartPushKeepsForeignCommits covers both paths that fetch before the
+// push: the partitioned push, and a single version without a working forge API.
+func TestChartPushKeepsForeignCommits(t *testing.T) {
+	const branch = "octo/apps/alpha/v1.0.0/r2"
+	for name, tc := range map[string]struct {
+		api *fakeForgeAPI
+		dir string
+	}{
+		"partitioned":                {&fakeForgeAPI{}, "."},
+		"single, forge API rejected": {&fakeForgeAPI{contentsUnauthorized: true}, "apps/alpha/v1.0.0/r2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runOcto, repoDir, bareOrigin := setupMonorepoForgeTest(t, tc.api)
+			r2 := filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r2")
+			_, err := runOcto(repoDir, "chart", "copy", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
+			require.NoError(t, err)
+			dir := filepath.Join(repoDir, filepath.FromSlash(tc.dir))
+
+			_, err = runOcto(repoDir, "chart", "push", dir)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(r2, "extra.txt"), []byte("fix\n"), 0o600))
+			_, err = runOcto(repoDir, "chart", "push", dir)
+			require.NoError(t, err, "pushing an own fix again")
+			require.Equal(t, "fix", testutil.RunGit(t, bareOrigin, "show", branch+":apps/alpha/v1.0.0/r2/extra.txt"))
+
+			foreign := commitAsOther(t, bareOrigin, branch)
+			_, err = runOcto(repoDir, "chart", "push", dir)
+			require.ErrorIs(t, err, octogit.ErrLeaseRejected)
+			require.ErrorContains(t, err, "git fetch origin")
+			require.Equal(t, foreign, testutil.RunGit(t, bareOrigin, "rev-parse", branch))
+		})
+	}
+}
+
+// TestChartPushBaseMissingOnRemote keeps both behaviors: a single version is
+// pushed, the partitioned push has nothing to compare with.
+func TestChartPushBaseMissingOnRemote(t *testing.T) {
+	runOcto, repoDir, _ := setupMonorepoForgeTest(t, &fakeForgeAPI{contentsUnauthorized: true})
+	_, err := runOcto(repoDir, "chart", "copy", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
+
+	_, err = runOcto(repoDir, "chart", "push", "--base", "nope", repoDir)
+	require.ErrorContains(t, err, "missing on the remote")
+	_, err = runOcto(repoDir, "chart", "push", "--base", "nope", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r2"))
+	require.NoError(t, err)
 }
 
 // TestChartPushForgeCheckFallsBackToGit covers CI runners where the forge API

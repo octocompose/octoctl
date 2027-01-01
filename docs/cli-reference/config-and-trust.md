@@ -1,20 +1,19 @@
-# `octo config`, `octo trust`, `octo chart`, and `octo self-update`
+# config, trust and self-update
 
-## `octoctl octo config`
+## octo config
 
-Inspect and validate the merged configuration for a target without decrypting
-secrets or invoking the Compose engine. All subcommands accept `-t/--target` and
-`-o/--operator`.
+```bash
+octoctl octo config validate   # check, --json for scripts
+octoctl octo config show       # print the rendered compose.yaml
+octoctl octo config diff       # compare with the last build
+```
 
-### `octoctl octo config validate [--json]`
+None of these decrypts secrets or starts the engine. `show` and `diff` print
+messages of charts to stderr, so the output can be piped:
 
-Evaluates your Compose file, engine overlay (or `compose.cue`), chart schema,
-and registry rewrites, and verifies everything is concrete and valid against the
-embedded Compose Specification schema. Chart-declared warnings, deprecations,
-and info messages print to stdout after the validation verdict.
-
-With `--json`, emits structured output (including `warnings`, `deprecations`,
-and `info` arrays when present, with no human lines on stdout):
+```bash
+octoctl -t prod@incus octo config show > prod.yaml
+```
 
 ```json
 {
@@ -24,118 +23,57 @@ and `info` arrays when present, with no human lines on stdout):
 }
 ```
 
-### `octoctl octo config show`
-
-Renders the merged `compose.yaml` (with explicit `name:`, rewritten image
-references, and normalized host paths) to stdout. Runs in dry mode so `.age`
-secrets are **never** decrypted or printed. Chart messages print to stderr so
-stdout remains pure YAML.
-
-### `octoctl octo config diff`
-
-Prints a unified diff between the last rendered
-`builds/<target>/<project>/compose.yaml` on disk and the newly rendered
-configuration (also in dry mode with secrets unexpanded). Chart messages print
-to stderr so stdout remains a clean diff.
-
----
-
-## `octoctl octo trust`
-
-Manages the deployment repository's own SSH signer keys under `signing/`
-(`signing/<role>/<uuid>/<version>/key.pub`). Deployments are git repositories
-from day 0: every change these commands make is a signed commit on the
-deployment chain, and store edits require an active maintainer key.
-
-### `octoctl octo trust add <source>`
-
-Adds one or more SSH public keys to the deployment's `signing/` store and
-commits the store edit. `<source>` may be:
-
-- `github:<username>` - fetches signing keys from GitHub's
-  `/users/{username}/ssh_signing_keys` (token from `gh auth token`,
-  `GITHUB_TOKEN`, or `OCTOCOMPOSE_FORGE_TOKEN`; API base overridable with
-  `OCTOCOMPOSE_GITHUB_API`).
-- A path to a local `.pub` file.
-- A raw OpenSSH public key string.
-
-| Flag                | Description                                  |
-| ------------------- | -------------------------------------------- |
-| `--role <role>`     | `signer` (default) or `maintainer`            |
-
-### `octoctl octo trust remove <fingerprint-or-uuid>`
-
-Revokes a deployment signer with a time-bounded cutoff (expiry file) and
-commits the store edit. The key stays valid for historical commits at or
-before the cutoff. A cutoff before a commit the key already signed is refused:
-that commit would no longer verify.
-
-| Flag              | Description                                                        |
-| ----------------- | ------------------------------------------------------------------ |
-| `--until <time>`  | RFC 3339 cutoff datetime (default: UTC now)                         |
-| `--reason <text>` | Optional single-line reason written to line 2 of the expiry file   |
-
-### `octoctl octo trust list`
-
-Lists the deployment's own signer keys at HEAD: role, UUID, version,
-SHA-256 fingerprint, comment, and status (`active` or
-`revoked until <RFC3339>`).
-
----
-
-## `octoctl octo chart revoke`
+## octo targets
 
 ```bash
-octoctl octo chart revoke [options] <signer-or-fingerprint>
+octoctl octo targets
 ```
 
-Maintainer helper for chart repositories: validates `--until` against the
-repository's `signing/` chain of trust, prints an impact summary (valid vs
-invalidated commits and affected `apps/` releases), writes an `expiry` file next
-to the key's `key.pub`, and creates an SSH-signed commit ready for 4-eye PR
-review. The target is a `SHA256:<fingerprint>` or a `role/uuid[/version]` path.
+Prints the targets of the deployment, one per line.
 
-| Flag                | Description                                                                   |
-| ------------------- | ----------------------------------------------------------------------------- |
-| `--until <RFC3339>` | Cutoff datetime in RFC 3339 (normalized to UTC); defaults to current UTC time |
-| `--reason <text>`   | Optional single-line revocation reason written to line 2                      |
-| `--dir <path>`      | Chart repository root directory (default: current directory)                  |
-| `--dry-run`         | Run all checks and print impact summary without writing or committing         |
-| `--no-commit`       | Write expiry file(s) without staging or running `git commit -S`               |
+## octo trust
 
----
-
-## `octoctl octo self-update`
+Manages the keys that may sign changes to the deployment. Each change is a commit,
+signed by you as a maintainer. Other changes in the working tree stay uncommitted.
 
 ```bash
-octoctl octo self-update [--draft] [--pre-release]
+octoctl octo trust list
+octoctl octo trust add github:bob
+octoctl octo trust add --role maintainer ./alice.pub
+octoctl octo trust add "ssh-ed25519 AAAA... bob"
+octoctl octo trust remove --reason "left the team" SHA256:14fWY...
 ```
 
-Replaces the running `octoctl` binary in place with the latest GitHub release
-from `octocompose/octoctl`. Only registered when the binary's directory is
-writable and the version is not `latest`.
+| Command  | Flag              | Purpose                                                                    |
+| -------- | ----------------- | -------------------------------------------------------------------------- |
+| `add`    | `--role <role>`   | `signer` (default) or `maintainer`                                         |
+| `remove` | `--until <time>`  | Last moment the key is valid, such as `2026-12-08T02:00:00Z`. Default: now |
+| `remove` | `--reason <text>` | One line, stored with the key                                              |
 
-| Flag            | Env var                               | Description            |
-| --------------- | ------------------------------------- | ---------------------- |
-| `--draft`       | `OCTOCOMPOSE_SELF_UPDATE_DRAFT`       | Include draft releases |
-| `--pre-release` | `OCTOCOMPOSE_SELF_UPDATE_PRE_RELEASE` | Include pre-releases   |
+`github:<user>` adds every SSH **signing** key of that account. `remove` revokes the
+key and keeps the entry, so `list` shows it as `revoked until <time>`. The last
+maintainer cannot be removed, and `--until` cannot be earlier than a commit the key
+already signed.
 
-Every update is verified before the running binary is replaced: `octoctl` reads
-the release's `checksums.txt` and compares the sha256 of the downloaded archive
-against the line for that archive. A release that publishes no `checksums.txt`
-is refused, and so is a checksum that does not match - either way the binary is
-left untouched. The checksum covers the published archive (`.tar.gz` or `.zip`),
-not the unpacked binary.
+See [Two chains of trust](../charts-and-trust.md#two-chains-of-trust).
 
-Provenance is a separate question and is not verified in-process. To check where
-an archive was built:
+## octo self-update
 
 ```bash
-gh attestation verify octoctl_<version>_<os>_<arch>.tar.gz --repo octocompose/octoctl
+octoctl octo self-update
 ```
 
-Archive names carry the bare version, so `octoctl_1.0.0_linux_amd64.tar.gz`,
-never `v1.0.0`.
+Replaces the binary with the newest release after comparing its checksum. A release
+without checksums is refused. The command exists only if you can write to the
+directory of the binary.
 
-Set `GITHUB_TOKEN` to raise the unauthenticated 60 requests per hour limit.
-Seeing draft releases needs a token with push access to the repository.
+| Flag            | Variable                              | Purpose                 |
+| --------------- | ------------------------------------- | ----------------------- |
+| `--draft`       | `OCTOCOMPOSE_SELF_UPDATE_DRAFT`       | Also use draft releases |
+| `--pre-release` | `OCTOCOMPOSE_SELF_UPDATE_PRE_RELEASE` | Also use pre-releases   |
+
+The checksum shows that the download is complete, not where it was built. For that:
+
+```bash
+gh attestation verify octoctl_1.0.0_linux_amd64.tar.gz --repo octocompose/octoctl
+```

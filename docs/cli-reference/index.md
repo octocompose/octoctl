@@ -1,90 +1,81 @@
 # CLI Reference
 
-`octoctl` is designed as a zero-collision drop-in wrapper around your Compose
-engine.
+`octoctl` passes your command to the Compose engine and keeps three things for
+itself:
 
-## Command routing
-
-Three things are intercepted by `octoctl` itself:
-
-1. **Leading global flags** - `-t`/`--target` and `-o`/`--operator` must appear
-   _before_ the subcommand. `octoctl` consumes them and does **not** forward
-   them to the engine.
-2. **`octoctl octo ...`** - the `octo` namespace holds all OctoCompose
-   management commands and never reaches the Compose engine.
-3. **`octoctl completion <shell>`** - emits a shell completion script (see
-   below), shadowing the engine's own `completion` subcommand at this position:
-   an engine script completes engine commands only, not octoctl's leading flags
-   or the `octo` namespace.
-
-Everything else - including top-level `--help`/`--version`, engine-global flags
-(`--profile`, `--ansi`), `--` separators, and any flag after the subcommand - is
-forwarded verbatim to the selected engine:
+| You type                        | Goes to                                               |
+| ------------------------------- | ----------------------------------------------------- |
+| Flags below, before the command | `octoctl`                                             |
+| `octoctl octo ...`              | `octoctl`, the commands on these pages                |
+| `octoctl completion <shell>`    | `octoctl`                                             |
+| Anything else                   | `incus-compose`, `podman compose` or `docker compose` |
 
 ```bash
 octoctl up -d
-octoctl --target prod@incus --profile debug up -d
-octoctl --target prod@incus run --rm -- bash
-octoctl up --target x          # --target is after "up", so it reaches the engine
+octoctl -t prod@incus --profile debug up -d   # --profile goes to the engine
+octoctl run --rm app -- bash
+octoctl up -t 5                               # after the command: the engine's -t
 ```
 
-## Shell Completion
+## Flags
 
-`octoctl completion <shell>` prints a script for `bash`, `zsh`, `fish` or
-`pwsh`. It completes the first positional (the Compose subcommands `octoctl`
-classifies, then `octo`), the `octo` management commands, the values of
-`-t`/`--target` (`octocompose/targets/` entries) and `-o`/`--operator` (incus,
-podman, docker), and the directories for `-P`/`--project-directory` (natively,
-so `~` and variables expand), and needs no Compose engine:
+| Flag                                 | Variable                        | Purpose                                                  |
+| ------------------------------------ | ------------------------------- | -------------------------------------------------------- |
+| `-t`, `--target <name>[@<operator>]` | `OCTOCOMPOSE_TARGET`            | [Target](../operators-and-targets.md), default `default` |
+| `-o`, `--operator <operator>`        | `OCTOCOMPOSE_OPERATOR`          | `incus`, `podman` or `docker`                            |
+| `-P`, `--project-directory <dir>`    | `OCTOCOMPOSE_PROJECT_DIRECTORY` | Directory to work in                                     |
+| `--progress <mode>`                  | `OCTOCOMPOSE_PROGRESS`          | `auto`, `plain`, `json` or `quiet`                       |
+
+They also work right after `octo`, so an alias behaves like a program of its own:
 
 ```bash
-# .bashrc and .zshrc
+alias octo='octoctl octo'
+octo -t prod@incus upgrade --dry-run
+```
+
+## octo commands
+
+| Command                                                    | Purpose                                     |
+| ---------------------------------------------------------- | ------------------------------------------- |
+| [`octo init`](init.md)                                     | Create a deployment, add a chart or target  |
+| [`octo pull`](pull-verify-and-upgrade.md#octo-pull)        | Fetch newer chart commits                   |
+| [`octo verify`](pull-verify-and-upgrade.md#octo-verify)    | Check signatures and charts                 |
+| [`octo upgrade`](pull-verify-and-upgrade.md#octo-upgrade)  | Move to newer chart versions                |
+| [`octo test`](pull-verify-and-upgrade.md#octo-test)        | Run the tests of the deployment             |
+| [`octo backup`](pull-verify-and-upgrade.md#octo-backup)    | Back up volumes, Incus only                 |
+| [`octo config`](config-and-trust.md#octo-config)           | Validate, print or compare what is rendered |
+| [`octo targets`](config-and-trust.md#octo-targets)         | List targets                                |
+| [`octo trust`](config-and-trust.md#octo-trust)             | Manage who may sign deployment changes      |
+| [`octo secrets`](../secrets.md)                            | Edit and re-encrypt secrets                 |
+| [`octo chart`](chart.md)                                   | Write and publish charts                    |
+| [`octo self-update`](config-and-trust.md#octo-self-update) | Replace the binary with the newest release  |
+
+## When octoctl renders
+
+| Engine command                                                              | What happens first                                 |
+| --------------------------------------------------------------------------- | -------------------------------------------------- |
+| `up`, `build`, `create`, `pull`, `push`, `run`, `watch`, `images`, `config` | Renders                                            |
+| `down`, `start`, `stop`, `restart`, `logs`, `ps`, `exec`, all others        | Uses the last build, renders only if there is none |
+| `ls`, `<command> --help`                                                    | Nothing, works in any directory                    |
+| `--help`, `--version`                                                       | Prints the `octoctl` text, then that of the engine |
+
+So after you change a value or a secret, run `up`. `restart` does not see it.
+
+If rendering fails, the engine is not started. The engine runs in your current
+directory, so paths such as in `octoctl cp ./dump.sql db:/tmp/` work.
+
+## Shell completion
+
+```bash
+# ~/.bashrc
 source <(octoctl completion bash)
+
+# ~/.zshrc
 source <(octoctl completion zsh)
 
 # fish
 octoctl completion fish > ~/.config/fish/completions/octoctl.fish
 ```
 
-Nothing is offered past the first engine positional - service names and engine
-flags are the engine's to complete - and the `-t=prod` form does not complete,
-only the space-separated form does.
-
-## Leading global flags
-
-| Flag                              | Env var                         | Description                                           |
-| --------------------------------- | ------------------------------- | ----------------------------------------------------- |
-| `-t`, `--target <name>[@<op>]`    | `OCTOCOMPOSE_TARGET`            | Target name (default `default`) and optional operator |
-| `-o`, `--operator <op>`           | `OCTOCOMPOSE_OPERATOR`          | Compose operator (`incus`, `podman`, `docker`)        |
-| `-P`, `--project-directory <dir>` | `OCTOCOMPOSE_PROJECT_DIRECTORY` | Specify an alternate working directory                |
-
-For `octoctl octo ...` subcommands that accept `--target`/`--operator`, you may
-pass them either before `octo` or after the subcommand (passing both with
-conflicting values returns an error).
-
-## Compose action classes
-
-When forwarding a Compose command, the selected operator classifies the
-subcommand to decide whether to render `builds/<target>/<project>/compose.yaml`
-and pass `-f`:
-
-| Class     | Render behavior                               | Commands                                                                                                                                                                  | Passes `-f`? |
-| --------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| `deploy`  | Always renders fresh                          | `up`                                                                                                                                                                      | Yes          |
-| `render`  | Always renders fresh                          | `build`, `create`, `pull`, `push`, `run`, `watch`, `images`, `config`                                                                                                     | Yes          |
-| `runtime` | Reuses existing build, or renders if missing  | `down`, `stop`, `start`, `restart`, `kill`, `rm`, `pause`, `unpause`, `ps`, `logs`, `exec`, `top`, `port`, `cp`, `events`, `wait`, `attach`, `stats`, unknown subcommands | Yes          |
-| `direct`  | None (works outside any project dir)          | `ls`, `<subcmd> --help` / `-h`                                                                                                                                            | No           |
-| `help`    | Prints `octoctl` help, then engine help       | top-level `--help`, `-h`, `help`, bare `octoctl`                                                                                                                          | No           |
-| `version` | Prints `octoctl` version, then engine version | top-level `--version`, `-v`, `version`                                                                                                                                    | No           |
-
-If rendering fails, `octoctl` aborts before invoking the Compose engine.
-Operators run the engine CLI from your current working directory so relative CLI
-paths (such as `octoctl cp ./backup.sql db:/tmp/`) keep working.
-
-## `octoctl octo` commands
-
-| Page                                                               | Commands                                                                                                    |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| [init and push](init-and-push.md)                      | `octo init`, `octo chart init\|version\|push\|merge`                                                        |
-| [pull, verify and upgrade](pull-verify-and-upgrade.md) | `octo pull`, `octo verify`, `octo backup`, `octo upgrade`, `octo test`                                                   |
-| [config, trust and self-update](config-and-trust.md)   | `octo config validate\|show\|diff`, `octo trust add\|remove\|list`, `octo targets`, `octo chart revoke`, `octo self-update` |
+`pwsh` is supported too. Commands, targets, operators and directories are
+completed. Service names and engine flags are not.

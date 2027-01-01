@@ -1,161 +1,107 @@
 # Features
 
-A feature is a reusable CUE package shipped by a chart repository under
-`features/<name>/r<N>/`. Activated per deployment, operator, and context, it
-renders as a Compose overlay applied next to the chart's output: one feature can
-carry prompted global values and per-service values, and contribute anything a
-Compose file can express - without per-chart adapters.
+A feature adds the same thing to any chart of a repository, such as labels for a
+reverse proxy. It is a CUE package that renders one extra Compose overlay next to
+the output of the chart, so charts do not need to know about it.
 
-The feature is a normal CUE package, so chart authors consume the same
-definitions octoctl applies:
+## Turn one on
 
-```cue
-import netfeat "github.com/octocompose/charts/features/incus-network/r1:incusnetwork"
-```
-
-## Activation and values
-
-A feature is active for every operator and context that carries a block under
-`x-octocompose.octoctl.features`; targets without a block never see it. The
-block's presence is the whole activation - its `values` carry the answers:
+A feature is active for every operator and context that has a block:
 
 ```yaml
 x-octocompose:
   octoctl:
     features:
-      incus-network:
-        incus:
-          ict-daily-dev01-develop: # operator -> context
+      incus-templated:
+        incus: # operator
+          prod-host: # context
+            targets:
+              caddy-external: {}
             values:
-              global:
-                network:
-                  subnet: 10.88.4.1/24
-                  gateway: 10.88.4.1
               services:
-                pdns-mariadb:
-                  ipv4: 10.88.4.11
-                pdns:
-                  ipv4: 10.88.4.10
+                penpot-frontend:
+                  caddy-external: penpot.example.com
 ```
 
-`octo init` prompts the values itself: the global block once, then a
-multi-select of services (the chart's `candidates` when declared, otherwise
-every rendered service) with nothing preselected, then the chosen services'
-per-service fields. Unanswered fields are left commented rather than written as
-defaults, and inactive features prompt nothing and write nothing. Writing the
-block by hand works the same way.
+The context is the Incus remote, Podman connection or Docker context of the
+target. Remove the block, render again, and the overlay is gone.
 
-## What lands on disk
+`octo init` asks for the values of every feature that has a block for this
+operator and context in `~/.config/octocompose/config.yaml`, if the repository of
+the chart ships it.
 
-Every render writes `compose.yaml` plus one `compose.<feature>.yaml` per active
-feature into `builds/<target>/<project>/` - staging builds during `octo upgrade`
-included - and invokes the engine with
+## What you get
 
 ```text
--f compose.yaml -f compose.incus-network.yaml ...
+builds/prod@incus/my-penpot/
+  compose.yaml
+  compose.incus-templated.yaml
 ```
 
-base first, overlays sorted by feature name. `octoctl octo config show` prints
-the merged result of base plus overlays. Removing a feature's block and
-re-rendering simply stops writing its overlay; there is no cleanup step.
+The engine gets both files, overlays sorted by name.
+`octoctl octo config show` prints the merged result.
 
-## The feature contract
+## incus-templated
 
-`#Feature` is the part octoctl reads. `features/incus-network/r1/feature.cue`,
-abridged:
+The feature that
+[octocompose/charts](https://github.com/octocompose/charts) ships. It writes the
+labels [incus-templated](https://incus-compose.org/templated/) reads to build a
+Caddyfile or any other config file.
+
+`targets` lists the label names you use. Each service then sets a value, or
+sub-keys:
+
+| In `values.services.<service>`      | Label                            |
+| ----------------------------------- | -------------------------------- |
+| `caddy-external: example.com`       | `caddy-external: example.com`    |
+| `caddy-external: {0.domain: a.com}` | `caddy-external.0.domain: a.com` |
+
+A label name missing from `targets`, or a service the deployment does not have,
+is an error.
+
+## Write a feature
+
+Put it into the chart repository as `features/<name>/r<N>/feature.cue`. `octoctl`
+uses the highest revision.
 
 ```cue
-package incusnetwork
+package feature
 
 #Feature: {
-	// The schema of the deployment block's `values`: octoctl fills it and
-	// validates it concretely before rendering anything.
+	// The schema of the block's `values`.
 	#Values: {
-		global: {
-			network: {
-				name:    *"default" | string // compose network key
-				subnet:  *"" | string @init(prompt)
-				gateway: *"" | string @init(prompt)
-				nat:     *true | bool @init(prompt)
-			}
-		}
-		services: [string]: #Svc
+		global: domain: string @init(prompt)
+		services: [string]: {host: string @init(prompt)}
 	}
 
-	// Rendered into the overlay's root.
-	#Project: {out: ...}
+	// Optional: rendered once, into the root of the overlay.
+	#Project: out: {
+		networks: default: labels: domain: #Values.global.domain
+	}
 
-	// Evaluated once per rendered service; `s` is one #Values.services entry.
-	#Service: {s: #Svc, out: ...}
-
-	// Optional schema of the block's own (non-values) keys.
-	context?: {...}
+	// Optional: rendered for each service under #Values.services.
+	#Service: {
+		s: {host: string}
+		out: labels: host: s.host
+	}
 }
 ```
 
-Three rules keep a feature predictable:
+- The file is compiled on its own, so it cannot import other packages.
+- Fields with `@init(prompt)` are asked by `octo init`.
+- Guard optional output with `if`. A feature that renders nothing adds no
+  overlay.
 
-- `#Values` is schema only. A field marked `@init(prompt)` is prompted by
-  `octo init`; fields left at their defaults render nothing.
-- `#Project` and `#Service` read `#Values` and emit guarded fields - an
-  unanswered feature renders an empty overlay, which is skipped.
-- A per-service `volumes` pattern is pre-filled by `octo init` with the
-  service's mounted compose volumes, so their sub-fields can be prompted.
+### Suggest services
 
-## Shipped features
-
-### incus-network
-
-One Incus-managed network with a CIDR, plus static addresses for the services
-attached to it. `#Project` annotates the compose network
-(`networks.<name>.x-incus`: `ipv4.address`, `ipv4.gateway`, `ipv4.nat`);
-`#Service` attaches services at their address
-(`services.<name>.networks.<name>.ipv4_address`).
-
-A static address requires the network's `subnet` and `gateway` - incus-compose
-rejects a NIC with `ipv4.address` on a network with no CIDR, so the combination
-already fails at render time with the offending field named.
-
-### incus-storage
-
-Places the deployment's compose volumes on one Incus storage pool, with optional
-per-volume sizes. `#Project` annotates every volume a service names:
-`x-incus-compose: {pool: ...}` selects the pool, `x-incus: {size: ...}` the
-size. The pool must already exist; incus-compose does not create pools.
-
-### incus-templated
-
-Per-service label payloads for the
-[incus-templated](https://templated.incus-compose.org/) sidecar. The block
-carries its label `targets` next to `values`, and every payload key must be one
-of them. A string payload becomes the bare label
-(`caddy-external: example.com`), a struct payload its dotted sub-keys
-(`caddy-external.0.domain: example.com`).
-
-## Chart side: candidates
-
-Charts whose services deserve per-service values declare `candidates`, so
-`octo init` proposes rather than interrogates:
+`octo init` lists every service of the chart when it asks where a feature
+applies. A chart can shorten that list:
 
 ```cue
-// apps/pdns/v5.1.5/r1/chart.cue
-import netfeat "github.com/octocompose/charts/features/incus-network/r1:incusnetwork"
-
-candidates: netfeat.#Candidates & {
-	services: [
-		"\(values.prefix)mariadb",
-		"\(_app)",
-		"\(values.prefix)dnscrypt-proxy",
-	]
-}
+candidates: services: ["\(values.prefix)frontend"]
 ```
 
-## Writing a feature
+## See Also
 
-Two rules of thumb from the shipped packages:
-
-- Keep the small reusable shapes (`#Network`, `#Attach`, `#Pool`) in the feature
-  package that needs them - duplicating two tiny structs beats a third package
-  both depend on.
-- An overlay can express anything a Compose file can, but keep new features to
-  networks and volume/pool annotations until a real use case says otherwise.
+- [Configuration](configuration.md) - the `x-octocompose` block
+- [Chart Authoring](chart-authoring.md) - the chart side
