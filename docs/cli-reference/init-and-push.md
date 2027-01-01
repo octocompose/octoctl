@@ -23,7 +23,12 @@ directory (or `-P`); see "Adding a target" below.
 
 With `<chart-ref>` but an existing deployment in `dir` (a compose file is
 already present, no `--force`), `octo init` instead appends one `- chart:` entry
-to the deployment's `x-octocompose.charts` list and writes that chart's pins;
+to the deployment's `x-octocompose.charts` list, asks for its extensions and
+values like a new deployment (or takes `--ext` and `--values`), and creates the
+secrets the deployment does not have yet. Feature values are not asked for. The
+chart version is pinned for every existing target that has none. An already
+pinned repo is verified from its pinned revision and signers, without a new trust
+prompt;
 `compose.cue` deployments are refused (edit `compose.cue` and run `octo pull`).
 The new deployment is written in the `charts:` list form:
 
@@ -74,7 +79,10 @@ For Git chart references, `octo init`:
 7. Runs chart secret generators/prompts (`x-octocompose.generate` / `prompt`)
    for the base chart and enabled extensions, writing encrypted
    `secrets/<name>.age` files.
-8. Writes `.gitignore` ignoring `builds/` and `octocompose/`.
+8. Writes `.gitignore` ignoring `builds/`, `.env`, and plaintext secrets.
+
+The deployment is built next to `dir` and moved in once it is complete, so a
+failed `--force` leaves the existing directory as it was.
 
 ### Adding a target
 
@@ -162,7 +170,7 @@ Execution steps:
    any other chart version (the `ver` package and its `variants`); apps are
    re-validated against the re-pointed `package.cue` when the PR merges.
 4. Aborts if `<version-dir>` already exists on the remote base branch (checked
-   via the forge contents API when the remote maps to a forge, else
+   via the forge contents API when the remote maps to a forge, then with
    `git fetch` + `ls-tree`; hinting `octoctl octo chart copy`).
 5. Verifies that `user.signingkey` matches an active key in the repo's
    `signing/` store next to `cue.mod/` (for vendor `octo/` layouts, the module
@@ -174,6 +182,8 @@ Execution steps:
 7. Opens the PR via the forge API (GitHub, GitLab, Gitea/Forgejo, Bitbucket
    Cloud through `git-pkgs/forge`). Auth is resolved as `gh auth token` first,
    `GITHUB_TOKEN` second, then `OCTOCOMPOSE_FORGE_TOKEN`/provider tokens.
+   Environment tokens go only to well-known forges, or to the host named in
+   `OCTOCOMPOSE_FORGE_API`.
    Remotes without a detectable forge get the pushed branch plus a manual-PR
    hint instead.
 8. On an interactive terminal, asks whether to delete the local `<version-dir>`

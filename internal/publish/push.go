@@ -40,7 +40,8 @@ type PushOptions struct {
 // Push validates, signs, and pushes a chart version dir, or a whole monorepo
 // when the dir does not end in <semver>/r<N>, opening one PR per publish branch.
 func Push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
-	if _, ok := shared.ParseTrailingVersion(opts.VersionDir); !ok {
+	_, ok := shared.ParseTrailingVersion(opts.VersionDir)
+	if !ok {
 		return pushAll(ctx, eng, opts)
 	}
 	return push(ctx, eng, opts)
@@ -122,7 +123,7 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		return err
 	}
 
-	// The publish commit stages only gitPath on a clone reset to HEAD, so its
+	// The publish commit stages only gitPath on top of the base branch, so its
 	// commit type follows from that one path: history, unless it lands under
 	// the signing/ store or on _acl (store edit).
 	role := "signer"
@@ -162,24 +163,17 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		_ = os.RemoveAll(tmpParent)
 	}()
 
-	// A local clone stands in for a linked worktree: same isolation guarantee
-	// (the user's branch and working tree are never touched).
-	err = octogit.CloneLocal(ctx, gitRoot, workDir)
-	if err != nil {
-		return fmt.Errorf("creating temp worktree: %w", err)
-	}
-	headSHA, err := octogit.ResolveRevision(ctx, gitRoot, "HEAD")
+	err = cloneAtBase(ctx, gitRoot, workDir, remote, baseBranch)
 	if err != nil {
 		return err
 	}
-	err = octogit.ResetHardTo(ctx, workDir, headSHA)
-	if err != nil {
-		return fmt.Errorf("checking out HEAD in temp worktree: %w", err)
-	}
 
-	// The clone checks out HEAD only, so copy the (possibly uncommitted)
-	// version dir in before staging.
+	// Without a remote the base is the local HEAD, which may hold the version.
 	dest := filepath.Join(workDir, filepath.FromSlash(gitPath))
+	err = os.RemoveAll(dest)
+	if err != nil {
+		return fmt.Errorf("staging %s: %w", gitPath, err)
+	}
 	err = os.MkdirAll(filepath.Dir(dest), 0o750)
 	if err != nil {
 		return fmt.Errorf("staging %s: %w", gitPath, err)
@@ -274,18 +268,15 @@ func checkRemoteImmutability(ctx context.Context, repoRoot string, remoteURL str
 		return nil // no remote configured: nothing to check against
 	}
 
-	// The forge check is best-effort for reads: on any forge error (e.g. a
-	// rejected API token in CI) fall through to the git fetch + ls-tree check,
-	// which uses the same remote via git credentials.
+	// Only a hit from the forge is conclusive: a private repo without a token
+	// answers "not found" too. Everything else falls through to the git fetch +
+	// ls-tree check, which uses the same remote via git credentials.
 	target, err := octoforge.Resolve(ctx, remoteURL, octoforge.Opts{RequireAuth: false})
 	if err == nil {
 		exists, checkErr := target.PathExistsOnBranch(ctx, branch, relDir)
-		if checkErr == nil {
-			if exists {
-				return fmt.Errorf("%w: %s already exists on %s/%s (use `octoctl octo chart copy` to bump revision)",
-					ErrAlreadyPublished, relDir, remote, branch)
-			}
-			return nil
+		if checkErr == nil && exists {
+			return fmt.Errorf("%w: %s already exists on %s/%s (use `octoctl octo chart copy` to bump revision)",
+				ErrAlreadyPublished, relDir, remote, branch)
 		}
 	}
 
@@ -443,7 +434,10 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		}
 	}
 
-	changed := pendingChanges(ctx, gitRoot, remote, remoteURL, baseBranch)
+	changed, err := pendingChanges(ctx, gitRoot, remote, remoteURL, baseBranch)
+	if err != nil {
+		return err
+	}
 	changed = filterUnderScope(changed, scope)
 	buckets, err := partitionChanges(changed)
 	if err != nil {
@@ -509,7 +503,8 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 				continue
 			}
 			relDir := chartDir + "/" + ver.String()
-			if _, done := checked[relDir]; done {
+			_, done := checked[relDir]
+			if done {
 				continue
 			}
 			checked[relDir] = struct{}{}
@@ -558,7 +553,7 @@ func pushAll(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 // uncommitted, and untracked paths relative to the remote base (HEAD when no
 // remote is configured). Callers must ensure the remote base resolves when a
 // remote is configured - see pushAll.
-func pendingChanges(ctx context.Context, gitRoot string, remote string, remoteURL string, baseBranch string) []string {
+func pendingChanges(ctx context.Context, gitRoot string, remote string, remoteURL string, baseBranch string) ([]string, error) {
 	base := "HEAD"
 	if remoteURL != "" {
 		base = fmt.Sprintf("refs/remotes/%s/%s", remote, baseBranch)
@@ -566,9 +561,9 @@ func pendingChanges(ctx context.Context, gitRoot string, remote string, remoteUR
 
 	changed, err := octogit.DiffPathsVsBase(ctx, gitRoot, base)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("listing changes against %s: %w", base, err)
 	}
-	return changed
+	return changed, nil
 }
 
 // filterUnderScope keeps only paths under scope ("" keeps everything).
@@ -668,7 +663,8 @@ func verOf(verPath string) shared.Version {
 // pushers, so a predictable fallback would defeat it.
 func randomHex(n int) (string, error) {
 	buf := make([]byte, n)
-	if _, err := rand.Read(buf); err != nil {
+	_, err := rand.Read(buf)
+	if err != nil {
 		return "", fmt.Errorf("reading random bytes for branch name: %w", err)
 	}
 	return hex.EncodeToString(buf), nil
@@ -700,17 +696,9 @@ func pushBucketFlow(ctx context.Context, eng *octo.Engine, gitRoot string, remot
 		_ = os.RemoveAll(tmpParent)
 	}()
 
-	err = octogit.CloneLocal(ctx, gitRoot, workDir)
-	if err != nil {
-		return 0, fmt.Errorf("creating temp worktree: %w", err)
-	}
-	headSHA, err := octogit.ResolveRevision(ctx, gitRoot, "HEAD")
+	err = cloneAtBase(ctx, gitRoot, workDir, remote, baseBranch)
 	if err != nil {
 		return 0, err
-	}
-	err = octogit.ResetHardTo(ctx, workDir, headSHA)
-	if err != nil {
-		return 0, fmt.Errorf("checking out HEAD in temp worktree: %w", err)
 	}
 
 	err = stagePaths(workDir, gitRoot, b.paths)
@@ -718,7 +706,8 @@ func pushBucketFlow(ctx context.Context, eng *octo.Engine, gitRoot string, remot
 		return 0, err
 	}
 
-	err = octogit.StageAll(ctx, workDir)
+	// By path: a tracked file the user's excludes match is still published.
+	err = octogit.Stage(ctx, workDir, b.paths...)
 	if err != nil {
 		return 0, fmt.Errorf("staging %s: %w", b.name, err)
 	}
@@ -749,6 +738,31 @@ func pushBucketFlow(ctx context.Context, eng *octo.Engine, gitRoot string, remot
 	return openPublishPR(ctx, eng, remoteURL, b.branch, baseBranch, strings.Join(b.paths, ", "), b.title, body, draft)
 }
 
+// cloneAtBase clones gitRoot into workDir, which stands in for a linked
+// worktree so the user's branch and files are never touched, and checks out the
+// fetched base branch, so local commits stay out of the publish branch. A repo
+// without that remote branch starts at HEAD.
+func cloneAtBase(ctx context.Context, gitRoot string, workDir string, remote string, baseBranch string) error {
+	err := octogit.CloneLocal(ctx, gitRoot, workDir)
+	if err != nil {
+		return fmt.Errorf("creating temp worktree: %w", err)
+	}
+	base := "refs/remotes/" + remote + "/" + baseBranch
+	if !octogit.RefExists(ctx, gitRoot, base) {
+		base = "HEAD"
+	}
+	baseSHA, err := octogit.ResolveRevision(ctx, gitRoot, base)
+	if err != nil {
+		return err
+	}
+	err = octogit.ResetHardTo(ctx, workDir, baseSHA)
+	if err != nil {
+		return fmt.Errorf("checking out %s in temp worktree: %w", base, err)
+	}
+
+	return nil
+}
+
 // stagePaths materializes the working-tree state of paths into workDir: files
 // present in the source tree are copied, paths deleted locally are removed.
 func stagePaths(workDir string, srcRoot string, paths []string) error {
@@ -758,7 +772,8 @@ func stagePaths(workDir string, srcRoot string, paths []string) error {
 		info, err := os.Stat(src)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				if rmErr := os.RemoveAll(dst); rmErr != nil {
+				rmErr := os.RemoveAll(dst)
+				if rmErr != nil {
 					return fmt.Errorf("removing deleted %s: %w", p, rmErr)
 				}
 				continue

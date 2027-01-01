@@ -149,7 +149,8 @@ func (o *Operator) targetEnv(target string) ([]string, error) {
 	if err != nil || remote == "" {
 		return nil, err
 	}
-	if v, envSet := os.LookupEnv("INCUS_REMOTE"); envSet && v != "" {
+	v, envSet := os.LookupEnv("INCUS_REMOTE")
+	if envSet && v != "" {
 		return nil, nil
 	}
 	return []string{"INCUS_REMOTE=" + remote}, nil
@@ -157,7 +158,8 @@ func (o *Operator) targetEnv(target string) ([]string, error) {
 
 // ContextName returns the incus remote for the target, honoring INCUS_REMOTE and defaulting to "local".
 func (o *Operator) ContextName(_ context.Context, target string) (string, error) {
-	if envRemote, _ := os.LookupEnv("INCUS_REMOTE"); envRemote != "" {
+	envRemote, _ := os.LookupEnv("INCUS_REMOTE")
+	if envRemote != "" {
 		return envRemote, nil
 	}
 	remote, err := octo.ReadVar(o.eng.TargetDir(target), "remote")

@@ -6,9 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/octocompose/octoctl/internal/shared"
@@ -91,7 +95,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	var plans []*chartPlan
 	seen := make(map[string]bool)
 	for _, ch := range curRes.Charts {
-		ref, err := shared.ResolveRef(ctx, ch.Ref, curRes.Octoctl.Repos.Rewrite)
+		ref, err := shared.ResolvePinnedRef(ctx, eng.Cwd, ch.Ref, curRes.Octoctl.Repos.Rewrite)
 		if err != nil {
 			return fmt.Errorf("upgrade requires a Git chart reference: %w", err)
 		}
@@ -586,6 +590,7 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	newStepEngine := func() *octo.Engine {
 		e := eng.Clone(eng.Cwd, []string{"up", "-d", "--remove-orphans"})
 		e.CacheDir = opts.CacheDir
+		e.SetContextResolver(opts.ContextResolver)
 
 		return e
 	}
@@ -627,7 +632,6 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		if backupName != "" {
 			stopEng := newStepEngine()
 			stopEng.Args = []string{"stop"}
-			stopEng.SetContextResolver(opts.ContextResolver)
 			stopOp, opErr := operator.NewOperator(opts.OpName, stopEng)
 			if opErr != nil {
 				return true, opErr
@@ -638,7 +642,6 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			}
 
 			restoreEng := newStepEngine()
-			restoreEng.SetContextResolver(opts.ContextResolver)
 			restoreOp, opErr := operator.NewOperator(opts.OpName, restoreEng)
 			if opErr != nil {
 				return true, opErr
@@ -672,8 +675,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			return true, err
 		}
 		rbEng := newStepEngine()
-		rbEng.SetContextResolver(opts.ContextResolver)
-		if bounceErr := bounce(ctx, rbEng); bounceErr != nil {
+		bounceErr := bounce(ctx, rbEng)
+		if bounceErr != nil {
 			return true, fmt.Errorf("recreating containers from the restored build: %w", bounceErr)
 		}
 		return true, nil
@@ -681,7 +684,6 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 
 	if !opts.NoBackup && curRes.Octoctl.Backup != "off" {
 		backupEng := newStepEngine()
-		backupEng.SetContextResolver(opts.ContextResolver)
 		backupOp, opErr := operator.NewOperator(opts.OpName, backupEng)
 		if opErr != nil {
 			return opErr
@@ -697,6 +699,11 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 			preBackupFiles = preRes.Files()
 		}
 	}
+
+	// An interrupt no longer ends the process here: a running engine gets it
+	// and fails its step, and between two of them the loop rolls back.
+	interrupted, stopSignals := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 
 	for _, p := range plans {
 		rp := repos[p.ref.Repo]
@@ -716,6 +723,10 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 		}
 
 		for _, step := range p.steps {
+			if interrupted.Err() != nil {
+				_, rollbackErr := rollback()
+				return errors.Join(fmt.Errorf("upgrade interrupted before step %s of %s", step.ver.String(), p.chart.Ref), rollbackErr)
+			}
 			stepID := p.chart.Ref + "@" + step.ver.String()
 			prog.On(progress.Event{ID: p.chart.Ref, Text: "Upgrading", Status: progress.Working})
 			prog.On(progress.Event{ID: stepID, ParentID: p.chart.Ref, Text: "Preparing", Status: progress.Working})
@@ -765,7 +776,6 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 				backupDone = true
 				backupEng := newStepEngine()
 				backupEng.Files = preBackupFiles
-				backupEng.SetContextResolver(opts.ContextResolver)
 				backupOp, opErr := operator.NewOperator(opts.OpName, backupEng)
 				if opErr != nil {
 					_ = builds.Discard(eng.Cwd, opts.Target)
@@ -783,6 +793,12 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 					}
 					backupName = name
 				}
+			}
+
+			if interrupted.Err() != nil {
+				_ = builds.Discard(eng.Cwd, opts.Target)
+				_, rollbackErr := rollback()
+				return errors.Join(fmt.Errorf("upgrade interrupted before deploying step %s of %s", step.ver.String(), p.chart.Ref), rollbackErr)
 			}
 
 			deployed = true
@@ -820,7 +836,8 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 
 			err = builds.Swap(eng.Cwd, opts.Target)
 			if err != nil {
-				return fmt.Errorf("swapping the staged build into %s: %w", builds.Path(eng.Cwd, opts.Target), err)
+				_, rollbackErr := rollback()
+				return errors.Join(fmt.Errorf("swapping the staged build into %s: %w", builds.Path(eng.Cwd, opts.Target), err), rollbackErr)
 			}
 
 			p.lastCompleted = step.ver
@@ -846,12 +863,16 @@ func Run(ctx context.Context, eng *octo.Engine, opts Options) error {
 	}
 
 	bounceEng := newStepEngine()
-	bounceEng.SetContextResolver(opts.ContextResolver)
-	if bounceErr := bounce(ctx, bounceEng); bounceErr != nil {
+	bounceErr := bounce(ctx, bounceEng)
+	if bounceErr != nil {
 		return fmt.Errorf("%w; the upgrade itself completed, live build is %s", bounceErr, builds.Path(eng.Cwd, opts.Target))
 	}
 
-	_, err = shared.CommitDeployment(ctx, eng.Cwd, "upgrade: "+opts.Target)
+	paths := []string{path.Join(shared.DeploymentDir, shared.TargetsDir, opts.Target, "versions")}
+	for _, rp := range writtenRepos {
+		paths = append(paths, path.Join(shared.DeploymentDir, shared.SourcesDir, rp.repo))
+	}
+	_, err = shared.CommitDeployment(ctx, eng.Cwd, "upgrade: "+opts.Target, paths...)
 	if err != nil {
 		return err
 	}

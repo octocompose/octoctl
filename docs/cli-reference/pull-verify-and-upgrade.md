@@ -44,8 +44,9 @@ Verifies SSH signatures and pinned chart paths.
 - **Standalone (`--repo` with no pinned sources):** Syncs
   `<host>/<owner>/<repo>` - or a local path, absolute or `./`/`../` relative to
   the cwd, which also covers unpushed local commits - into the cache **with all
-  refs (branches and tags)** and verifies **every commit reachable from every
-  ref** against the signer set active at that commit (revocation-cutoff-aware).
+  refs (branches and tags)** and verifies **every commit on the first-parent
+  chain of every ref** against the signer set active at that commit
+  (revocation-cutoff-aware).
   Any unsigned, untrusted, or post-revocation commit fails the run and is named
   by SHA. Afterwards the module as a whole is vetted, then every
   `<semver>/r<N>` chart version at the default-branch tip is CUE-validated and
@@ -163,7 +164,9 @@ restored, so the deployment is exactly where it was.
      print a warning and continue), then runs `up -d --remove-orphans` from it
      via the selected operator, swapping it into `builds/<target>/` only once
      that succeeds, and prints any chart messages for that step.
-   - If a step fails, rolls back everything written so far: every touched
+   - If a step fails, its build cannot be swapped in, or the upgrade is
+     interrupted (`Ctrl-C`, `SIGTERM`), rolls back everything written so far:
+     every touched
      chart's version pin to its pre-upgrade version, every written repo's source
      pin and signers to the old revision and hash, stops services and restores
      the pre-upgrade data backup if one was taken

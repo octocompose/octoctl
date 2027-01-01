@@ -207,9 +207,12 @@ func deepMergeMaps(base, override map[string]any) map[string]any {
 		out[k] = v
 	}
 	for k, v := range override {
-		if existing, ok := out[k]; ok {
-			if em, ok := existing.(map[string]any); ok {
-				if vm, ok := v.(map[string]any); ok {
+		existing, ok := out[k]
+		if ok {
+			em, ok := existing.(map[string]any)
+			if ok {
+				vm, ok := v.(map[string]any)
+				if ok {
 					out[k] = deepMergeMaps(em, vm)
 					continue
 				}

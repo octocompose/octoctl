@@ -67,7 +67,8 @@ commits the store edit. `<source>` may be:
 
 Revokes a deployment signer with a time-bounded cutoff (expiry file) and
 commits the store edit. The key stays valid for historical commits at or
-before the cutoff.
+before the cutoff. A cutoff before a commit the key already signed is refused:
+that commit would no longer verify.
 
 | Flag              | Description                                                        |
 | ----------------- | ------------------------------------------------------------------ |

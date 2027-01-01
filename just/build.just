@@ -1,6 +1,6 @@
 # Building and running octoctl.
 
-# Build the octoctl binary into dist/octoctl, stamped with VERSION.
+# Install the octoctl binary into GOBIN, stamped with VERSION.
 build:
     go install -ldflags "-X main.version={{ VERSION }}" ./cmd/octoctl
 

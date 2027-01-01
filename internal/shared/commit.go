@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	octogit "github.com/octocompose/octo/git"
@@ -20,12 +21,12 @@ func VerifyDeployment(ctx context.Context, cwd string) error {
 	return verifyDeploymentAt(ctx, root)
 }
 
-// CommitDeployment stages every change in the deployment repository at cwd
-// and creates a signed commit with msg on top of a verified chain, returning
-// false when the tree did not change. The invoking user's signing key must be
-// an active key in the deployment's signing/ store; a commit that fails
-// verification is reset away.
-func CommitDeployment(ctx context.Context, cwd string, msg string) (bool, error) {
+// CommitDeployment creates a signed commit of paths (slash-separated, relative
+// to cwd) on top of a verified chain, returning false when they did not
+// change. Other edits in the tree are the user's and stay uncommitted. The
+// invoking user's signing key must be an active key in the deployment's
+// signing/ store; a commit that fails verification is undone, its files kept.
+func CommitDeployment(ctx context.Context, cwd string, msg string, paths ...string) (bool, error) {
 	root, err := DeploymentRepoRoot(cwd)
 	if err != nil {
 		return false, err
@@ -60,31 +61,22 @@ func CommitDeployment(ctx context.Context, cwd string, msg string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	err = octogit.StageAll(ctx, root)
-	if err != nil {
-		return false, err
-	}
-	changed, err := octogit.IndexDiffersFromHead(ctx, root)
-	if err != nil {
-		return false, err
-	}
-	if !changed {
-		return false, nil
-	}
-
 	pin, err := octogit.LoadPinHash(ctx, cfg, oldHead)
 	if err != nil {
 		return false, err
 	}
-	sha, err := octogit.CommitSigned(ctx, root, msg)
+	sha, err := octogit.CommitPathsSigned(ctx, root, msg, paths...)
 	if err != nil {
 		return false, fmt.Errorf("committing deployment change: %w", err)
+	}
+	if sha == "" {
+		return false, nil
 	}
 	verifyCfg := octogit.Config{Dir: root, Pin: pin}
 	_, err = octogit.Verify(ctx, verifyCfg, oldHead, sha)
 	if err != nil {
-		resetErr := octogit.ResetHardTo(ctx, root, oldHead)
-		return false, errors.Join(fmt.Errorf("new commit failed verification, reset to %s: %w", ShortRev(oldHead), err), resetErr)
+		resetErr := octogit.ResetKeepWorktree(ctx, root, oldHead)
+		return false, errors.Join(fmt.Errorf("new commit failed verification and was undone, HEAD is back at %s; the change is left uncommitted in %s: %w", ShortRev(oldHead), strings.Join(paths, ", "), err), resetErr)
 	}
 	return true, nil
 }

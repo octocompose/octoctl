@@ -103,7 +103,8 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		if localRoot == "" {
 			return fmt.Errorf("no cue.mod/module.cue found above %s (pass --repo <host>/<owner>/<repo> to merge outside a local checkout)", eng.Cwd)
 		}
-		if _, err := octogit.ShowToplevel(localRoot); err != nil {
+		_, err := octogit.ShowToplevel(localRoot)
+		if err != nil {
 			return fmt.Errorf("%s is not a Git repository", localRoot)
 		}
 
@@ -304,9 +305,9 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		if !ffOK {
 			return fmt.Errorf("fast-forwarding %s to PR #%d: not a fast-forward", baseBranch, prID)
 		}
-		verifiedFF, err = verifyFFCommits(ctx, cfg, baseSHA, fetchHead)
+		verifiedFF, err = verifyMergeChain(ctx, cfg, baseSHA, fetchHead)
 		if err != nil {
-			return err
+			return fmt.Errorf("fast-forward verification failed: %w", err)
 		}
 		err = octogit.ResetHardTo(ctx, workDir, fetchHead)
 		if err != nil {
@@ -366,10 +367,15 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		if err != nil {
 			return err
 		}
-
+	}
+	moduleChanges, err := diffMergeEntries(ctx, workDir, baseSHA, stagedRev, strategy == "ff", shared.PrefixPath(modPrefix, shared.CueModDir))
+	if err != nil {
+		return err
+	}
+	if len(pkgChanges) > 0 || len(moduleChanges) > 0 {
 		err = validateAllApps(workDir, modPrefix, eng.RuntimeExtensions)
 		if err != nil {
-			return fmt.Errorf("validating apps/ after package update: %w", err)
+			return fmt.Errorf("validating apps/ after package or module update: %w", err)
 		}
 	}
 
@@ -378,7 +384,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		return err
 	}
 	if len(signerChanges) > 0 {
-		candKeys, loadErr := octogit.LoadKeys(ctx, cfg, "HEAD")
+		candKeys, loadErr := octogit.LoadKeys(ctx, cfg, stagedRev)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -432,7 +438,7 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 			return fmt.Errorf("creating signed commit: %w", err)
 		}
 
-		verified, err = octogit.VerifySignature(ctx, cfg, "HEAD")
+		verified, err = verifyMergeChain(ctx, cfg, baseSHA, "HEAD")
 		if err != nil {
 			return fmt.Errorf("self-verifying merge commit: %w", err)
 		}
@@ -448,12 +454,8 @@ func Merge(ctx context.Context, eng *octo.Engine, opts MergeOptions) error {
 		return fmt.Errorf("pushing to %s/%s: %w", targetLabel, baseBranch, err)
 	}
 
-	signer := verified.Role + "/" + verified.UUID
-	if signer == "/" {
-		signer = verified.Fingerprint
-	}
-	_, err = fmt.Fprintf(eng.Out, "merged PR #%d into %s/%s (%s, signed by %s %s)\n",
-		prID, targetLabel, baseBranch, shared.ShortRev(headSHA), signer, verified.Fingerprint)
+	_, err = fmt.Fprintf(eng.Out, "merged PR #%d into %s/%s (%s, signed by %s/%s %s)\n",
+		prID, targetLabel, baseBranch, shared.ShortRev(headSHA), verified.Role, verified.UUID, verified.Fingerprint)
 	if err != nil {
 		return err
 	}
@@ -582,17 +584,16 @@ func extractHostAndOwnerRepo(repo string) (string, string) {
 	return host, rest
 }
 
-func verifyFFCommits(ctx context.Context, cfg octogit.Config, baseSHA string, fetchHead string) (octogit.Commit, error) {
-	// Verify the chain from base to fetchHead against the signing tree pinned
-	// at baseSHA.
+// verifyMergeChain verifies baseSHA..head against the signing tree at baseSHA.
+func verifyMergeChain(ctx context.Context, cfg octogit.Config, baseSHA string, head string) (octogit.Commit, error) {
 	pin, err := octogit.LoadPinHash(ctx, cfg, baseSHA)
 	if err != nil {
 		return octogit.Commit{}, fmt.Errorf("pinning signing tree at %s: %w", shared.ShortRev(baseSHA), err)
 	}
 	cfg.Pin = pin
-	res, err := octogit.Verify(ctx, cfg, baseSHA, fetchHead)
+	res, err := octogit.Verify(ctx, cfg, baseSHA, head)
 	if err != nil {
-		return octogit.Commit{}, fmt.Errorf("fast-forward verification failed: %w", err)
+		return octogit.Commit{}, err
 	}
 
 	return res.Commit, nil
@@ -757,7 +758,8 @@ func validatePackageChanges(workDir string, modPrefix string, changes []diffEntr
 		// The package is the nearest ancestor dir holding package.cue.
 		pkgDir := ""
 		for d := filepath.Dir(abs); strings.HasPrefix(d, packagesRoot+string(filepath.Separator)); d = filepath.Dir(d) {
-			if _, statErr := os.Stat(filepath.Join(d, "package.cue")); statErr == nil {
+			_, statErr := os.Stat(filepath.Join(d, "package.cue"))
+			if statErr == nil {
 				pkgDir = d
 				break
 			}
@@ -777,7 +779,8 @@ func validatePackageChanges(workDir string, modPrefix string, changes []diffEntr
 
 		switch {
 		case len(segments) == 1 && segments[0] == "package.cue":
-			if _, done := validated[pkgDir]; done {
+			_, done := validated[pkgDir]
+			if done {
 				continue
 			}
 			err := render.ValidatePackageManifest(pkgDir)
@@ -791,7 +794,8 @@ func validatePackageChanges(workDir string, modPrefix string, changes []diffEntr
 				return fmt.Errorf("%s: version dir %s has no r<N> revision", e.path, segments[0])
 			}
 			verDir := filepath.Join(pkgDir, segments[0], segments[1])
-			if _, done := validated[verDir]; done {
+			_, done := validated[verDir]
+			if done {
 				continue
 			}
 			err := render.ValidatePackageVersionDir(verDir, runtimeExtensions)

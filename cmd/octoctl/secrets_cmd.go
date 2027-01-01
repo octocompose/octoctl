@@ -122,7 +122,11 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 					}
 
 					if !res.DryRun {
-						_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: rekey")
+						written := make([]string, 0, len(res.Files))
+						for _, f := range res.Files {
+							written = append(written, f.Path)
+						}
+						_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: rekey", written...)
 						if err != nil {
 							return err
 						}
@@ -207,7 +211,7 @@ func secretsCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 						if err != nil {
 							return err
 						}
-						_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: pin recipient "+name)
+						_, err = shared.CommitDeployment(ctx, eng.Cwd, "secrets: pin recipient "+name, rel)
 						if err != nil {
 							return err
 						}

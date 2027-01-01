@@ -129,15 +129,18 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 	revHead := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
 	require.NotEqual(t, headBefore, revHead)
 
-	// Verify the chain and check the revocation was recorded.
+	// badapp was signed after the cutoff, so the chain is rejected.
 	cfg := octogit.Config{Dir: repoDir}
-	res, err := octogit.Verify(t.Context(), cfg, "", revHead)
+	_, err = octogit.Verify(t.Context(), cfg, "", revHead)
+	require.ErrorIs(t, err, octogit.ErrRevokedSigner)
+	require.ErrorContains(t, err, badCommitSHA)
+	keys, err := octogit.LoadKeys(t.Context(), cfg, revHead)
 	require.NoError(t, err)
-	require.Len(t, res.Keys, 4)
+	require.Len(t, keys, 4)
 	var aliceKey *octogit.Key
-	for i := range res.Keys {
-		if res.Keys[i].Fingerprint == aliceFingerprint {
-			aliceKey = &res.Keys[i]
+	for i := range keys {
+		if keys[i].Fingerprint == aliceFingerprint {
+			aliceKey = &keys[i]
 			break
 		}
 	}

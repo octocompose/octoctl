@@ -50,9 +50,11 @@ func (e *Engine) ExecWithStderr(ctx context.Context, dir string, extraEnv []stri
 		for {
 			select {
 			case sig := <-sigCh:
-				if cmd.Process != nil {
-					_ = cmd.Process.Signal(sig)
+				// The terminal sends Ctrl-C to the child itself.
+				if sig == os.Interrupt && inForeground() {
+					continue
 				}
+				_ = cmd.Process.Signal(sig)
 			case <-done:
 				return
 			}

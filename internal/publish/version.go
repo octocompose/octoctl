@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	octoforge "github.com/octocompose/octo/forge"
@@ -153,11 +154,15 @@ func gatherVersionFindings(ctx context.Context, fromDir string, runtimeExtension
 	remoteURL := octogit.RemoteURLRaw(gitRoot, "origin")
 	if remoteURL == "" {
 		f.prNote = "no origin remote configured"
-	} else if target, resolveErr := octoforge.Resolve(ctx, remoteURL, octoforge.Opts{RequireAuth: false}); resolveErr != nil {
-		f.prNote = resolveErr.Error()
-	} else if prs, listErr := target.ListOpenPRs(ctx); listErr != nil {
-		f.prNote = listErr.Error()
 	} else {
+		var prs []octoforge.PRInfo
+		target, err := octoforge.Resolve(ctx, remoteURL, octoforge.Opts{RequireAuth: false})
+		if err == nil {
+			prs, err = target.ListOpenPRs(ctx)
+		}
+		if err != nil {
+			f.prNote = err.Error()
+		}
 		prPrefix := shared.PublishBranchPrefix + f.appPrefix + "/"
 		for _, pr := range prs {
 			if strings.HasPrefix(pr.HeadRef, prPrefix) {
@@ -174,9 +179,11 @@ func gatherVersionFindings(ctx context.Context, fromDir string, runtimeExtension
 	f.changes = findLocalChanges(ctx, gitRoot, base, f.appPrefix)
 
 	// Check 3: upstream registry tag of the chart's main image.
-	if img, imgErr := chartMainImage(fromDir, runtimeExtensions); imgErr == nil && img != "" {
+	img, imgErr := chartMainImage(fromDir, runtimeExtensions)
+	if imgErr == nil && img != "" {
 		f.upstreamImg = img
-		if tag, tagErr := registry.LatestTag(ctx, img); tagErr == nil {
+		tag, tagErr := registry.LatestTag(ctx, img)
+		if tagErr == nil {
 			f.upstream = tag
 		}
 	}
@@ -273,6 +280,10 @@ func createChartVersion(eng *octo.Engine, fromDir string, newVer shared.Version,
 		return fmt.Errorf("%w: source directory %s must end in <semver>/r<N>", shared.ErrInvalidVersion, fromDir)
 	}
 
+	if filepath.Clean(destDir) == filepath.Clean(fromDir) {
+		return fmt.Errorf("version %s is the source itself; pick another version", newVer.String())
+	}
+
 	err := shared.PrepareInitDir(eng.Out, eng.Cwd, destDir, force, dryRun)
 	if err != nil {
 		return err
@@ -287,27 +298,9 @@ func createChartVersion(eng *octo.Engine, fromDir string, newVer shared.Version,
 		return fmt.Errorf("copying %s to %s: %w", fromDir, destDir, err)
 	}
 
-	if newVer.Semver != oldVer.Semver {
-		oldAppVer := strings.TrimPrefix(oldVer.Semver, "v")
-		newAppVer := strings.TrimPrefix(newVer.Semver, "v")
-
-		destRoot, openErr := os.OpenRoot(destDir)
-		if openErr != nil {
-			return openErr
-		}
-		defer func() { _ = destRoot.Close() }()
-
-		for _, name := range []string{"chart.cue", "services.cue"} {
-			data, readErr := destRoot.ReadFile(name)
-			if readErr != nil {
-				continue
-			}
-			updated := strings.ReplaceAll(string(data), oldAppVer, newAppVer)
-			err = destRoot.WriteFile(name, []byte(updated), 0o600)
-			if err != nil {
-				return fmt.Errorf("updating %s: %w", name, err)
-			}
-		}
+	err = retagVersion(fromDir, destDir, oldVer, newVer)
+	if err != nil {
+		return err
 	}
 
 	err = render.ValidateChartDir(destDir, eng.RuntimeExtensions)
@@ -317,4 +310,46 @@ func createChartVersion(eng *octo.Engine, fromDir string, newVer shared.Version,
 
 	_, err = fmt.Fprintf(eng.Out, "created chart version %s at %s\n", newVer.String(), destDir)
 	return err
+}
+
+// retagVersion rewrites what names the copied version in destDir: appVersion,
+// image tags, and the examples' refs to the chart itself.
+func retagVersion(fromDir string, destDir string, oldVer shared.Version, newVer shared.Version) error {
+	oldApp := regexp.QuoteMeta(strings.TrimPrefix(oldVer.Semver, "v"))
+	newApp := strings.TrimPrefix(newVer.Semver, "v")
+	oldRef, err := expectedChartRef(fromDir)
+	if err != nil {
+		return err
+	}
+	newRef, err := expectedChartRef(destDir)
+	if err != nil {
+		return err
+	}
+	rules := []struct {
+		glob string
+		re   *regexp.Regexp
+		repl string
+	}{
+		{"chart.cue", regexp.MustCompile(`(appVersion:\s*"v?)` + oldApp + `"`), "${1}" + newApp + `"`},
+		{"services.cue", regexp.MustCompile(`(/[^\s"/:]+:v?)` + oldApp + `(["@+-])`), "${1}" + newApp + "${2}"},
+		{"examples/*/compose.*", regexp.MustCompile(regexp.QuoteMeta(oldRef) + `\b`), strings.ReplaceAll(newRef, "$", "$$")},
+	}
+	for _, rule := range rules {
+		files, err := filepath.Glob(filepath.Join(destDir, filepath.FromSlash(rule.glob)))
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			data, err := os.ReadFile(file) //nolint:gosec // a file of the copied version
+			if err != nil {
+				return err
+			}
+			err = os.WriteFile(file, rule.re.ReplaceAll(data, []byte(rule.repl)), 0o600) //nolint:gosec // file inside the new version dir
+			if err != nil {
+				return fmt.Errorf("updating %s: %w", file, err)
+			}
+		}
+	}
+
+	return nil
 }

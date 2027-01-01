@@ -93,7 +93,8 @@ func trustCommand(eng *octo.Engine) *cli.Command {
 						return fmt.Errorf("usage: octoctl octo trust remove [--until <rfc3339>] [--reason <text>] <fingerprint-or-uuid>")
 					}
 					until := time.Now().UTC()
-					if raw := strings.TrimSpace(cmd.String("until")); raw != "" {
+					raw := strings.TrimSpace(cmd.String("until"))
+					if raw != "" {
 						parsed, err := time.Parse(time.RFC3339, raw)
 						if err != nil {
 							return fmt.Errorf("parsing --until %q: %w", raw, err)

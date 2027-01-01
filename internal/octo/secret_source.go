@@ -80,7 +80,8 @@ func classifySecret(sec *yaml.Node) (SecretSourceKind, string) {
 	if sec.Kind != yaml.MappingNode {
 		return SecretNoSource, ""
 	}
-	if ext := yamlMapVal(sec, "external"); ext != nil && (ext.Kind != yaml.ScalarNode || ext.Value != "false") {
+	ext := yamlMapVal(sec, "external")
+	if ext != nil && (ext.Kind != yaml.ScalarNode || ext.Value != "false") {
 		return SecretExternalSource, ""
 	}
 

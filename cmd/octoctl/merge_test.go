@@ -511,7 +511,7 @@ tags: {
 
 	_, err = runMergeOcto(f.maintRepo, "", "", "chart", "merge", "--yes", "26")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "validating apps/ after package update")
+	assert.Contains(t, err.Error(), "validating apps/ after package or module update")
 
 	// 8. A version file declaring pkg is rejected even when no tag imports it.
 	testutil.RunGit(t, f.contribRepo, "checkout", "-b", "pr-lib-drifted-clause", "origin/main")

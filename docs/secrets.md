@@ -226,6 +226,8 @@ octoctl octo secrets rekey --root-only
 octoctl octo secrets rekey octocompose/secrets/db_password.age
 ```
 
+- **Recipient edits are yours to commit:** `rekey` commits the `.age` files it
+  rewrote, not `recipients/` files you added or removed by hand.
 - **Per-scope isolation:** Root `octocompose/secrets/**/*.age` files are
   re-encrypted for global recipients only, while
   `octocompose/targets/<target>/secrets/**/*.age` files are re-encrypted for

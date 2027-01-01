@@ -202,7 +202,8 @@ Two independent chains, linked by a hash pin - no key copying, no mirror:
 - Revoked keys keep their `key.pub` and gain an `expiry` file whose first line
   is an RFC 3339 UTC cutoff timestamp (`2006-01-02T15:04:05Z`) and optional
   second line is a reason. Historical commits signed at or before the cutoff
-  remain valid; commits after the cutoff are rejected. Revocation monotonicity
+  remain valid; commits after the cutoff are rejected, including those already
+  in history when the key is revoked. Revocation monotonicity
   and anti-backdating are enforced on the walk.
 - Users bootstrap chart trust once during `octo init` (verifying the full
   first-parent chain, then TOFU confirmation). A deployment's own signer keys
@@ -217,8 +218,9 @@ Two independent chains, linked by a hash pin - no key copying, no mirror:
 - Commits are verified natively in Go via `golang.org/x/crypto/ssh` (including
   FIDO2 `sk-ssh-ed25519@openssh.com` hardware keys).
 - `octoctl octo verify --repo <host>/<owner>/<repo>` audits a whole repository:
-  every commit reachable from every ref (branches and tags) must carry a valid
-  SSH signature from a signer active at that commit, and every chart version at
+  every commit on the first-parent chain of every ref (branches and tags) must
+  carry a valid SSH signature from a signer active at that commit (a merge is
+  vouched for by its merge commit), and every chart version at
   the default-branch tip is CUE-validated. Any gap in history is an error, not a
   warning.
 

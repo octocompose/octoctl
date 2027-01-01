@@ -47,7 +47,8 @@ func (f *fakeForgeAPI) handler() http.Handler {
 				return
 			}
 			if f.merged {
-				_ = json.NewEncoder(w).Encode(map[string]any{"type": "dir", "path": "apps/myapp/v1.0.0/r1"})
+				// GitHub answers a directory with a listing, not an object.
+				_ = json.NewEncoder(w).Encode([]map[string]any{{"type": "file", "name": "chart.cue", "path": "apps/myapp/v1.0.0/r1/chart.cue"}})
 				return
 			}
 			w.WriteHeader(http.StatusNotFound)
@@ -327,12 +328,13 @@ func TestChartPushMonorepo(t *testing.T) {
 	api := &fakeForgeAPI{}
 	runOcto, repoDir, bareOrigin := setupMonorepoForgeTest(t, api)
 
-	// Pending changes: library (global), alpha new revision, beta extra file.
+	// Pending changes: library (global), new revisions of alpha and beta.
 	require.NoError(t, os.MkdirAll(filepath.Join(repoDir, "packages", "library"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "packages", "library", "util.cue"), []byte("package library\n\nutil: 1\n"), 0o600))
 	_, err := runOcto(repoDir, "chart", "copy", filepath.Join(repoDir, "apps", "alpha", "v1.0.0", "r1"), "r2")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "apps", "beta", "v1.0.0", "r1", "extra.txt"), []byte("hi\n"), 0o600))
+	_, err = runOcto(repoDir, "chart", "copy", filepath.Join(repoDir, "apps", "beta", "v1.0.0", "r1"), "r2")
+	require.NoError(t, err)
 
 	// Dry-run reports the partition without pushing.
 	out, err := runOcto(repoDir, "chart", "push", "--dry-run", repoDir)
@@ -359,7 +361,7 @@ func TestChartPushMonorepo(t *testing.T) {
 		switch head {
 		case "octo/apps/alpha/v1.0.0/r2":
 			appBranches["alpha"] = head
-		case "octo/apps/beta/v1.0.0/r1":
+		case "octo/apps/beta/v1.0.0/r2":
 			appBranches["beta"] = head
 		default:
 			globalBranch = head
@@ -367,7 +369,7 @@ func TestChartPushMonorepo(t *testing.T) {
 	}
 	require.Regexp(t, `^octo/[0-9a-f]{8}$`, globalBranch)
 	require.Equal(t, "octo/apps/alpha/v1.0.0/r2", appBranches["alpha"])
-	require.Equal(t, "octo/apps/beta/v1.0.0/r1", appBranches["beta"])
+	require.Equal(t, "octo/apps/beta/v1.0.0/r2", appBranches["beta"])
 	allBranches := append([]string{globalBranch}, slices.Collect(maps.Values(appBranches))...)
 	for _, br := range allBranches {
 		require.NotEmpty(t, testutil.RunGit(t, bareOrigin, "rev-parse", "--verify", "refs/heads/"+br))
@@ -384,7 +386,7 @@ func TestChartPushMonorepo(t *testing.T) {
 	require.Contains(t, alphaBody, "apps/alpha/v1.0.0/r2")
 	require.Contains(t, alphaBody, "depend on #1")
 	betaBody := prByHead[appBranches["beta"]]["body"].(string)
-	require.Contains(t, betaBody, "apps/beta/v1.0.0/r1/extra.txt")
+	require.Contains(t, betaBody, "apps/beta/v1.0.0/r2")
 	require.Contains(t, betaBody, "depend on #1")
 
 	// Commits on the publish branches carry an SSH signature header.

@@ -99,6 +99,39 @@ func ResolveRef(ctx context.Context, raw string, repoRewrites map[string]string)
 	return resolved, nil
 }
 
+// ResolvePinnedRef is ResolveRef for a deployment's own refs: what its source
+// pins cover, by repo or by recorded vanity prefix, needs no lookup.
+func ResolvePinnedRef(ctx context.Context, cwd string, raw string, repoRewrites map[string]string) (Ref, error) {
+	pins, err := ListSourcePins(cwd)
+	if err != nil {
+		return Ref{}, err
+	}
+
+	path := strings.TrimPrefix(strings.TrimSpace(raw), "http://")
+	noVersion, _, _ := strings.Cut(path, "@")
+	prefix, pinned := "", ""
+	for repo, pin := range pins {
+		for _, candidate := range append([]string{repo}, pin.Aliases...) {
+			if len(candidate) > len(prefix) && (noVersion == candidate || strings.HasPrefix(noVersion, candidate+"/")) {
+				prefix, pinned = candidate, repo
+			}
+		}
+	}
+	if prefix == "" {
+		return ResolveRef(ctx, raw, repoRewrites)
+	}
+
+	ref, err := ParseRef(pinned + strings.TrimPrefix(path, prefix))
+	if err != nil {
+		return Ref{}, err
+	}
+	if prefix != pinned {
+		ref.Alias = prefix
+	}
+
+	return ref, nil
+}
+
 // lookupVanity walks the requested path from longest to host root, fetching
 // `<scheme>://<candidate>?octo-get=1`, and returns the first octo-import meta
 // whose prefix equals the requested candidate path.

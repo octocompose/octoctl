@@ -42,6 +42,9 @@ const (
 const DefaultGitignore = `# Generated runtime compose files and decrypted secrets (always gitignored)
 builds/
 
+# Local environment files often hold credentials.
+.env
+
 # Plaintext secrets never enter git; .age files are encrypted and committed.
 octocompose/secrets/*
 !octocompose/secrets/*.age

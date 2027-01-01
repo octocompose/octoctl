@@ -8,9 +8,10 @@
   - `docker` (`docker compose`)
 
 Git operations (clone, fetch, push, signed commits) run in-process via a Go
-library; the `git` binary is not required at runtime. You still need Git config
-for SSH signing when authoring charts - see
-[Chart Maintainers](chart-maintainers.md).
+library. Only two cases run a binary: `octo chart merge` pulls your checkout with
+`git`, and `ssh-keygen` signs with security keys and passphrase-protected keys.
+Every deployment is signed, so Git needs `user.name`, `user.email` and
+`user.signingkey` configured - see [Chart Maintainers](chart-maintainers.md).
 
 ## Install
 
@@ -84,7 +85,7 @@ octoctl octo init octocompose.dev/v1/apps/penpot ./my-penpot
    emitting defaults as commented documentation.
 5. Generating or prompting for chart-defined secrets and encrypting them into
    `octocompose/secrets/*.age` (when recipients are configured).
-6. Writing `.gitignore` (ignoring `builds/` and `octocompose/` by default).
+6. Writing `.gitignore` (ignoring `builds/`, `.env`, and plaintext secrets).
 
 Pass `--yes` to take every default, or `--values <file>` to answer from a file
 instead of the prompts; the examples on the [home page](index.md) use `--yes`. Then

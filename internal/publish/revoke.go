@@ -2,6 +2,7 @@ package publish
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -231,6 +232,13 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		}
 	}
 
+	if len(invalidatedSHAs) > 0 {
+		_, err = fmt.Fprintln(out, "  warning: the repository fails verification until the invalidated commits are re-signed")
+		if err != nil {
+			return err
+		}
+	}
+
 	if opts.DryRun {
 		return nil
 	}
@@ -250,15 +258,22 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		return nil
 	}
 
-	err = octogit.Stage(ctx, gitRoot, stagePaths...)
-	if err != nil {
-		return fmt.Errorf("staging revocation files: %w", err)
-	}
-
 	msg := fmt.Sprintf("chore(signing): revoke %s until %s", targetRef, until.Format(time.RFC3339))
-	_, err = octogit.CommitSigned(ctx, gitRoot, msg)
+	head, err := octogit.ResolveRevision(ctx, gitRoot, "HEAD")
+	if err != nil {
+		return err
+	}
+	_, err = octogit.CommitPathsSigned(ctx, gitRoot, msg, stagePaths...)
 	if err != nil {
 		return fmt.Errorf("creating signed revocation commit: %w", err)
+	}
+	// Invalidated commits fail the chain by design; the warning above says so.
+	if len(invalidatedSHAs) == 0 {
+		_, err = octogit.Verify(ctx, cfg, "", "HEAD")
+		if err != nil {
+			resetErr := octogit.ResetKeepWorktree(ctx, gitRoot, head)
+			return errors.Join(fmt.Errorf("revocation commit failed verification and was undone, the expiry files are left uncommitted: %w", err), resetErr)
+		}
 	}
 
 	_, err = fmt.Fprintf(out, "committed %s\n", msg)

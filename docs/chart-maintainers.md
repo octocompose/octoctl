@@ -297,6 +297,9 @@ lifecycle: {
   another chart's step from its own `run` list by using that address, and drops
   steps it does not want with `skip`. A chart's own `x-octocompose` must not
   carry `lifecycle` or `skip`; `octoctl` rejects those rather than ignore them.
+  A `skip` address that no chart or deployment declares is an error.
+- A step's own `image` and `volumes` get the same registry rewrites and
+  host-path resolution as the deployment's services.
 - `octoctl` renders each phase to `builds/<target>/octo_phases/<phase>.yaml` and
   runs a step as `run --rm <phase>-<n>` with the project's `compose.yaml` beside
   it, so the step sees the project's volumes, networks and secrets, and
@@ -678,7 +681,8 @@ To create a new packaging revision (`r2`) or a new upstream version
 # Packaging fix under the same upstream version
 octoctl octo chart copy charts/apps/penpot/v2.19.5/r1 r2
 
-# New upstream SemVer (also updates appVersion and image version strings)
+# New upstream SemVer (also updates appVersion, image tags of the old version
+# in services.cue, and the chart's own refs in examples/)
 octoctl octo chart copy charts/apps/penpot/v2.19.5/r2 v2.20.0/r1
 ```
 
