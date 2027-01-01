@@ -53,8 +53,10 @@ Publishes one version as a pull request:
 1. Validates the chart, its extensions and examples.
 2. Refuses a version that the target branch already has.
 3. Checks that your signing key is active in `signing/`.
-4. Commits only this directory on top of the target branch, signed, and pushes it to the branch `octo/<dir>`.
-5. Opens the pull request. Pushing again updates it.
+4. Commits only this directory on top of the target branch, signed, and pushes it to
+   the branch `octo/<dir>`.
+5. Opens the pull request. Pushing again updates it, unless somebody else changed the
+   branch since. Then it is refused until you run `git fetch`.
 
 Your branch and working tree are not touched. On a terminal you are asked whether to
 delete the local directory afterwards.

@@ -73,7 +73,6 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 	testutil.WriteDualSigningKey(t, repoDir, bobPub)
 	testutil.RunGit(t, repoDir, "add", "-A")
 	runGitAt(t, repoDir, t1, "commit", "-S", "-m", "add bob")
-	handoffSHA := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
 
 	// Alice publishes a compromised release at t2 = t1 + 2h.
 	t2 := t1.Add(2 * time.Hour)
@@ -94,27 +93,32 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 	_, err = runOctoCmd(t, repoDir, "", "chart", "revoke", "--until", future, aliceFingerprint)
 	require.ErrorIs(t, err, octogit.ErrInvalidRevocation)
 
-	// Reject --until earlier than alice's signing/ handoff commit.
-	tooEarly := t1.Add(-time.Minute).Format(time.RFC3339)
-	_, err = runOctoCmd(t, repoDir, "", "chart", "revoke", "--until", tooEarly, aliceFingerprint)
-	require.ErrorIs(t, err, octogit.ErrInvalidRevocation)
-	require.Contains(t, err.Error(), handoffSHA)
-	require.Contains(t, err.Error(), t1.Format(time.RFC3339))
+	// Reject --until before a commit alice signed, also in a dry run, and name
+	// what is affected and the earliest time that works.
+	for _, extra := range [][]string{{"--dry-run"}, {"--no-commit"}, nil} {
+		args := append([]string{"chart", "revoke", "--until", t1.Format(time.RFC3339)}, extra...)
+		out, err := runOctoCmd(t, repoDir, "", append(args, aliceFingerprint)...)
+		require.ErrorIs(t, err, octogit.ErrInvalidRevocation)
+		require.ErrorContains(t, err, badCommitSHA)
+		require.ErrorContains(t, err, "earliest possible --until is "+t2.Format(time.RFC3339))
+		require.Contains(t, out, "historical commits valid (<= until): 2")
+		require.Contains(t, out, "commits invalidated (> until): 1")
+		require.Contains(t, out, "release apps/badapp/v1.0.0/r1")
+		require.Empty(t, testutil.RunGit(t, repoDir, "status", "--porcelain"))
+	}
 
 	// --dry-run prints impact summary and writes nothing.
 	out, err := runOctoCmd(t, repoDir, "", "chart", "revoke",
-		"--dry-run", "--until", t1.Format(time.RFC3339), "--reason", "compromised", aliceFingerprint)
+		"--dry-run", "--until", t2.Format(time.RFC3339), "--reason", "compromised", aliceFingerprint)
 	require.NoError(t, err)
-	require.Contains(t, out, "historical commits valid (<= until): 2")
-	require.Contains(t, out, "commits invalidated (> until): 1")
-	require.Contains(t, out, badCommitSHA)
-	require.Contains(t, out, "release apps/badapp/v1.0.0/r1")
+	require.Contains(t, out, "historical commits valid (<= until): 3")
+	require.Contains(t, out, "commits invalidated (> until): 0")
 	require.NoFileExists(t, filepath.Join(repoDir, "signing", "maintainer", aliceUUID, "1", "expiry"))
 
 	// --no-commit writes expiry without creating a commit.
 	headBefore := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
 	_, err = runOctoCmd(t, repoDir, "", "chart", "revoke",
-		"--no-commit", "--until", t1.Format(time.RFC3339), "--reason", "compromised", aliceFingerprint)
+		"--no-commit", "--until", t2.Format(time.RFC3339), "--reason", "compromised", aliceFingerprint)
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(repoDir, "signing", "maintainer", aliceUUID, "1", "expiry"))
 	require.Equal(t, headBefore, testutil.RunGit(t, repoDir, "rev-parse", "HEAD"))
@@ -122,31 +126,28 @@ func TestOctoChartSignersRevoke(t *testing.T) {
 
 	// Full revoke by fingerprint writes expiry and creates an SSH-signed commit.
 	out, err = runOctoCmd(t, repoDir, "", "chart", "revoke",
-		"--until", t1.Format(time.RFC3339), "--reason", "rotated", aliceFingerprint)
+		"--until", t2.Format(time.RFC3339), "--reason", "rotated", aliceFingerprint)
 	require.NoError(t, err)
 	require.Contains(t, out, "committed chore(signing): revoke")
 
 	revHead := testutil.RunGit(t, repoDir, "rev-parse", "HEAD")
 	require.NotEqual(t, headBefore, revHead)
 
-	// badapp was signed after the cutoff, so the chain is rejected.
+	// Verify the chain and check the revocation was recorded.
 	cfg := octogit.Config{Dir: repoDir}
-	_, err = octogit.Verify(t.Context(), cfg, "", revHead)
-	require.ErrorIs(t, err, octogit.ErrRevokedSigner)
-	require.ErrorContains(t, err, badCommitSHA)
-	keys, err := octogit.LoadKeys(t.Context(), cfg, revHead)
+	res, err := octogit.Verify(t.Context(), cfg, "", revHead)
 	require.NoError(t, err)
-	require.Len(t, keys, 4)
+	require.Len(t, res.Keys, 4)
 	var aliceKey *octogit.Key
-	for i := range keys {
-		if keys[i].Fingerprint == aliceFingerprint {
-			aliceKey = &keys[i]
+	for i := range res.Keys {
+		if res.Keys[i].Fingerprint == aliceFingerprint {
+			aliceKey = &res.Keys[i]
 			break
 		}
 	}
 	require.NotNil(t, aliceKey)
-	require.True(t, aliceKey.Revoked(t1))
-	require.Equal(t, t1.UTC().Truncate(time.Second), aliceKey.Expiry.UTC().Truncate(time.Second))
+	require.True(t, aliceKey.Revoked(t2))
+	require.Equal(t, t2.UTC().Truncate(time.Second), aliceKey.Expiry.UTC().Truncate(time.Second))
 	require.Equal(t, "rotated", aliceKey.RevokeReason)
 }
 

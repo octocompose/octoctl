@@ -128,47 +128,14 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		return fmt.Errorf("preflight trust chain check failed: %w", err)
 	}
 
-	// Walk signing/ history to find handoff commits by the target key.
-	signingPath := shared.PrefixPath(modPrefix, shared.SigningDir)
-	signersOut, err := octogit.RevList(ctx, gitRoot, octogit.RevListOptions{From: "HEAD", FirstParent: true, Path: signingPath})
-	if err != nil {
-		return fmt.Errorf("walking signing history: %w", err)
-	}
-
-	var latestHandoffSHA string
-	var latestHandoffTime time.Time
-	for _, sha := range signersOut {
-		if sha == "" {
-			continue
-		}
-		inspected, inspectErr := octogit.VerifySignature(ctx, cfg, sha)
-		if inspectErr != nil {
-			return fmt.Errorf("inspecting signing handoff %s: %w", sha, inspectErr)
-		}
-		if inspected.Fingerprint != targetFP {
-			continue
-		}
-		if latestHandoffSHA == "" || inspected.CommitterTime.After(latestHandoffTime) {
-			latestHandoffSHA = sha
-			latestHandoffTime = inspected.CommitterTime
-		}
-	}
-	if latestHandoffSHA != "" && until.Before(latestHandoffTime) {
-		return fmt.Errorf("%w: --until %s is earlier than signing/ handoff commit %s (%s); minimum safe --until is %s",
-			octogit.ErrInvalidRevocation,
-			until.Format(time.RFC3339),
-			latestHandoffSHA,
-			latestHandoffTime.Format(time.RFC3339),
-			latestHandoffTime.Format(time.RFC3339),
-		)
-	}
-
 	allCommitsOut, err := octogit.RevList(ctx, gitRoot, octogit.RevListOptions{From: "HEAD", FirstParent: true})
 	if err != nil {
 		return fmt.Errorf("listing commits: %w", err)
 	}
 
 	validCount := 0
+	var latestSHA string
+	var latestTime time.Time
 	var invalidatedSHAs []string
 	invalidatedReleases := map[string]struct{}{}
 	for _, sha := range allCommitsOut {
@@ -178,6 +145,10 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		inspected, inspectErr := octogit.VerifySignature(ctx, cfg, sha)
 		if inspectErr != nil || inspected.Fingerprint != targetFP {
 			continue
+		}
+		if inspected.CommitterTime.After(latestTime) {
+			latestSHA = sha
+			latestTime = inspected.CommitterTime
 		}
 		if !inspected.CommitterTime.After(until) {
 			validCount++
@@ -232,11 +203,10 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 		}
 	}
 
+	// Verification refuses a history with commits after the cutoff of their key.
 	if len(invalidatedSHAs) > 0 {
-		_, err = fmt.Fprintln(out, "  warning: the repository fails verification until the invalidated commits are re-signed")
-		if err != nil {
-			return err
-		}
+		return fmt.Errorf("%w: --until %s is earlier than commit %s signed by this key; the earliest possible --until is %s",
+			octogit.ErrInvalidRevocation, until.Format(time.RFC3339), latestSHA, latestTime.UTC().Format(time.RFC3339))
 	}
 
 	if opts.DryRun {
@@ -267,13 +237,10 @@ func SignersRevoke(ctx context.Context, out io.Writer, opts RevokeOptions) error
 	if err != nil {
 		return fmt.Errorf("creating signed revocation commit: %w", err)
 	}
-	// Invalidated commits fail the chain by design; the warning above says so.
-	if len(invalidatedSHAs) == 0 {
-		_, err = octogit.Verify(ctx, cfg, "", "HEAD")
-		if err != nil {
-			resetErr := octogit.ResetKeepWorktree(ctx, gitRoot, head)
-			return errors.Join(fmt.Errorf("revocation commit failed verification and was undone, the expiry files are left uncommitted: %w", err), resetErr)
-		}
+	_, err = octogit.Verify(ctx, cfg, "", "HEAD")
+	if err != nil {
+		resetErr := octogit.ResetKeepWorktree(ctx, gitRoot, head)
+		return errors.Join(fmt.Errorf("revocation commit failed verification and was undone, the expiry files are left uncommitted: %w", err), resetErr)
 	}
 
 	_, err = fmt.Fprintf(out, "committed %s\n", msg)

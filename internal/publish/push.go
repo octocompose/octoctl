@@ -199,8 +199,24 @@ func push(ctx context.Context, eng *octo.Engine, opts PushOptions) error {
 		return fmt.Errorf("resolving transport URL for %s: %w", remote, err)
 	}
 	err = octogit.PushRef(ctx, workDir, transportURL, remote, "HEAD", publishBranch, true)
+	if errors.Is(err, octogit.ErrLeaseRejected) {
+		return fmt.Errorf("pushing %s to %s: %w; to overwrite it, run git fetch %s and push again", publishBranch, remote, err, remote)
+	}
 	if err != nil {
 		return fmt.Errorf("pushing %s to %s: %w", publishBranch, remote, err)
+	}
+
+	// The push ran in a clone, so record the pushed branch here as git push
+	// does: the next push may overwrite it, unless somebody else changed it.
+	err = octogit.Fetch(ctx, gitRoot, octogit.FetchOptions{
+		Remote:  remote,
+		RefSpec: fmt.Sprintf("+refs/heads/%s:refs/remotes/%s/%s", publishBranch, remote, publishBranch),
+	})
+	if err != nil {
+		_, err = fmt.Fprintf(eng.Err, "warning: pushed %s, but could not record it locally: %v\n", publishBranch, err)
+		if err != nil {
+			return err
+		}
 	}
 
 	_, err = openPublishPR(ctx, eng, remoteURL, publishBranch, baseBranch, gitPath, title, body, opts.Draft)

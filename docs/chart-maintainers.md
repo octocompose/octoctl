@@ -183,8 +183,8 @@ git push -u origin revoke-yubikey-1
 ```
 
 - Another maintainer has to do this. You cannot revoke the key you sign with.
-- The preview counts commits after the cutoff as invalidated. If it lists any,
-  choose a later `--until`: a history with commits after the cutoff is refused.
+- `--until` cannot be earlier than the last commit the key signed. The command then
+  lists the commits and releases after that time and names the earliest possible one.
 - Keep a second maintainer key somewhere safe. With only one, a lost key cannot be
   replaced.
 
