@@ -20,20 +20,20 @@ Chart versions stay, use [`octo upgrade`](#octo-upgrade) to change them. The nex
 ## octo verify
 
 ```bash
-octoctl octo verify                                     # pinned charts, offline
+octoctl octo verify                                     # the deployment and pinned charts, offline
 octoctl octo verify --repo github.com/octocompose/charts # a whole repository
 octoctl octo verify --repo ./charts                     # local, with unpushed commits
 octoctl octo verify --dir ./charts                      # files only, no signatures
 ```
 
-| Form                          | Signatures                     | Charts                              |
-| ----------------------------- | ------------------------------ | ----------------------------------- |
-| In a deployment               | First commit to the pinned one | Pinned versions exist               |
-| `--repo`, not in a deployment | Every branch and tag           | All versions and packages are valid |
-| `--dir`                       | No                             | All versions and packages are valid |
+| Form                          | Signatures                                            | Charts                              |
+| ----------------------------- | ----------------------------------------------------- | ----------------------------------- |
+| In a deployment               | Its whole history, and charts up to the pinned commit | Pinned versions exist               |
+| `--repo`, not in a deployment | Every branch and tag                                  | All versions and packages are valid |
+| `--dir`                       | No                                                    | All versions and packages are valid |
 
-It does not check the deployment repository itself. What "every branch and tag"
-covers is explained in
+In a deployment, `--repo` checks only that pinned repository. What "every branch
+and tag" covers is explained in
 [What the walk covers](../charts-and-trust.md#what-the-walk-covers).
 
 Output goes to stderr, and without a terminal there is none. The exit code tells you
@@ -103,13 +103,14 @@ migrated stays migrated, so take your own backup on Podman and Docker.
 octoctl octo test
 ```
 
-Runs the `test` steps of the deployment against the running stack.
+Runs the `test` steps of the deployment against the running stack. Like `up`, it
+first checks the [last commit](../charts-and-trust.md#what-is-verified-when).
 
-| Exit code | Meaning                                   |
-| --------- | ----------------------------------------- |
-| 0         | All passed, or there are no tests         |
-| 1         | At least one failed. The others still ran |
-| 2         | The stack is not running                  |
+| Exit code | Meaning                                                                                 |
+| --------- | --------------------------------------------------------------------------------------- |
+| 0         | All passed, or there are no tests                                                       |
+| 1         | At least one failed. The others still ran. Also any other error, such as a failed check |
+| 2         | The stack is not running                                                                |
 
 `--json` prints the results for scripts, `--verbose` the output of every step.
 
@@ -125,7 +126,8 @@ octoctl octo backup delete --keep-last 5
 
 Runs `incus-compose backup` for the target and passes on all flags, see the
 [incus-compose documentation](https://incus-compose.org/compose/cli-reference/extensions/backup/).
-Podman and Docker have no such command.
+Podman and Docker have no such command. Like `down`, it first checks the
+[last commit](../charts-and-trust.md#what-is-verified-when).
 
 To turn off the backup before upgrades, set `x-octocompose.octoctl.backup: off`.
 

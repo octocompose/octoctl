@@ -21,24 +21,6 @@ import (
 	"github.com/octocompose/octoctl/internal/shared"
 )
 
-// Class groups Compose commands by the render mode they need.
-type Class string
-
-const (
-	// ClassDeploy always re-renders compose.yaml before invoking the engine (up).
-	ClassDeploy Class = "deploy"
-	// ClassRender always re-renders compose.yaml before invoking the engine.
-	ClassRender Class = "render"
-	// ClassRuntime uses an existing rendered compose.yaml or renders if missing.
-	ClassRuntime Class = "runtime"
-	// ClassDirect invokes the engine without a project or compose file.
-	ClassDirect Class = "direct"
-	// ClassHelp prints octoctl help before forwarding to the engine.
-	ClassHelp Class = "help"
-	// ClassVersion prints octoctl version before forwarding to the engine.
-	ClassVersion Class = "version"
-)
-
 // Operator drives a single Compose engine; constructed with *Engine via operator.NewOperator.
 type Operator interface {
 	// Name returns the operator identifier ("incus", "podman", "docker").
@@ -52,6 +34,13 @@ type Operator interface {
 
 	// Init prompts via Engine I/O for engine-specific target vars and writes them under TargetDir(target).
 	Init(ctx context.Context, target string) error
+
+	// Renders reports whether cmd needs a fresh render; others use the last build.
+	Renders(cmd string) bool
+
+	// Complete writes the engine's own shell completion for Engine.Args, as
+	// token:description lines.
+	Complete(ctx context.Context, target string) error
 
 	// Run parses Engine.Args, renders via Engine, and invokes the engine CLI.
 	Run(ctx context.Context, target string) error
@@ -390,56 +379,101 @@ func (e *Engine) RenderInfo() []string {
 	return e.renderInfo
 }
 
+// ComposeFiles returns the files the command in Args runs with: a fresh render if
+// renders accepts the command, otherwise the last build. Help, version and a
+// directory without a project get none.
+func (e *Engine) ComposeFiles(ctx context.Context, target string, renders func(cmd string) bool) ([]string, error) {
+	if len(e.Files) > 0 {
+		return e.Files, nil
+	}
+
+	cmd, help := FindCommand(e.Args, renders)
+	if help || cmd == "help" || cmd == "version" {
+		return nil, nil
+	}
+
+	render := e.Render
+	if !renders(cmd) {
+		_, err := config.Discover(e.Cwd, "")
+		if errors.Is(err, config.ErrNotFound) {
+			return nil, nil
+		}
+		render = e.EnsureRendered
+	}
+	res, err := render(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+
+	return res.Files(), nil
+}
+
 // EnsureRendered returns the build on disk if present, or calls Render.
 // A build read from disk carries no lifecycle steps: only a render resolves them.
 func (e *Engine) EnsureRendered(ctx context.Context, target string) (RenderResult, error) {
-	if target != "" {
-		targetDir := filepath.Join(e.Cwd, "builds", target)
-		if e.BuildDir != "" {
-			targetDir = e.BuildDir
+	res, err := e.lastBuild(target)
+	if err != nil {
+		return RenderResult{}, err
+	}
+	if res.ComposeFile != "" {
+		hasEnv, scanErr := HasEnvSecrets(res.ComposeFile)
+		if scanErr != nil {
+			return RenderResult{}, scanErr
 		}
-		entries, err := os.ReadDir(targetDir)
-		if err == nil {
-			var found string
-			for _, entry := range entries {
-				if !entry.IsDir() {
-					continue
-				}
-				candidate := filepath.Join(targetDir, entry.Name(), "compose.yaml")
-				info, statErr := os.Stat(candidate)
-				if statErr == nil && !info.IsDir() {
-					if found != "" {
-						found = ""
-						break
-					}
-					found = candidate
-				}
-			}
-			if found != "" {
-				hasEnv, scanErr := HasEnvSecrets(found)
-				if scanErr != nil {
-					return RenderResult{}, scanErr
-				}
-				if !hasEnv {
-					files, fileErr := buildFiles(found)
-					if fileErr != nil {
-						return RenderResult{}, fileErr
-					}
-
-					return RenderResult{
-						Project:     filepath.Base(filepath.Dir(files[0])),
-						ComposeFile: files[0],
-						Overlays:    files[1:],
-						BuildDir:    targetDir,
-					}, nil
-				}
-				// environment: secrets are decrypted per invocation, so fall
-				// through to a fresh render instead of reusing the build.
-			}
+		// environment: secrets are decrypted per invocation, so they need a
+		// fresh render instead of the build.
+		if !hasEnv {
+			return res, nil
 		}
 	}
 
 	return e.Render(ctx, target)
+}
+
+// lastBuild returns the build on disk, or an empty result if there is none or
+// more than one.
+func (e *Engine) lastBuild(target string) (RenderResult, error) {
+	if target == "" {
+		return RenderResult{}, nil
+	}
+	targetDir := filepath.Join(e.Cwd, "builds", target)
+	if e.BuildDir != "" {
+		targetDir = e.BuildDir
+	}
+	entries, err := os.ReadDir(targetDir)
+	if err != nil {
+		return RenderResult{}, nil //nolint:nilerr // no build yet
+	}
+
+	var found string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		candidate := filepath.Join(targetDir, entry.Name(), "compose.yaml")
+		info, statErr := os.Stat(candidate)
+		if statErr == nil && !info.IsDir() {
+			if found != "" {
+				return RenderResult{}, nil
+			}
+			found = candidate
+		}
+	}
+	if found == "" {
+		return RenderResult{}, nil
+	}
+
+	files, err := buildFiles(found)
+	if err != nil {
+		return RenderResult{}, err
+	}
+
+	return RenderResult{
+		Project:     filepath.Base(filepath.Dir(files[0])),
+		ComposeFile: files[0],
+		Overlays:    files[1:],
+		BuildDir:    targetDir,
+	}, nil
 }
 
 // buildFiles lists a build's compose files: the base compose file plus the
@@ -467,117 +501,62 @@ func buildFiles(composePath string) ([]string, error) {
 	return files, nil
 }
 
-// ClassifyArgs identifies the Compose subcommand and lifecycle Class while preserving all flags verbatim.
-func ClassifyArgs(args []string, overrides map[string]Class) (string, Class) {
-	if len(args) == 0 {
-		return "", ClassHelp
-	}
-
-	limit := len(args)
-	for i, arg := range args {
-		if arg == "--" {
-			limit = i
-			break
-		}
+// FindCommand returns the engine command in args, and whether args ask for help
+// instead of running it. A command accepted by renders is found behind any flag.
+func FindCommand(args []string, renders func(cmd string) bool) (string, bool) {
+	end := slices.Index(args, "--")
+	if end != -1 {
+		args = args[:end]
 	}
 
 	cmdIdx := -1
-	cmdClass := ClassRuntime
-	firstPositional := -1
-	for i := 0; i < limit; i++ {
-		arg := args[i]
+	afterFlag := false
+	version := false
+	for i, arg := range args {
 		if arg == "-h" || arg == "--help" {
-			if firstPositional == -1 {
-				return "help", ClassHelp
+			if cmdIdx == -1 {
+				return "", true
 			}
-			continue
+			return args[cmdIdx], true
 		}
 		if arg == "-v" || arg == "--version" {
-			if firstPositional == -1 {
-				return "version", ClassVersion
-			}
+			// Engines ignore it when a command follows.
+			version = true
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
+			afterFlag = !strings.Contains(arg, "=")
 			continue
 		}
 
-		if firstPositional == -1 {
-			firstPositional = i
-		}
-		class, ok := knownClass(arg, overrides)
-		if ok {
+		found := !afterFlag || (renders != nil && renders(arg))
+		if found || cmdIdx == -1 {
 			cmdIdx = i
-			cmdClass = class
+		}
+		if found {
+			break
+		}
+		// After a flag this may be its value, so keep looking.
+		afterFlag = false
+	}
+	if cmdIdx == -1 {
+		if version {
+			return "version", false
+		}
+		return "", true
+	}
+
+	for _, arg := range args[cmdIdx+1:] {
+		if arg == "-h" || arg == "--help" {
+			return args[cmdIdx], true
+		}
+		if !strings.HasPrefix(arg, "-") {
+			// Help behind another word may be for a program in the container.
 			break
 		}
 	}
 
-	if cmdIdx == -1 {
-		if firstPositional == -1 {
-			return "", ClassHelp
-		}
-		cmdIdx = firstPositional
-	}
-
-	cmd := args[cmdIdx]
-	for _, arg := range args[cmdIdx+1 : limit] {
-		if arg == "-h" || arg == "--help" {
-			return cmd, ClassDirect
-		}
-	}
-
-	return cmd, cmdClass
-}
-
-// knownClasses maps the Compose subcommands octoctl classifies to their Class;
-// completion enumerates the same map, so the two cannot drift.
-var knownClasses = map[string]Class{
-	"help":    ClassHelp,
-	"version": ClassVersion,
-	"ls":      ClassDirect,
-	"up":      ClassDeploy,
-	"build":   ClassRender,
-	"create":  ClassRender,
-	"pull":    ClassRender,
-	"push":    ClassRender,
-	"run":     ClassRender,
-	"watch":   ClassRender,
-	"images":  ClassRender,
-	"config":  ClassRender,
-	"down":    ClassRuntime,
-	"stop":    ClassRuntime,
-	"start":   ClassRuntime,
-	"restart": ClassRuntime,
-	"kill":    ClassRuntime,
-	"rm":      ClassRuntime,
-	"pause":   ClassRuntime,
-	"unpause": ClassRuntime,
-	"ps":      ClassRuntime,
-	"logs":    ClassRuntime,
-	"exec":    ClassRuntime,
-	"top":     ClassRuntime,
-	"port":    ClassRuntime,
-	"cp":      ClassRuntime,
-	"events":  ClassRuntime,
-	"wait":    ClassRuntime,
-	"attach":  ClassRuntime,
-	"stats":   ClassRuntime,
-}
-
-// EngineCommands returns the Compose subcommands octoctl classifies, sorted by name.
-func EngineCommands() []string {
-	return slices.Sorted(maps.Keys(knownClasses))
-}
-
-func knownClass(cmd string, overrides map[string]Class) (Class, bool) {
-	class, ok := overrides[cmd]
-	if ok {
-		return class, true
-	}
-
-	class, ok = knownClasses[cmd]
-	return class, ok
+	return args[cmdIdx], false
 }
 
 // Interactive reports whether e.In is a terminal. Non-file readers (test

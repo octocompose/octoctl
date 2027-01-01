@@ -63,6 +63,11 @@ func backupCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 					return fmt.Errorf("%w: %s (backups are currently an incus-compose extension)", octo.ErrNoBackupExtension, op.Name())
 				}
 
+				err = verifyBeforeEngine(ctx, eng, op, false)
+				if err != nil {
+					return err
+				}
+
 				globalCfg, err := config.LoadGlobal(eng.GlobalConfigPath)
 				if err != nil {
 					return err

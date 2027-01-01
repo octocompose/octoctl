@@ -379,45 +379,43 @@ configs:
 	})
 }
 
-func TestClassifyArgs(t *testing.T) {
-	overrides := map[string]octo.Class{
-		"healthd": octo.ClassDirect,
-		"backup":  octo.ClassRuntime,
-	}
-
+func TestFindCommand(t *testing.T) {
 	tests := []struct {
-		name      string
-		args      []string
-		wantCmd   string
-		wantClass octo.Class
+		name     string
+		args     []string
+		wantCmd  string
+		wantHelp bool
 	}{
-		{"empty args", nil, "", octo.ClassHelp},
-		{"top-level --help", []string{"--help"}, "help", octo.ClassHelp},
-		{"top-level -h", []string{"-h"}, "help", octo.ClassHelp},
-		{"help subcommand", []string{"help"}, "help", octo.ClassHelp},
-		{"top-level --version", []string{"--version"}, "version", octo.ClassVersion},
-		{"version subcommand", []string{"version"}, "version", octo.ClassVersion},
-		{"ls direct", []string{"ls", "--all"}, "ls", octo.ClassDirect},
-		{"up deploy", []string{"up", "-d"}, "up", octo.ClassDeploy},
-		{"unknown engine value flag before up", []string{"--remote", "prod", "--future-flag", "val", "--profile=debug", "up", "-d"}, "up", octo.ClassDeploy},
-		{"subcommand --help becomes direct", []string{"up", "--help"}, "up", octo.ClassDirect},
-		{"help after double dash stays render", []string{"run", "--rm", "--", "bash", "--help"}, "run", octo.ClassRender},
-		{"run before ls stops at run", []string{"run", "--rm", "web", "ls"}, "run", octo.ClassRender},
-		{"config render", []string{"config"}, "config", octo.ClassRender},
-		{"push render", []string{"push"}, "push", octo.ClassRender},
-		{"restart runtime", []string{"restart", "web"}, "restart", octo.ClassRuntime},
-		{"down runtime", []string{"down"}, "down", octo.ClassRuntime},
-		{"unknown subcommand defaults to runtime", []string{"custom-sub"}, "custom-sub", octo.ClassRuntime},
-		{"engine override direct", []string{"healthd", "status"}, "healthd", octo.ClassDirect},
-		{"engine override runtime", []string{"backup", "list"}, "backup", octo.ClassRuntime},
-		{"only flags falls back to help", []string{"--debug"}, "", octo.ClassHelp},
+		{"empty args", nil, "", true},
+		{"top-level --help", []string{"--help"}, "", true},
+		{"top-level -h", []string{"-h"}, "", true},
+		{"help subcommand", []string{"help"}, "help", false},
+		{"top-level --version", []string{"--version"}, "version", false},
+		{"version subcommand", []string{"version"}, "version", false},
+		{"only flags", []string{"--debug"}, "", true},
+		{"help after a flag", []string{"--debug", "--help", "up"}, "", true},
+		{"command", []string{"logs", "-f"}, "logs", false},
+		{"render command", []string{"up", "-d"}, "up", false},
+		{"command help", []string{"up", "-d", "--help"}, "up", true},
+		{"help after double dash", []string{"run", "--rm", "--", "bash", "--help"}, "run", false},
+		{"help of a program", []string{"exec", "web", "ls", "--help"}, "exec", false},
+		{"help of a program after flags", []string{"run", "--rm", "web", "sh", "-h"}, "run", false},
+		{"argument named like a render command", []string{"exec", "web", "build"}, "exec", false},
+		{"subcommand", []string{"healthd", "up"}, "healthd", false},
+		{"version flag does not hide a command", []string{"-v", "up"}, "up", false},
+		{"unknown flags before a render command", []string{"--remote", "prod", "--future-flag", "val", "--profile=debug", "up", "-d"}, "up", false},
+		{"flag value named like a command", []string{"-p", "ls", "up"}, "up", false},
+		{"command after a value flag", []string{"--remote", "prod", "healthd", "up"}, "healthd", false},
+		{"command after a boolean flag", []string{"--debug", "ls", "--format", "json"}, "ls", false},
+		{"command help after a boolean flag", []string{"--debug", "ls", "--help"}, "ls", true},
 	}
 
+	renders := func(cmd string) bool { return cmd == "up" || cmd == "build" || cmd == "run" }
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd, class := octo.ClassifyArgs(tc.args, overrides)
+			cmd, help := octo.FindCommand(tc.args, renders)
 			require.Equal(t, tc.wantCmd, cmd)
-			require.Equal(t, tc.wantClass, class)
+			require.Equal(t, tc.wantHelp, help)
 		})
 	}
 }

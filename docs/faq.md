@@ -41,9 +41,10 @@ more in [Healthchecks](chart-authoring.md#healthchecks).
 ## Why do I need an SSH key?
 
 A chart deployment is a Git repository that lists in `signing/` which keys may
-change it. Every commit has to be signed by one of them. Commands such as
-`octo upgrade` and `octo pull` check that and refuse a commit from anyone else, even
-if they can push to your repository. `up` does not check it, see
+change it. Every commit has to be signed by one of them. `octo verify`, `octo pull`
+and `octo upgrade` check that and refuse a commit from anyone else, even if they can
+push to your repository. `up`, `down` and the other engine commands check only the
+last commit, see
 [What is verified, when](charts-and-trust.md#what-is-verified-when).
 
 Only SSH keys work there, GPG keys do not. Most people already have an SSH key, and
@@ -76,8 +77,9 @@ Not for `octoctl`, which only looks at `signing/`. Add the **public** key
 
 ## A command refuses my deployment repository. Why?
 
-`octoctl` verifies the whole history of the deployment before it changes
-anything. One unsigned commit is enough to fail:
+`octo` commands verify the whole history of the deployment before they change
+anything, and engine commands verify the last commit. One unsigned commit is enough
+to fail:
 
 ```text
 error: verifying deployment repository ...: commit 2b7e568b...: commit is not SSH-signed
@@ -89,3 +91,5 @@ If it is the last commit, sign it again. Then turn on signing for the repository
 git commit --amend --no-edit -S
 git config commit.gpgsign true
 ```
+
+`octoctl octo verify` checks the whole history again.

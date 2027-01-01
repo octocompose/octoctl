@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	octogit "github.com/octocompose/octo/git"
 	"github.com/urfave/cli/v3"
 
 	"github.com/octocompose/octoctl/internal/config"
@@ -120,8 +121,8 @@ func run(ctx context.Context, eng *octo.Engine) error {
 			}
 			eng.Cwd = dir
 		}
-		_, class := octo.ClassifyArgs(rest2, nil)
-		if class == octo.ClassVersion {
+		cmd, help := octo.FindCommand(rest2, nil)
+		if cmd == "version" && !help {
 			return printOctoVersion(eng.Out)
 		}
 		eng.RenderFunc = engineRender
@@ -144,26 +145,25 @@ func run(ctx context.Context, eng *octo.Engine) error {
 		return res, nil
 	}
 
-	_, class := octo.ClassifyArgs(eng.Args, nil)
-	switch class {
-	case octo.ClassHelp:
-		err := printOctoHelp(eng.Out)
+	cmd, help := octo.FindCommand(eng.Args, nil)
+	ownHelp := cmd == "" || cmd == "help"
+	ownVersion := cmd == "version" && !help
+	if ownHelp {
+		err = printOctoHelp(eng.Out)
 		if err != nil {
 			return err
 		}
-	case octo.ClassVersion:
-		err := printOctoVersion(eng.Out)
+	}
+	if ownVersion {
+		err = printOctoVersion(eng.Out)
 		if err != nil {
 			return err
 		}
-	case octo.ClassDeploy, octo.ClassRender, octo.ClassRuntime, octo.ClassDirect:
 	}
 
-	projectless := class == octo.ClassHelp || class == octo.ClassVersion || class == octo.ClassDirect
-
-	target, op, err := resolveForEngine(ctx, eng, flags.target, flags.operator, projectless)
+	target, op, err := resolveForEngine(ctx, eng, flags.target, flags.operator, help || ownHelp || ownVersion)
 	if err != nil {
-		if errors.Is(err, octo.ErrNoOperator) && (class == octo.ClassHelp || class == octo.ClassVersion) {
+		if errors.Is(err, octo.ErrNoOperator) && (ownHelp || ownVersion) {
 			return nil
 		}
 		return err
@@ -171,7 +171,12 @@ func run(ctx context.Context, eng *octo.Engine) error {
 
 	eng.SetContextResolver(op.ContextName)
 
-	subcmd, _ := octo.ClassifyArgs(eng.Args, nil)
+	cmd, help = octo.FindCommand(eng.Args, op.Renders)
+	err = verifyBeforeEngine(ctx, eng, op, op.Renders(cmd) && !help)
+	if err != nil {
+		return err
+	}
+
 	if (op.Name() == "docker" || op.Name() == "incus") && octo.SupportsJSONProgress(eng.Args) {
 		p, progErr := resolveProgress(flags.progress, eng.Err)
 		if progErr != nil {
@@ -179,7 +184,7 @@ func run(ctx context.Context, eng *octo.Engine) error {
 		}
 		eng.Progress = p
 		eng.StreamProgress = true
-		eng.Progress.Start(ctx, subcmd)
+		eng.Progress.Start(ctx, cmd)
 	} else if flags.progressExplicit {
 		eng.Args = append([]string{"--progress", flags.progress}, eng.Args...)
 	}
@@ -191,11 +196,44 @@ func run(ctx context.Context, eng *octo.Engine) error {
 	if err != nil {
 		return err
 	}
-	if class == octo.ClassDeploy {
+	if cmd == "up" && !help {
 		return render.PrintMessages(eng.Err, nil, nil, nil, eng.RenderInfo())
 	}
 
 	return nil
+}
+
+// verifyBeforeEngine refuses a deployment whose last commit does not verify. With
+// renders it also warns about uncommitted changes, which the command would use.
+func verifyBeforeEngine(ctx context.Context, eng *octo.Engine, op octo.Operator, renders bool) error {
+	signed, err := shared.VerifyDeploymentHead(ctx, eng.Cwd)
+	if err != nil {
+		return fmt.Errorf("%w\nnothing was run; repair the repository with Git. The %s engine can still be called directly, for example to stop containers", err, op.Name())
+	}
+	if signed && renders {
+		warnUncommitted(ctx, eng.Err, eng.Cwd)
+	}
+
+	return nil
+}
+
+// warnUncommitted names the files in dir the signature check did not cover. It
+// never fails: a container's data directory may be unreadable.
+func warnUncommitted(ctx context.Context, w io.Writer, dir string) {
+	changed, err := octogit.ChangedFiles(ctx, dir)
+	if err != nil {
+		_, _ = fmt.Fprintf(w, "warning: cannot tell whether there are uncommitted changes: %v\n", err)
+		return
+	}
+	if len(changed) == 0 {
+		return
+	}
+	more := ""
+	if len(changed) > 10 {
+		more = fmt.Sprintf(" and %d more", len(changed)-10)
+		changed = changed[:10]
+	}
+	_, _ = fmt.Fprintf(w, "warning: uncommitted changes, not covered by the signature check: %s%s\n", strings.Join(changed, ", "), more)
 }
 
 func peelGlobalFlags(args []string) (globalFlags, []string, error) {
@@ -381,7 +419,7 @@ be aliased: alias octo='octoctl octo'.
 OctoCompose commands:
   octoctl octo init [<chart-ref> [dir]]     Initialize a deployment from a chart, or add a target
   octoctl octo pull [--repo <repo>]         Fetch and verify pinned chart sources
-  octoctl octo verify [--repo <repo>]       Verify pinned sources, or a whole chart repo
+  octoctl octo verify [--repo <repo>]       Verify the deployment and its pins, or a whole chart repo
   octoctl octo upgrade [--dry-run]          Safely step a deployment across chart versions
   octoctl octo config validate [--json]     Validate compose file, overlays, and chart schema
   octoctl octo config show                  Render merged compose.yaml (secrets redacted)

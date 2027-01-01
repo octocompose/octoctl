@@ -113,16 +113,24 @@ merged branch. Whoever signs a merge vouches for all of it.
 | --------------------------------------------------------- | --------------------------------------- | --------------------- |
 | `octo init <chart-ref>`                                   | From the first commit, then asks you    | New, signed           |
 | `octo pull`, `octo upgrade`                               | From the pinned commit to the new one   | From the first commit |
-| `octo verify`                                             | From the first commit to the pinned one | No                    |
+| `octo verify`                                             | From the first commit to the pinned one | From the first commit |
 | `octo verify --repo <repo>`                               | Every branch and tag, and every chart   | No                    |
-| `up` and others that render                               | From the first commit to the pinned one | **No**                |
+| `up`, `octo test` and others that render                  | From the first commit to the pinned one | **Last commit only**  |
+| All other engine commands and `octo backup`               | Only if there is no build yet           | **Last commit only**  |
 | `octo secrets`, `octo trust`, `octo init` in a deployment | No                                      | From the first commit |
 
-Two things to know:
+Four things to know:
 
-- **`up` does not check your deployment repository.** It runs the files that are
-  there, including uncommitted changes. Run `octoctl octo pull` if you want the
-  history checked first.
+- **These commands check only the last commit**, against the keys of the commit
+  before it. That takes about a millisecond, so scripts can call `octoctl` often. It
+  does not find a bad commit further back, such as one where a stranger added a key
+  or deleted `signing/`. Run `octoctl octo verify` after you pull changes.
+- **If that check fails, none of them runs**, not even `down`. Nothing is
+  rendered and no secret is decrypted. There is no flag to skip it:
+  [repair the repository with Git](faq.md#a-command-refuses-my-deployment-repository-why).
+- **Uncommitted changes are not checked.** `up` runs the files that are there. It
+  warns and names the changed files. A plain Compose project without `signing/` is
+  not checked at all.
 - `octo init` can only show you who signed the chart repository. Whether that is
   the right key is your decision, so compare the fingerprint with one you got
   elsewhere. `--yes` skips the question.

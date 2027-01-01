@@ -209,17 +209,8 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 		ExitErrHandler:                  func(context.Context, *cli.Command, error) {},
 		EnableShellCompletion:           true,
 		ConfigureShellCompletionCommand: configureCompletionCommand,
-		ShellComplete: func(_ context.Context, cmd *cli.Command) {
-			if cmd.Args().Present() {
-				return // engine flags and services are not ours to guess
-			}
-			for _, name := range octo.EngineCommands() {
-				_, _ = fmt.Fprintln(cmd.Root().Writer, name)
-			}
-			_, _ = fmt.Fprintln(cmd.Root().Writer, "octo:OctoCompose management commands")
-		},
-		Writer:    eng.Out,
-		ErrWriter: eng.Err,
+		Writer:                          eng.Out,
+		ErrWriter:                       eng.Err,
 		Commands: []*cli.Command{
 			{
 				Name:     "octo",
@@ -235,7 +226,7 @@ func runOctoCLI(ctx context.Context, eng *octo.Engine, leading globalFlags, args
 	// registration: the accepted flags are the table.
 	err := app.Walk(func(c *cli.Command) error {
 		if c == app {
-			return nil // the root lists engine commands instead
+			return nil // completed by the engine
 		}
 		c.ShellComplete = completeCommand(eng)
 		if c.Action != nil {
