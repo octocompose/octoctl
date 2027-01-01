@@ -122,7 +122,7 @@ octoctl:
       docker.io: harbor.example.com/dockerhub-proxy
 ```
 
-Unknown keys in this file are ignored without a message, so check the spelling.
+An unknown key in this file is an error, and every command that reads it stops.
 
 ## Image mirrors
 

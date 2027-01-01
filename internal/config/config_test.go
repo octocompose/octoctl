@@ -157,6 +157,35 @@ octoctl:
 	require.Error(t, err)
 }
 
+func TestLoadGlobalUnknownKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+
+	for name, tc := range map[string]struct{ src, want string }{
+		"missing octoctl level": {"operator: podman\n", "field operator not found"},
+		"misspelled key":        {"octoctl:\n  operatr: podman\n", "field operatr not found"},
+		"misspelled nested key": {"octoctl:\n  age:\n    recipient: [age1x]\n", "field recipient not found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(path, []byte(tc.src), 0o600))
+			_, err := config.LoadGlobal(path)
+			require.ErrorContains(t, err, tc.want)
+			require.ErrorContains(t, err, path)
+		})
+	}
+
+	for name, src := range map[string]string{
+		"empty file":     "",
+		"comments only":  "# nothing set\n",
+		"feature values": "octoctl:\n  features:\n    any-name:\n      incus:\n        ctx: {anything: 1}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(path, []byte(src), 0o600))
+			_, err := config.LoadGlobal(path)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestPeek(t *testing.T) {
 	dir := t.TempDir()
 	name, op := config.Peek(dir)
