@@ -1,37 +1,54 @@
 # Environment Variables
 
-## `octoctl` variables
+## octoctl
 
-| Variable                              | Equivalent flag             | Description                                                                                                                 |
-| ------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `OCTOCOMPOSE_TARGET`                  | `-t`, `--target`            | Target name (`<name>` or `<name>@<operator>`); defaults to `default`                                                        |
-| `OCTOCOMPOSE_OPERATOR`                | `-o`, `--operator`          | Compose operator (`incus`, `podman`, `docker`)                                                                              |
-| `OCTOCOMPOSE_PROJECT_DIRECTORY`       | `-P`, `--project-directory` | Specify an alternate working directory                                                                                      |
-| `OCTOCOMPOSE_CACHE_DIR`               | `--cache-dir`               | Override local Git chart cache directory (default: `<UserCacheDir>/octocompose/repos`)                                      |
-| `OCTOCOMPOSE_AGE_KEY`                 | -                           | Raw `AGE-SECRET-KEY-...` identity for decrypting `.age` secrets (highest precedence, useful in CI)                          |
-| `OCTOCOMPOSE_AGE_KEY_FILE`            | -                           | Path to an `age` identity file, hardware key stub, or SSH private key                                                       |
-| `OCTOCOMPOSE_AGE_RECIPIENTS`          | -                           | Fallback `age` / SSH public key recipients for encrypting secrets during `octo init`                                        |
-| `OCTOCOMPOSE_PROGRESS`                | `--progress`                | Progress output; falls back to `INCUS_COMPOSE_PROGRESS`, then `COMPOSE_PROGRESS`                                            |
-| `OCTOCOMPOSE_FORGE_TYPE`              | -                           | Forge of an unknown host: `github`, `gitlab`, `gitea`, `forgejo` or `bitbucket` (default: detected)                         |
-| `OCTOCOMPOSE_FORGE_API`               | -                           | API base URL of a self-hosted forge; environment tokens are sent to an unknown host only when this is set                   |
-| `OCTOCOMPOSE_FORGE_TOKEN`             | -                           | Forge API token, used after `gh auth token` and, on GitHub, `GITHUB_TOKEN` and `GH_TOKEN`                                   |
-| `OCTOCOMPOSE_GITHUB_API`              | -                           | Override GitHub API base URL (used by `octo trust add github:<user>`)                                                       |
-| `GITHUB_TOKEN`                        | -                           | GitHub API token for authenticated key lookups in `octo trust add github:<user>`, and for the `octo self-update` rate limit |
-| `GH_TOKEN`                            | -                           | GitHub API token for forge calls when `GITHUB_TOKEN` is unset                                                               |
-| `GITLAB_TOKEN`                        | -                           | GitLab API token when `OCTOCOMPOSE_FORGE_TOKEN` is unset                                                                    |
-| `GITEA_TOKEN`, `FORGEJO_TOKEN`        | -                           | Gitea and Forgejo API token when `OCTOCOMPOSE_FORGE_TOKEN` is unset                                                         |
-| `BITBUCKET_TOKEN`                     | -                           | Bitbucket API token when `OCTOCOMPOSE_FORGE_TOKEN` is unset                                                                 |
-| `OCTOCOMPOSE_SELF_UPDATE_DRAFT`       | `--draft`                   | Consider draft releases in `octo self-update`                                                                               |
-| `OCTOCOMPOSE_SELF_UPDATE_PRE_RELEASE` | `--pre-release`             | Consider pre-releases in `octo self-update`                                                                                 |
+| Variable                              | Flag                        | Purpose                                   |
+| ------------------------------------- | --------------------------- | ----------------------------------------- |
+| `OCTOCOMPOSE_TARGET`                  | `-t`, `--target`            | Target, `<name>` or `<name>@<operator>`   |
+| `OCTOCOMPOSE_OPERATOR`                | `-o`, `--operator`          | `incus`, `podman` or `docker`             |
+| `OCTOCOMPOSE_PROJECT_DIRECTORY`       | `-P`, `--project-directory` | Directory to work in                      |
+| `OCTOCOMPOSE_PROGRESS`                | `--progress`                | `auto`, `plain`, `json` or `quiet`        |
+| `OCTOCOMPOSE_CACHE_DIR`               | `--cache-dir`               | Where chart repositories are cached       |
+| `OCTOCOMPOSE_SELF_UPDATE_DRAFT`       | `--draft`                   | Let `octo self-update` use draft releases |
+| `OCTOCOMPOSE_SELF_UPDATE_PRE_RELEASE` | `--pre-release`             | Let `octo self-update` use pre-releases   |
 
-## Engine-native variables
+A flag wins over its variable. `INCUS_COMPOSE_PROGRESS` and `COMPOSE_PROGRESS` are
+used when `OCTOCOMPOSE_PROGRESS` is not set.
 
-Each built-in operator honors its engine's standard environment variables. When
-set, these **take precedence over** the target var files stored under
-`octocompose/targets/<name>@<operator>/<var>`.
+## Secrets
 
-| Operator | Environment variable(s)                  | Overrides target var file |
-| -------- | ---------------------------------------- | ------------------------- |
-| `incus`  | `INCUS_REMOTE`                           | `remote`                  |
-| `podman` | `CONTAINER_CONNECTION`, `CONTAINER_HOST` | `connection`              |
-| `docker` | `DOCKER_CONTEXT`, `DOCKER_HOST`          | `context`                 |
+| Variable                     | Purpose                                             |
+| ---------------------------- | --------------------------------------------------- |
+| `OCTOCOMPOSE_AGE_KEY`        | Private key itself, for example in CI               |
+| `OCTOCOMPOSE_AGE_KEY_FILE`   | Path to a private key                               |
+| `OCTOCOMPOSE_AGE_RECIPIENTS` | Additional public keys to encrypt for, one per line |
+
+## Git forges
+
+`octo chart push`, `octo chart merge` and `octo trust add github:<user>` need a
+token. `gh auth token` is asked first, then these in order:
+
+| Forge          | Variables                                                 |
+| -------------- | --------------------------------------------------------- |
+| GitHub         | `GITHUB_TOKEN`, `GH_TOKEN`, `OCTOCOMPOSE_FORGE_TOKEN`     |
+| GitLab         | `OCTOCOMPOSE_FORGE_TOKEN`, `GITLAB_TOKEN`                 |
+| Gitea, Forgejo | `OCTOCOMPOSE_FORGE_TOKEN`, `GITEA_TOKEN`, `FORGEJO_TOKEN` |
+| Bitbucket      | `OCTOCOMPOSE_FORGE_TOKEN`, `BITBUCKET_TOKEN`              |
+
+| Variable                 | Purpose                                                        |
+| ------------------------ | -------------------------------------------------------------- |
+| `OCTOCOMPOSE_FORGE_TYPE` | Forge software on a host `octoctl` does not know               |
+| `OCTOCOMPOSE_FORGE_API`  | API address of such a host. Without it, no token is sent there |
+| `OCTOCOMPOSE_GITHUB_API` | GitHub API address for `octo trust add github:<user>`          |
+
+`octo self-update` uses `GITHUB_TOKEN` to raise the request limit.
+
+## Engines
+
+These win over the connection file of the target:
+
+| Operator | Variables                                | File         |
+| -------- | ---------------------------------------- | ------------ |
+| `incus`  | `INCUS_REMOTE`                           | `remote`     |
+| `podman` | `CONTAINER_CONNECTION`, `CONTAINER_HOST` | `connection` |
+| `docker` | `DOCKER_CONTEXT`, `DOCKER_HOST`          | `context`    |
