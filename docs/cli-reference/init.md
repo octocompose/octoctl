@@ -27,7 +27,19 @@ octoctl octo init ./charts/apps/myapp/v1.0.0/r1 ./test
 
 The reference can be a [Git reference](../charts-and-trust.md#chart-references) or a
 local path. An existing directory is only replaced with `--force`, and only once the
-new deployment is complete. `user.signingkey`, `user.name` and `user.email` have to be set in Git.
+new deployment is complete. `user.name` and `user.email` have to be set in Git.
+
+If your global Git configuration has no `gpg.format = ssh` with a `user.signingkey`,
+you are asked for an SSH key. It goes into the local Git configuration of the
+deployment, so a global GPG setup stays as it is. Local configuration is not cloned.
+In another clone, set the key again:
+
+```bash
+git config user.signingkey ~/.ssh/id_ed25519
+```
+
+Without a terminal there is no question: a configured SSH key is used, anything else
+is an error.
 
 **`--yes` does not silence every prompt.** Values, project name and format are still
 asked when there is a terminal. For scripts, give it no input, and every question

@@ -72,14 +72,8 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 
 	// A fresh deployment becomes a signed git repository; refuse before
 	// creating anything when the git identity cannot sign.
+	localSigningKey := ""
 	if !dryRun {
-		signingKey, err := octogit.ConfigValue("", "user.signingkey")
-		if err != nil {
-			return err
-		}
-		if signingKey == "" {
-			return fmt.Errorf("git user.signingkey is not configured; the deployment repository is signed from its genesis commit on, set a key: git config --global user.signingkey <path-to-private-key>")
-		}
 		userName, err := octogit.ConfigValue("", "user.name")
 		if err != nil {
 			return err
@@ -90,6 +84,10 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 		}
 		if userName == "" || userEmail == "" {
 			return fmt.Errorf("git user.name and user.email are required for the deployment genesis commit: git config --global user.name <name> && git config --global user.email <email>")
+		}
+		localSigningKey, err = chooseSigningKey(eng)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -275,6 +273,12 @@ func UserDeployment(ctx context.Context, eng *octo.Engine, opts DeployOptions) e
 	err = octogit.Init(workDir)
 	if err != nil {
 		return err
+	}
+	if localSigningKey != "" {
+		err = octogit.SetSigningKey(workDir, localSigningKey)
+		if err != nil {
+			return err
+		}
 	}
 	err = populateGitSigner(workDir)
 	if err != nil {

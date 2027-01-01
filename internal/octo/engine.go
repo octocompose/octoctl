@@ -581,17 +581,13 @@ func knownClass(cmd string, overrides map[string]Class) (Class, bool) {
 }
 
 // Interactive reports whether e.In is a terminal. Non-file readers (test
-// strings) count as interactive so tests can drive prompts; piped os.Stdin does not.
+// strings) count as interactive so tests can drive prompts; a pipe or /dev/null does not.
 func (e *Engine) Interactive() bool {
 	f, ok := e.In.(*os.File)
 	if !ok {
 		return true
 	}
-	fi, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(f.Fd()))
 }
 
 // PromptSecret prompts for one line without echoing it when e.In is a terminal.

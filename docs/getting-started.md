@@ -9,18 +9,20 @@ One Compose engine, installed and reachable:
   `podman-compose` installed
 - `docker compose`
 
-For a chart deployment you also need a Git identity that signs with SSH:
+For a chart deployment you also need an SSH key and a Git identity:
 
 ```bash
 git config --global user.name "Jane Doe"
 git config --global user.email jane@example.com
-git config --global gpg.format ssh
-git config --global user.signingkey ~/.ssh/id_ed25519
 ```
 
 `octoctl` has Git built in and reads this configuration itself. It only runs `git` to
 update your checkout after `octo chart merge`, and `ssh-keygen` to sign with security
 keys and keys that have a passphrase.
+
+Commits in a deployment are signed with SSH. If your Git does not sign with SSH yet,
+`octo init` asks for the key and sets it for that deployment only. See
+[Why do I need an SSH key?](faq.md#why-do-i-need-an-ssh-key)
 
 ## Install
 

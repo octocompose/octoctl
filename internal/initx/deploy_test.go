@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -220,10 +221,15 @@ services: web: image: "docker.io/example/demo:1.0.0"
 
 func runLocalInit(t *testing.T, chartArg string, destDir string) error {
 	t.Helper()
+	return runLocalInitWith(t, strings.NewReader("demo-stack\n"), chartArg, destDir)
+}
+
+func runLocalInitWith(t *testing.T, in io.Reader, chartArg string, destDir string) error {
+	t.Helper()
 	var out bytes.Buffer
 	eng := octo.NewEngine(filepath.Dir(destDir), nil)
 	eng.GlobalConfigPath = ""
-	eng.In = strings.NewReader("demo-stack\n")
+	eng.In = in
 	eng.Out = &out
 	eng.Err = &bytes.Buffer{}
 
@@ -294,18 +300,83 @@ func TestInitCreatesSignedGenesisCommit(t *testing.T) {
 	require.Contains(t, files, ".gitignore")
 }
 
-func TestInitFailsWithoutSigningKey(t *testing.T) {
-	emptyCfg := filepath.Join(t.TempDir(), "gitconfig")
-	require.NoError(t, os.WriteFile(emptyCfg, nil, 0o600))
-	t.Setenv("GIT_CONFIG_GLOBAL", emptyCfg)
+// gitConfig isolates HOME and the global git config, which carries a name, an
+// email and extra.
+func gitConfig(t *testing.T, extra string) (home string) {
+	t.Helper()
+	home = t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	path := filepath.Join(home, "gitconfig")
+	require.NoError(t, os.WriteFile(path, []byte("[user]\n\tname = Deployer\n\temail = deploy@example.com\n"+extra), 0o600))
+	t.Setenv("GIT_CONFIG_GLOBAL", path)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	return home
+}
 
-	destDir := filepath.Join(t.TempDir(), "deploy")
-	err := runLocalInit(t, writeLocalChart(t), destDir)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "user.signingkey")
-	require.Contains(t, err.Error(), "git config --global user.signingkey")
-	require.NoDirExists(t, destDir)
+const gpgUser = "\tsigningKey = ABCD1234\n[gpg]\n\tformat = openpgp\n"
+
+func TestInitAsksForSigningKey(t *testing.T) {
+	for name, tc := range map[string]struct {
+		config   string
+		keyName  string
+		answer   string
+		localKey string
+	}{
+		"gpg user takes the suggested key": {config: gpgUser, keyName: "id_ed25519", localKey: "~/.ssh/id_ed25519"},
+		"gpg user names another key":       {config: gpgUser, keyName: "work", answer: "~/.ssh/work", localKey: "~/.ssh/work"},
+		"nothing configured":               {keyName: "id_ed25519", localKey: "~/.ssh/id_ed25519"},
+		"ssh key without gpg.format":       {config: "\tsigningKey = ~/.ssh/work\n", keyName: "work"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := gitConfig(t, tc.config)
+			t.Setenv("OCTOCOMPOSE_AGE_RECIPIENTS", "")
+			t.Setenv("OCTOCOMPOSE_AGE_KEY", "")
+			t.Setenv("OCTOCOMPOSE_AGE_KEY_FILE", "")
+			require.NoError(t, os.MkdirAll(filepath.Join(home, ".ssh"), 0o700))
+			testutil.GenSSHKeyPair(t, filepath.Join(home, ".ssh"), tc.keyName)
+
+			destDir := filepath.Join(t.TempDir(), "deploy")
+			require.NoError(t, runLocalInitWith(t, strings.NewReader(tc.answer+"\ndemo-stack\n"), writeLocalChart(t), destDir))
+
+			local, err := os.ReadFile(filepath.Join(destDir, ".git", "config"))
+			require.NoError(t, err)
+			require.Contains(t, string(local), "format = ssh")
+			if tc.localKey == "" {
+				require.NotContains(t, strings.ToLower(string(local)), "signingkey")
+			} else {
+				require.Contains(t, string(local), tc.localKey)
+			}
+			require.Contains(t, testutil.RunGit(t, destDir, "cat-file", "commit", "HEAD"), "BEGIN SSH SIGNATURE")
+		})
+	}
+}
+
+func TestInitRefusesUnusableSigningKey(t *testing.T) {
+	devNull, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = devNull.Close() })
+
+	for name, tc := range map[string]struct {
+		in   io.Reader
+		want string
+	}{
+		"no key given":       {strings.NewReader("\n"), "no SSH key given"},
+		"not an ssh key":     {strings.NewReader("ABCD1234\n"), "is not an SSH key"},
+		"without a terminal": {devNull, "git config --global user.signingkey"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := gitConfig(t, gpgUser)
+			if name == "without a terminal" {
+				// A key it could suggest must not be taken unasked.
+				require.NoError(t, os.MkdirAll(filepath.Join(home, ".ssh"), 0o700))
+				testutil.GenSSHKeyPair(t, filepath.Join(home, ".ssh"), "id_ed25519")
+			}
+			destDir := filepath.Join(t.TempDir(), "deploy")
+			require.ErrorContains(t, runLocalInitWith(t, tc.in, writeLocalChart(t), destDir), tc.want)
+			require.NoDirExists(t, destDir)
+		})
+	}
 }
 
 func TestInitGitignoreProtectsPlaintextSecrets(t *testing.T) {
