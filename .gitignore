@@ -7,3 +7,4 @@ octocompose/
 coverage.out
 work/
 /site/
+__pycache__/
