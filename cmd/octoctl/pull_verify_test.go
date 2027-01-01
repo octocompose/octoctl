@@ -232,6 +232,29 @@ func TestOctoPullAndVerify(t *testing.T) {
 	require.Contains(t, err.Error(), "apps/demo")
 }
 
+func TestOctoVerifyChecksTheWholeDeploymentHistory(t *testing.T) {
+	remoteDir, _, _ := setupSignedChartsRemote(t)
+	rev := testutil.RunGit(t, remoteDir, "rev-parse", "HEAD")
+	deployDir, cacheDir, globalCfg := setupPullDeployment(t, remoteDir, rev)
+	_, err := runOctoCmd(t, deployDir, globalCfg, "pull", "--cache-dir", cacheDir)
+	require.NoError(t, err)
+
+	_, errOut, err := runOctoPlain(t, deployDir, globalCfg, "verify", "--progress", "plain", "--cache-dir", cacheDir)
+	require.NoError(t, err)
+	require.Contains(t, errOut, "deployment")
+
+	testutil.RunGit(t, deployDir, "commit", "--no-gpg-sign", "--allow-empty", "-m", "unsigned")
+	bad := testutil.RunGit(t, deployDir, "rev-parse", "HEAD")
+	testutil.RunGit(t, deployDir, "commit", "-S", "--allow-empty", "-m", "signed")
+
+	_, err = runOctoCmd(t, deployDir, globalCfg, "verify", "--cache-dir", cacheDir)
+	require.ErrorIs(t, err, octogit.ErrUnsignedCommit)
+	require.ErrorContains(t, err, bad)
+
+	_, err = runOctoCmd(t, deployDir, globalCfg, "verify", "--repo", testChartsRepo, "--cache-dir", cacheDir)
+	require.NoError(t, err, "--repo looks only at the charts")
+}
+
 func TestOctoPullHonorsPinURLWithoutRewrite(t *testing.T) {
 	remoteDir, _, _ := setupSignedChartsRemote(t)
 	rev1 := testutil.RunGit(t, remoteDir, "rev-parse", "HEAD")

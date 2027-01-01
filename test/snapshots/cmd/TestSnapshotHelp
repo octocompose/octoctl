@@ -21,7 +21,7 @@ be aliased: alias octo='octoctl octo'.
 OctoCompose commands:
   octoctl octo init [<chart-ref> [dir]]     Initialize a deployment from a chart, or add a target
   octoctl octo pull [--repo <repo>]         Fetch and verify pinned chart sources
-  octoctl octo verify [--repo <repo>]       Verify pinned sources, or a whole chart repo
+  octoctl octo verify [--repo <repo>]       Verify the deployment and its pins, or a whole chart repo
   octoctl octo upgrade [--dry-run]          Safely step a deployment across chart versions
   octoctl octo config validate [--json]     Validate compose file, overlays, and chart schema
   octoctl octo config show                  Render merged compose.yaml (secrets redacted)

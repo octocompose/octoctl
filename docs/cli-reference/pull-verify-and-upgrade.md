@@ -20,20 +20,20 @@ Chart versions stay, use [`octo upgrade`](#octo-upgrade) to change them. The nex
 ## octo verify
 
 ```bash
-octoctl octo verify                                     # pinned charts, offline
+octoctl octo verify                                     # the deployment and pinned charts, offline
 octoctl octo verify --repo github.com/octocompose/charts # a whole repository
 octoctl octo verify --repo ./charts                     # local, with unpushed commits
 octoctl octo verify --dir ./charts                      # files only, no signatures
 ```
 
-| Form                          | Signatures                     | Charts                              |
-| ----------------------------- | ------------------------------ | ----------------------------------- |
-| In a deployment               | First commit to the pinned one | Pinned versions exist               |
-| `--repo`, not in a deployment | Every branch and tag           | All versions and packages are valid |
-| `--dir`                       | No                             | All versions and packages are valid |
+| Form                          | Signatures                                            | Charts                              |
+| ----------------------------- | ----------------------------------------------------- | ----------------------------------- |
+| In a deployment               | Its whole history, and charts up to the pinned commit | Pinned versions exist               |
+| `--repo`, not in a deployment | Every branch and tag                                  | All versions and packages are valid |
+| `--dir`                       | No                                                    | All versions and packages are valid |
 
-It does not check the deployment repository itself. What "every branch and tag"
-covers is explained in
+In a deployment, `--repo` checks only that pinned repository. What "every branch
+and tag" covers is explained in
 [What the walk covers](../charts-and-trust.md#what-the-walk-covers).
 
 Output goes to stderr, and without a terminal there is none. The exit code tells you

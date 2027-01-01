@@ -29,8 +29,8 @@ type PullOptions struct {
 	CacheDir   string
 }
 
-// Pinned verifies every pinned chart source in eng.Cwd (or the one selected by
-// opts.RepoFilter); with no pins at all it verifies opts.RepoFilter standalone.
+// Pinned verifies the deployment in eng.Cwd and every pinned chart source (or
+// only the source selected by opts.RepoFilter); with no pins at all it verifies opts.RepoFilter standalone.
 func Pinned(ctx context.Context, eng *octo.Engine, opts Options) error {
 	pins, err := shared.ListSourcePins(eng.Cwd)
 	if err != nil {
@@ -64,6 +64,22 @@ func Pinned(ctx context.Context, eng *octo.Engine, opts Options) error {
 	defer func() {
 		prog.Done(verifyOK)
 	}()
+
+	if opts.RepoFilter == "" {
+		signed, signedErr := shared.SignedDeployment(ctx, eng.Cwd)
+		if signedErr != nil {
+			return fmt.Errorf("checking %s for a signed history: %w", eng.Cwd, signedErr)
+		}
+		if signed {
+			prog.On(progress.Event{ID: "deployment", Text: "Verifying", Status: progress.Working})
+			err = shared.VerifyDeployment(ctx, eng.Cwd)
+			if err != nil {
+				prog.On(progress.Event{ID: "deployment", Text: "Failed", Status: progress.Error})
+				return err
+			}
+			prog.On(progress.Event{ID: "deployment", Text: "Verified", Status: progress.Done})
+		}
+	}
 
 	for _, repo := range repos {
 		prog.On(progress.Event{ID: repo, Text: "Verifying", Status: progress.Working})

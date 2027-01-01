@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -19,6 +20,71 @@ func VerifyDeployment(ctx context.Context, cwd string) error {
 		return err
 	}
 	return verifyDeploymentAt(ctx, root)
+}
+
+// VerifyDeploymentHead verifies only the last commit of the deployment at cwd,
+// in constant time, and reports false for a plain project. Older commits, and a
+// signing/ deleted before the last commit, are left to VerifyDeployment.
+func VerifyDeploymentHead(ctx context.Context, cwd string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(cwd, SigningDir))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	signed := err == nil
+
+	root, err := DeploymentRepoRoot(cwd)
+	if err != nil {
+		if signed {
+			return true, err
+		}
+		return false, ctx.Err()
+	}
+	for _, rev := range []string{"HEAD", "HEAD~1"} {
+		if !signed {
+			// Either commit may not exist, which makes this a plain project.
+			signed, _ = octogit.PathExists(ctx, root, rev, SigningDir)
+		}
+	}
+	if !signed {
+		return false, ctx.Err()
+	}
+
+	_, err = octogit.VerifyCommit(ctx, octogit.Config{Dir: root}, "HEAD")
+	if err != nil {
+		return true, fmt.Errorf("verifying deployment repository %s: %w", root, err)
+	}
+
+	return true, nil
+}
+
+// SignedDeployment reports whether cwd is a deployment with a signed history.
+// Deleting signing/, committed or not, does not turn one into a plain project.
+func SignedDeployment(ctx context.Context, cwd string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(cwd, SigningDir))
+	if err == nil {
+		return true, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+
+	root, err := DeploymentRepoRoot(cwd)
+	if err != nil || !octogit.HasCommit(ctx, root, "HEAD") {
+		// No repository of its own, or one without commits: a plain project.
+		return false, ctx.Err()
+	}
+	signed, err := octogit.PathExists(ctx, root, "HEAD", SigningDir)
+	if err != nil || signed {
+		return signed, err
+	}
+	commits, err := octogit.RevList(ctx, root, octogit.RevListOptions{From: "HEAD", FirstParent: true})
+	if err != nil {
+		// A shallow clone has no first commit to look at. A deployment never
+		// verifies in one, so this can only be a plain project.
+		return false, ctx.Err()
+	}
+
+	return octogit.PathExists(ctx, root, commits[len(commits)-1], SigningDir)
 }
 
 // CommitDeployment creates a signed commit of paths (slash-separated, relative

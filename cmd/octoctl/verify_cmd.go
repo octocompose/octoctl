@@ -17,7 +17,7 @@ func verifyCommand(eng *octo.Engine) *cli.Command {
 	return &cli.Command{
 		Name:     "verify",
 		Category: "Deployment",
-		Usage:    "Verify pinned chart sources, or a whole chart repo (--repo): every commit on every ref against its own signers/, plus CUE validation of all chart versions at the tip",
+		Usage:    "Verify the whole deployment history and the pinned chart sources, or a whole chart repo (--repo): every commit on every ref against its own signers/, plus CUE validation of all chart versions at the tip",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:  "cache-dir",
