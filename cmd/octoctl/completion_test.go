@@ -47,22 +47,9 @@ func TestCompletion(t *testing.T) {
 		return out.String()
 	}
 
-	engineCommands := []string{
-		"attach", "build", "config", "cp", "create", "down", "events", "exec",
-		"help", "images", "kill", "logs", "ls", "pause", "port", "ps", "pull",
-		"push", "restart", "rm", "run", "start", "stats", "stop", "top",
-		"unpause", "up", "version", "wait", "watch",
-	}
-
-	// First positional: engine subcommands, then octo.
-	out := runCmd("--generate-shell-completion")
-	require.Equal(t,
-		append(engineCommands, "octo:OctoCompose management commands"),
-		strings.Split(strings.TrimSuffix(out, "\n"), "\n"))
-
 	// octo completes the management commands (stable subset; self-update is
 	// conditional and help is urfave's addition).
-	out = runCmd("octo", "--generate-shell-completion")
+	out := runCmd("octo", "--generate-shell-completion")
 	for _, name := range []string{"config", "trust", "targets", "init", "pull", "verify", "upgrade", "secrets", "chart"} {
 		require.Contains(t, out, name+":")
 	}
@@ -73,10 +60,6 @@ func TestCompletion(t *testing.T) {
 		require.Contains(t, out, name)
 	}
 	require.NotContains(t, out, "init:")
-
-	// Nothing past the first engine positional.
-	require.Empty(t, runCmd("up", "--generate-shell-completion"))
-	require.Empty(t, runCmd("up", "-t", "--generate-shell-completion"))
 
 	// Leading -t/-o complete values without touching the engine.
 	targets := "prod@incus\nstaging@docker\n"
@@ -175,9 +158,65 @@ func TestCompletion(t *testing.T) {
 		}
 	}
 	require.Equal(t, shellCompletionFlag, marker)
+}
 
-	out = runCmd(marker)
-	require.Equal(t,
-		append(engineCommands, "octo:OctoCompose management commands"),
-		strings.Split(strings.TrimSuffix(out, "\n"), "\n"))
+func TestCompletionPassesThrough(t *testing.T) {
+	t.Setenv("OCTOCOMPOSE_TARGET", "")
+	t.Setenv("OCTOCOMPOSE_OPERATOR", "")
+	t.Setenv("INCUS_REMOTE", "")
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("CONTAINER_CONNECTION", "")
+	t.Setenv("CONTAINER_HOST", "")
+
+	binDir := t.TempDir()
+	engineLog := filepath.Join(t.TempDir(), "engine.log")
+	cobra := `for a in "$@"; do printf '[%s]' "$a"; done > "` + engineLog + `"
+printf 'up\tCreate: and start\nweb:80\n:4\n'`
+	writeFakeBin(t, binDir, "docker", cobra)
+	writeFakeBin(t, binDir, "podman", cobra)
+	writeFakeBin(t, binDir, "incus-compose", `for a in "$@"; do printf '[%s]' "$a"; done > "`+engineLog+`"
+echo 'healthd:Manage the sidecar'`)
+	t.Setenv("PATH", binDir)
+
+	cwd := t.TempDir()
+	complete := func(args ...string) (string, string) {
+		t.Helper()
+		out, err := runCmdAt(t, cwd, "", append(args, "--generate-shell-completion")...)
+		require.NoError(t, err)
+		argv, err := os.ReadFile(engineLog)
+		require.NoError(t, err)
+
+		return out, string(argv)
+	}
+
+	const octoLine = "octo:OctoCompose management commands\n"
+	out, argv := complete("-o", "incus")
+	require.Equal(t, "healthd:Manage the sidecar\n"+octoLine, out)
+	require.Equal(t, "[--generate-shell-completion]", argv)
+
+	out, argv = complete("-o", "docker")
+	require.Equal(t, "up:Create: and start\nweb\\:80\n"+octoLine, out)
+	require.Equal(t, "[__complete][compose][]", argv)
+
+	out, argv = complete("-o", "podman", "up", "--de")
+	require.Equal(t, "up:Create: and start\nweb\\:80\n", out)
+	require.Equal(t, "[compose][__complete][up][--de]", argv)
+
+	// Service names come from the last build; completion itself never renders.
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yaml"), []byte("name: demo\n"), 0o600))
+	_, argv = complete("-o", "docker", "logs")
+	require.Equal(t, "[__complete][compose][logs][]", argv)
+	require.NoDirExists(t, filepath.Join(cwd, "builds"))
+
+	build := filepath.Join(cwd, "builds", "default@docker", "demo", "compose.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(build), 0o750))
+	require.NoError(t, os.WriteFile(build, nil, 0o600))
+	_, argv = complete("-o", "docker", "logs")
+	require.Equal(t, "[__complete][compose][-f]["+build+"][logs][]", argv)
+
+	// Without a working engine octo is still offered.
+	writeFakeBin(t, binDir, "docker", "exit 1")
+	out, _ = complete("-o", "docker")
+	require.Equal(t, octoLine, out)
 }

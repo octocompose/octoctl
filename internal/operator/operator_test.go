@@ -270,7 +270,7 @@ fi
 	// Run up renders compose.yaml, passes -f <compose> and INCUS_REMOTE=prod-remote.
 	require.NoError(t, op.Run(context.Background(), "prod@incus"))
 
-	// Env var INCUS_REMOTE overrides saved target var file; healthd is ClassDirect (no -f).
+	// Env var INCUS_REMOTE overrides saved target var file; healthd gets the last build.
 	t.Setenv("INCUS_REMOTE", "env-remote")
 	eng.Args = []string{"healthd", "status"}
 	require.NoError(t, op.Run(context.Background(), "prod@incus"))
@@ -280,7 +280,7 @@ fi
 	lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
 	require.GreaterOrEqual(t, len(lines), 3)
 	require.Contains(t, lines[len(lines)-2], "REMOTE=prod-remote ARGS=-f "+filepath.Join(cwd, "builds", "prod@incus", "incus-app", "compose.yaml")+" --os-env up -d")
-	require.Contains(t, lines[len(lines)-1], "REMOTE=env-remote ARGS=healthd status")
+	require.Contains(t, lines[len(lines)-1], "REMOTE=env-remote ARGS=-f "+filepath.Join(cwd, "builds", "prod@incus", "incus-app", "compose.yaml")+" --os-env healthd status")
 }
 
 func TestContextName(t *testing.T) {

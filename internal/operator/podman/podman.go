@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/octocompose/octoctl/internal/octo"
@@ -75,27 +76,26 @@ func (o *Operator) Init(_ context.Context, target string) error {
 	return octo.WriteVar(o.eng.TargetDir(target), "connection", conn)
 }
 
-// Run classifies eng.Args, renders if needed, enforces remote guards, and invokes podman compose.
-func (o *Operator) Run(ctx context.Context, target string) error {
-	_, class := octo.ClassifyArgs(o.eng.Args, nil)
+// Renders reports whether cmd needs a fresh render.
+func (o *Operator) Renders(cmd string) bool {
+	return slices.Contains([]string{"up", "build", "create", "pull", "push", "run", "watch", "images", "config"}, cmd)
+}
 
-	composeFiles := o.eng.Files
-	var err error
-	if len(composeFiles) == 0 {
-		switch class {
-		case octo.ClassDeploy, octo.ClassRender:
-			var res octo.RenderResult
-			res, err = o.eng.Render(ctx, target)
-			composeFiles = res.Files()
-		case octo.ClassRuntime:
-			var res octo.RenderResult
-			res, err = o.eng.EnsureRendered(ctx, target)
-			composeFiles = res.Files()
-		case octo.ClassDirect, octo.ClassHelp, octo.ClassVersion:
-		}
-		if err != nil {
-			return err
-		}
+// Complete writes the engine's own shell completion for eng.Args.
+func (o *Operator) Complete(ctx context.Context, target string) error {
+	extraEnv, _, err := o.targetEnv(target)
+	if err != nil {
+		return err
+	}
+
+	return o.eng.CompleteCobra(ctx, target, extraEnv, binName, "compose", "__complete")
+}
+
+// Run renders if needed, enforces remote guards, and invokes podman compose.
+func (o *Operator) Run(ctx context.Context, target string) error {
+	composeFiles, err := o.eng.ComposeFiles(ctx, target, o.Renders)
+	if err != nil {
+		return err
 	}
 
 	extraEnv, remote, err := o.targetEnv(target)

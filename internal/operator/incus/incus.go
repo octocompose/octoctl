@@ -4,23 +4,13 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/octocompose/octoctl/internal/octo"
 )
 
 const binName = "incus-compose"
-
-var classOverrides = map[string]octo.Class{
-	"healthd":      octo.ClassDirect,
-	"dns":          octo.ClassDirect,
-	"self-update":  octo.ClassDirect,
-	"backup":       octo.ClassRuntime,
-	"restore":      octo.ClassRuntime,
-	"list":         octo.ClassRuntime,
-	"port-forward": octo.ClassRuntime,
-	"incus":        octo.ClassRuntime,
-}
 
 // Operator drives incus-compose.
 type Operator struct {
@@ -76,27 +66,32 @@ func (o *Operator) Init(_ context.Context, target string) error {
 	return octo.WriteVar(o.eng.TargetDir(target), "remote", remote)
 }
 
-// Run classifies eng.Args, renders if needed, and invokes incus-compose.
-func (o *Operator) Run(ctx context.Context, target string) error {
-	_, class := octo.ClassifyArgs(o.eng.Args, classOverrides)
+// Renders reports whether cmd needs a fresh render.
+func (o *Operator) Renders(cmd string) bool {
+	return slices.Contains([]string{"up", "build", "create", "pull", "run", "watch", "images", "config"}, cmd)
+}
 
-	composeFiles := o.eng.Files
-	var err error
-	if len(composeFiles) == 0 {
-		switch class {
-		case octo.ClassDeploy, octo.ClassRender:
-			var res octo.RenderResult
-			res, err = o.eng.Render(ctx, target)
-			composeFiles = res.Files()
-		case octo.ClassRuntime:
-			var res octo.RenderResult
-			res, err = o.eng.EnsureRendered(ctx, target)
-			composeFiles = res.Files()
-		case octo.ClassDirect, octo.ClassHelp, octo.ClassVersion:
-		}
-		if err != nil {
-			return err
-		}
+// Complete writes the engine's own shell completion for eng.Args.
+func (o *Operator) Complete(ctx context.Context, target string) error {
+	extraEnv, err := o.targetEnv(target)
+	if err != nil {
+		return err
+	}
+	argv := append(o.eng.CompletionFiles(target), o.eng.Args...)
+	out, err := octo.ExecOutput(ctx, o.eng.Cwd, extraEnv, binName, append(argv, "--generate-shell-completion")...)
+	if err != nil {
+		return err
+	}
+	_, err = o.eng.Out.Write(out)
+
+	return err
+}
+
+// Run renders if needed, and invokes incus-compose.
+func (o *Operator) Run(ctx context.Context, target string) error {
+	composeFiles, err := o.eng.ComposeFiles(ctx, target, o.Renders)
+	if err != nil {
+		return err
 	}
 
 	extraEnv, err := o.targetEnv(target)
@@ -119,7 +114,7 @@ func (o *Operator) Run(ctx context.Context, target string) error {
 		argv = append(argv, "--progress=json")
 	}
 	// incus-compose only exposes version as a subcommand and rejects --version/-v.
-	if class == octo.ClassVersion && len(o.eng.Args) == 1 && (o.eng.Args[0] == "--version" || o.eng.Args[0] == "-v") {
+	if len(o.eng.Args) == 1 && (o.eng.Args[0] == "--version" || o.eng.Args[0] == "-v") {
 		argv = append(argv, "version")
 	} else {
 		argv = append(argv, o.eng.Args...)

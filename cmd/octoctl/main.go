@@ -120,8 +120,8 @@ func run(ctx context.Context, eng *octo.Engine) error {
 			}
 			eng.Cwd = dir
 		}
-		_, class := octo.ClassifyArgs(rest2, nil)
-		if class == octo.ClassVersion {
+		cmd, help := octo.FindCommand(rest2, nil)
+		if cmd == "version" && !help {
 			return printOctoVersion(eng.Out)
 		}
 		eng.RenderFunc = engineRender
@@ -144,26 +144,25 @@ func run(ctx context.Context, eng *octo.Engine) error {
 		return res, nil
 	}
 
-	_, class := octo.ClassifyArgs(eng.Args, nil)
-	switch class {
-	case octo.ClassHelp:
-		err := printOctoHelp(eng.Out)
+	cmd, help := octo.FindCommand(eng.Args, nil)
+	ownHelp := cmd == "" || cmd == "help"
+	ownVersion := cmd == "version" && !help
+	if ownHelp {
+		err = printOctoHelp(eng.Out)
 		if err != nil {
 			return err
 		}
-	case octo.ClassVersion:
-		err := printOctoVersion(eng.Out)
+	}
+	if ownVersion {
+		err = printOctoVersion(eng.Out)
 		if err != nil {
 			return err
 		}
-	case octo.ClassDeploy, octo.ClassRender, octo.ClassRuntime, octo.ClassDirect:
 	}
 
-	projectless := class == octo.ClassHelp || class == octo.ClassVersion || class == octo.ClassDirect
-
-	target, op, err := resolveForEngine(ctx, eng, flags.target, flags.operator, projectless)
+	target, op, err := resolveForEngine(ctx, eng, flags.target, flags.operator, help || ownHelp || ownVersion)
 	if err != nil {
-		if errors.Is(err, octo.ErrNoOperator) && (class == octo.ClassHelp || class == octo.ClassVersion) {
+		if errors.Is(err, octo.ErrNoOperator) && (ownHelp || ownVersion) {
 			return nil
 		}
 		return err
@@ -171,7 +170,8 @@ func run(ctx context.Context, eng *octo.Engine) error {
 
 	eng.SetContextResolver(op.ContextName)
 
-	subcmd, _ := octo.ClassifyArgs(eng.Args, nil)
+	cmd, help = octo.FindCommand(eng.Args, op.Renders)
+
 	if (op.Name() == "docker" || op.Name() == "incus") && octo.SupportsJSONProgress(eng.Args) {
 		p, progErr := resolveProgress(flags.progress, eng.Err)
 		if progErr != nil {
@@ -179,7 +179,7 @@ func run(ctx context.Context, eng *octo.Engine) error {
 		}
 		eng.Progress = p
 		eng.StreamProgress = true
-		eng.Progress.Start(ctx, subcmd)
+		eng.Progress.Start(ctx, cmd)
 	} else if flags.progressExplicit {
 		eng.Args = append([]string{"--progress", flags.progress}, eng.Args...)
 	}
@@ -191,7 +191,7 @@ func run(ctx context.Context, eng *octo.Engine) error {
 	if err != nil {
 		return err
 	}
-	if class == octo.ClassDeploy {
+	if cmd == "up" && !help {
 		return render.PrintMessages(eng.Err, nil, nil, nil, eng.RenderInfo())
 	}
 

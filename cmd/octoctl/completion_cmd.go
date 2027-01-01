@@ -34,7 +34,8 @@ func completedWord(args []string) string {
 	return args[len(args)-2]
 }
 
-// complete answers a completion request without touching the engine.
+// complete answers a completion request: octoctl's own flags and commands itself,
+// everything else by asking the engine.
 func complete(ctx context.Context, eng *octo.Engine, flags globalFlags, rest []string, peelErr error) error {
 	if peelErr == nil && len(rest) > 0 && rest[0] == "octo" {
 		// The line continues past "octo": peel its leading global flags too,
@@ -61,8 +62,20 @@ func complete(ctx context.Context, eng *octo.Engine, flags globalFlags, rest []s
 		completeValue(eng, completedWord(eng.Args))
 		return nil //nolint:nilerr // the peel error is the completion signal
 	}
-	if peelErr == nil {
+	if peelErr == nil && rest[0] == "completion" {
 		return runOctoCLI(ctx, eng, flags, rest)
+	}
+	if peelErr == nil {
+		eng.Args = rest[:len(rest)-1]
+		target, op, err := resolveForEngine(ctx, eng, flags.target, flags.operator, true)
+		if err == nil {
+			// An engine that cannot answer leaves the shell to its own fallback.
+			_ = op.Complete(ctx, target)
+		}
+		if len(eng.Args) == 0 {
+			_, _ = fmt.Fprintln(eng.Out, "octo:OctoCompose management commands")
+		}
+		return nil
 	}
 	// The line stops at a leading flag, so its value is what is completed; the
 	// peel error is the completion signal, not a failure to report.

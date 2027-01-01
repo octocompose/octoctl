@@ -55,11 +55,14 @@ octo -t prod@incus upgrade --dry-run
 | Engine command                                                              | What happens first                                 |
 | --------------------------------------------------------------------------- | -------------------------------------------------- |
 | `up`, `build`, `create`, `pull`, `push`, `run`, `watch`, `images`, `config` | Renders                                            |
-| `down`, `start`, `stop`, `restart`, `logs`, `ps`, `exec`, all others        | Uses the last build, renders only if there is none |
-| `ls`, `<command> --help`                                                    | Nothing, works in any directory                    |
+| All others, such as `down`, `logs`, `exec` and `healthd`                    | Uses the last build, renders only if there is none |
+| `<command> --help`                                                          | Nothing                                            |
 | `--help`, `--version`                                                       | Prints the `octoctl` text, then that of the engine |
 
 So after you change a value or a secret, run `up`. `restart` does not see it.
+
+In a directory without a project, commands that do not render are passed on as they
+are, so `ls` works anywhere.
 
 If rendering fails, the engine is not started. The engine runs in your current
 directory, so paths such as in `octoctl cp ./dump.sql db:/tmp/` work.
@@ -77,5 +80,5 @@ source <(octoctl completion zsh)
 octoctl completion fish > ~/.config/fish/completions/octoctl.fish
 ```
 
-`pwsh` is supported too. Commands, targets, operators and directories are
-completed. Service names and engine flags are not.
+`pwsh` is supported too. Engine commands, flags and service names come from the
+engine itself. Service names need a build, so run `up` once.
