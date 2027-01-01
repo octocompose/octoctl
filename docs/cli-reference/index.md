@@ -61,11 +61,15 @@ octo -t prod@incus upgrade --dry-run
 
 So after you change a value or a secret, run `up`. `restart` does not see it.
 
+Before every one of them, `octoctl` checks the
+[signature of the last commit](../charts-and-trust.md#what-is-verified-when) of the
+deployment. `octoctl octo verify` checks the whole history.
+
 In a directory without a project, commands that do not render are passed on as they
 are, so `ls` works anywhere.
 
-If rendering fails, the engine is not started. The engine runs in your current
-directory, so paths such as in `octoctl cp ./dump.sql db:/tmp/` work.
+If the check or rendering fails, the engine is not started. The engine runs in
+your current directory, so paths such as in `octoctl cp ./dump.sql db:/tmp/` work.
 
 ## Shell completion
 

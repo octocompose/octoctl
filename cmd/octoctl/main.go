@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	octogit "github.com/octocompose/octo/git"
 	"github.com/urfave/cli/v3"
 
 	"github.com/octocompose/octoctl/internal/config"
@@ -171,6 +172,10 @@ func run(ctx context.Context, eng *octo.Engine) error {
 	eng.SetContextResolver(op.ContextName)
 
 	cmd, help = octo.FindCommand(eng.Args, op.Renders)
+	err = verifyBeforeEngine(ctx, eng, op, op.Renders(cmd) && !help)
+	if err != nil {
+		return err
+	}
 
 	if (op.Name() == "docker" || op.Name() == "incus") && octo.SupportsJSONProgress(eng.Args) {
 		p, progErr := resolveProgress(flags.progress, eng.Err)
@@ -196,6 +201,39 @@ func run(ctx context.Context, eng *octo.Engine) error {
 	}
 
 	return nil
+}
+
+// verifyBeforeEngine refuses a deployment whose last commit does not verify. With
+// renders it also warns about uncommitted changes, which the command would use.
+func verifyBeforeEngine(ctx context.Context, eng *octo.Engine, op octo.Operator, renders bool) error {
+	signed, err := shared.VerifyDeploymentHead(ctx, eng.Cwd)
+	if err != nil {
+		return fmt.Errorf("%w\nnothing was run; repair the repository with Git. The %s engine can still be called directly, for example to stop containers", err, op.Name())
+	}
+	if signed && renders {
+		warnUncommitted(ctx, eng.Err, eng.Cwd)
+	}
+
+	return nil
+}
+
+// warnUncommitted names the files in dir the signature check did not cover. It
+// never fails: a container's data directory may be unreadable.
+func warnUncommitted(ctx context.Context, w io.Writer, dir string) {
+	changed, err := octogit.ChangedFiles(ctx, dir)
+	if err != nil {
+		_, _ = fmt.Fprintf(w, "warning: cannot tell whether there are uncommitted changes: %v\n", err)
+		return
+	}
+	if len(changed) == 0 {
+		return
+	}
+	more := ""
+	if len(changed) > 10 {
+		more = fmt.Sprintf(" and %d more", len(changed)-10)
+		changed = changed[:10]
+	}
+	_, _ = fmt.Fprintf(w, "warning: uncommitted changes, not covered by the signature check: %s%s\n", strings.Join(changed, ", "), more)
 }
 
 func peelGlobalFlags(args []string) (globalFlags, []string, error) {

@@ -65,6 +65,11 @@ func testCommand(eng *octo.Engine, leading globalFlags) *cli.Command {
 
 			eng.SetContextResolver(op.ContextName)
 
+			err = verifyBeforeEngine(ctx, eng, op, true)
+			if err != nil {
+				return err
+			}
+
 			res, err := eng.Render(ctx, target)
 			if err != nil {
 				return err
